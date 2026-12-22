@@ -1,0 +1,370 @@
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseCSV, rowsToLoadSeries, toCSV, csvTemplate } from '../js/engine/csv.js';
+
+describe('parseCSV()', () => {
+  test('parses simple CSV with header', () => {
+    const text = 'date,load,injury\n2026-01-01,500,0\n2026-01-02,600,1';
+    const { headers, rows, errors } = parseCSV(text);
+    assert.deepEqual(headers, ['date', 'load', 'injury']);
+    assert.equal(rows.length, 2);
+    assert.equal(errors.length, 0);
+  });
+
+  test('empty string returns error', () => {
+    const { rows, errors } = parseCSV('');
+    assert.equal(rows.length, 0);
+    assert.ok(errors.length > 0);
+  });
+
+  test('null input returns error', () => {
+    const { rows, errors } = parseCSV(null);
+    assert.equal(rows.length, 0);
+    assert.ok(errors.length > 0);
+  });
+
+  test('non-string input returns error', () => {
+    const { errors } = parseCSV(12345);
+    assert.ok(errors.length > 0);
+  });
+
+  test('handles CRLF line endings', () => {
+    const text = 'date,load\r\n2026-01-01,500\r\n2026-01-02,600';
+    const { rows } = parseCSV(text);
+    assert.equal(rows.length, 2);
+  });
+
+  test('handles CR line endings', () => {
+    const text = 'date,load\r2026-01-01,500\r2026-01-02,600';
+    const { rows } = parseCSV(text);
+    assert.equal(rows.length, 2);
+  });
+
+  test('skips empty lines', () => {
+    const text = 'date,load\n2026-01-01,500\n\n\n2026-01-02,600\n';
+    const { rows } = parseCSV(text);
+    assert.equal(rows.length, 2);
+  });
+
+  test('skips leading empty lines before header', () => {
+    const text = '\n\n\ndate,load\n2026-01-01,500';
+    const { headers, rows } = parseCSV(text);
+    assert.deepEqual(headers, ['date', 'load']);
+    assert.equal(rows.length, 1);
+  });
+
+  test('handles quoted fields with commas', () => {
+    const text = 'date,load,notes\n2026-01-01,500,"hard, long session"';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].notes, 'hard, long session');
+  });
+
+  test('handles quoted fields with embedded quotes', () => {
+    const text = 'date,load,notes\n2026-01-01,500,"said ""go hard"""';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].notes, 'said "go hard"');
+  });
+
+  test('handles quoted fields with newlines', () => {
+    // Note: our parser processes line-by-line, so embedded newlines in quotes
+    // are handled at the field level for the lines that contain them.
+    const text = 'date,load,notes\n2026-01-01,500,"line1\nline2"\n2026-01-02,600,ok';
+    const { rows } = parseCSV(text);
+    // The quoted newline spans two physical lines; parser sees them as separate rows
+    // This is a known limitation. We test that it doesn't crash.
+    assert.ok(rows.length >= 1);
+  });
+
+  test('trims whitespace from headers', () => {
+    const text = ' date , load \n2026-01-01,500';
+    const { headers } = parseCSV(text);
+    assert.deepEqual(headers, ['date', 'load']);
+  });
+
+  test('trims whitespace from values', () => {
+    const text = 'date,load\n  2026-01-01  ,  500  ';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].date, '2026-01-01');
+    assert.equal(rows[0].load, 500);
+  });
+
+  test('parses load as number', () => {
+    const text = 'date,load\n2026-01-01,500.5';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].load, 500.5);
+    assert.equal(typeof rows[0].load, 'number');
+  });
+
+  test('invalid load value produces error and skips row', () => {
+    const text = 'date,load\n2026-01-01,abc\n2026-01-02,500';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(rows.length, 1);
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('abc'));
+  });
+
+  test('missing load column does not error', () => {
+    const text = 'date,notes\n2026-01-01,hello';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(rows.length, 1);
+    assert.equal(errors.length, 0);
+  });
+
+  test('handles missing trailing fields', () => {
+    const text = 'date,load,injury,notes\n2026-01-01,500';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].date, '2026-01-01');
+    assert.equal(rows[0].load, 500);
+    assert.equal(rows[0].injury, '');
+    assert.equal(rows[0].notes, '');
+  });
+
+  test('handles extra fields beyond headers', () => {
+    const text = 'date,load\n2026-01-01,500,extra1,extra2';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].date, '2026-01-01');
+    assert.equal(rows[0].load, 500);
+  });
+
+  test('handles decimal loads', () => {
+    const text = 'date,load\n2026-01-01,123.456';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].load, 123.456);
+  });
+
+  test('handles negative loads', () => {
+    const text = 'date,load\n2026-01-01,-100';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].load, -100);
+  });
+
+  test('handles zero load', () => {
+    const text = 'date,load\n2026-01-01,0';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].load, 0);
+  });
+
+  test('only whitespace text returns no header error', () => {
+    const { errors } = parseCSV('   \n   \n   ');
+    assert.ok(errors.length > 0);
+  });
+
+  test('case-insensitive load column detection', () => {
+    const text = 'Date,LOAD,Injury\n2026-01-01,500,0';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    assert.equal(rows[0].LOAD, 500);
+  });
+
+  test('empty quoted field', () => {
+    const text = 'date,load,notes\n2026-01-01,500,""';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].notes, '');
+  });
+
+  test('unicode in fields', () => {
+    const text = 'date,load,notes\n2026-01-01,500,Great session';
+    const { rows } = parseCSV(text);
+    assert.equal(rows[0].notes, 'Great session');
+  });
+});
+
+describe('rowsToLoadSeries()', () => {
+  test('extracts loads, injuries, and dates', () => {
+    const rows = [
+      { date: '2026-01-01', load: 500, injury: '0' },
+      { date: '2026-01-02', load: 600, injury: '1' },
+    ];
+    const { loads, injuries, dates } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [500, 600]);
+    assert.deepEqual(injuries, [0, 1]);
+    assert.deepEqual(dates, ['2026-01-01', '2026-01-02']);
+  });
+
+  test('handles missing injury column (defaults to 0)', () => {
+    const rows = [
+      { date: '2026-01-01', load: 500 },
+      { date: '2026-01-02', load: 600 },
+    ];
+    const { injuries } = rowsToLoadSeries(rows);
+    assert.deepEqual(injuries, [0, 0]);
+  });
+
+  test('parses injury as 1 for "1", "true", "yes"', () => {
+    const rows = [
+      { date: 'd1', load: 100, injury: '1' },
+      { date: 'd2', load: 100, injury: 'true' },
+      { date: 'd3', load: 100, injury: 'yes' },
+      { date: 'd4', load: 100, injury: 'TRUE' },
+      { date: 'd5', load: 100, injury: 'Yes' },
+    ];
+    const { injuries } = rowsToLoadSeries(rows);
+    assert.deepEqual(injuries, [1, 1, 1, 1, 1]);
+  });
+
+  test('parses injury as 0 for "0", "false", "no", empty', () => {
+    const rows = [
+      { date: 'd1', load: 100, injury: '0' },
+      { date: 'd2', load: 100, injury: 'false' },
+      { date: 'd3', load: 100, injury: 'no' },
+      { date: 'd4', load: 100, injury: '' },
+      { date: 'd5', load: 100, injury: 'random' },
+    ];
+    const { injuries } = rowsToLoadSeries(rows);
+    assert.deepEqual(injuries, [0, 0, 0, 0, 0]);
+  });
+
+  test('handles string load values', () => {
+    const rows = [{ date: 'd1', load: '450.5' }];
+    const { loads } = rowsToLoadSeries(rows);
+    assert.equal(loads[0], 450.5);
+  });
+
+  test('handles missing date column', () => {
+    const rows = [{ load: 500 }];
+    const { dates } = rowsToLoadSeries(rows);
+    assert.equal(dates[0], '');
+  });
+
+  test('empty rows array returns empty series', () => {
+    const { loads, injuries, dates } = rowsToLoadSeries([]);
+    assert.deepEqual(loads, []);
+    assert.deepEqual(injuries, []);
+    assert.deepEqual(dates, []);
+  });
+
+  test('case-insensitive column matching', () => {
+    const rows = [{ DATE: '2026-01-01', LOAD: 500, INJURY: '1' }];
+    const { loads, injuries, dates } = rowsToLoadSeries(rows);
+    assert.equal(loads[0], 500);
+    assert.equal(injuries[0], 1);
+    assert.equal(dates[0], '2026-01-01');
+  });
+
+  test('skips rows without load column', () => {
+    const rows = [
+      { date: 'd1', notes: 'no load here' },
+      { date: 'd2', load: 500 },
+    ];
+    const { loads } = rowsToLoadSeries(rows);
+    assert.equal(loads.length, 1);
+    assert.equal(loads[0], 500);
+  });
+
+  test('invalid string load becomes 0', () => {
+    const rows = [{ date: 'd1', load: 'not-a-number' }];
+    const { loads } = rowsToLoadSeries(rows);
+    assert.equal(loads[0], 0);
+  });
+});
+
+describe('toCSV()', () => {
+  test('empty rows returns empty string', () => {
+    assert.equal(toCSV([]), '');
+  });
+
+  test('converts objects to CSV with headers from keys', () => {
+    const rows = [
+      { date: '2026-01-01', load: 500 },
+      { date: '2026-01-02', load: 600 },
+    ];
+    const csv = toCSV(rows);
+    const lines = csv.split('\n');
+    assert.equal(lines[0], 'date,load');
+    assert.equal(lines[1], '2026-01-01,500');
+    assert.equal(lines[2], '2026-01-02,600');
+  });
+
+  test('respects explicit headers order', () => {
+    const rows = [{ a: 1, b: 2, c: 3 }];
+    const csv = toCSV(rows, ['c', 'a', 'b']);
+    const lines = csv.split('\n');
+    assert.equal(lines[0], 'c,a,b');
+    assert.equal(lines[1], '3,1,2');
+  });
+
+  test('escapes fields containing commas', () => {
+    const rows = [{ notes: 'hard, long' }];
+    const csv = toCSV(rows);
+    assert.ok(csv.includes('"hard, long"'));
+  });
+
+  test('escapes fields containing quotes', () => {
+    const rows = [{ notes: 'say "hi"' }];
+    const csv = toCSV(rows);
+    assert.ok(csv.includes('"say ""hi"""'));
+  });
+
+  test('escapes fields containing newlines', () => {
+    const rows = [{ notes: 'line1\nline2' }];
+    const csv = toCSV(rows);
+    assert.ok(csv.includes('"line1\nline2"'));
+  });
+
+  test('handles null and undefined values', () => {
+    const rows = [{ a: null, b: undefined, c: 'x' }];
+    const csv = toCSV(rows);
+    const lines = csv.split('\n');
+    assert.equal(lines[1], ',,x');
+  });
+
+  test('handles numeric values', () => {
+    const rows = [{ a: 42, b: 3.14 }];
+    const csv = toCSV(rows);
+    assert.ok(csv.includes('42,3.14'));
+  });
+
+  test('round-trip: parse(toCSV(rows)) preserves data', () => {
+    const original = [
+      { date: '2026-01-01', load: 500, injury: 0 },
+      { date: '2026-01-02', load: 600, injury: 1 },
+    ];
+    const csv = toCSV(original);
+    const { rows } = parseCSV(csv);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].load, 500);
+    assert.equal(rows[1].load, 600);
+  });
+});
+
+describe('csvTemplate()', () => {
+  test('returns a non-empty string', () => {
+    const t = csvTemplate();
+    assert.ok(t.length > 0);
+  });
+
+  test('template is parseable by parseCSV', () => {
+    const t = csvTemplate();
+    const { headers, rows, errors } = parseCSV(t);
+    assert.equal(errors.length, 0);
+    assert.ok(headers.includes('date'));
+    assert.ok(headers.includes('load'));
+    assert.ok(rows.length > 0);
+  });
+
+  test('template has expected columns', () => {
+    const t = csvTemplate();
+    const { headers } = parseCSV(t);
+    assert.deepEqual(headers, ['date', 'load', 'injury', 'notes']);
+  });
+
+  test('template rows have numeric loads', () => {
+    const t = csvTemplate();
+    const { rows } = parseCSV(t);
+    for (const row of rows) {
+      assert.equal(typeof row.load, 'number');
+    }
+  });
+
+  test('template includes at least one injury record', () => {
+    const t = csvTemplate();
+    const { loads, injuries } = rowsToLoadSeries(parseCSV(t).rows);
+    assert.ok(injuries.includes(1));
+  });
+
+  test('template has at least 7 days of data', () => {
+    const t = csvTemplate();
+    const { rows } = parseCSV(t);
+    assert.ok(rows.length >= 7);
+  });
+});

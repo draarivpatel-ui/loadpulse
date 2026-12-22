@@ -1,0 +1,67 @@
+/*
+ * LoadPulse Service Worker
+ * Cache-first strategy for full offline support.
+ * Zero external URLs cached. All assets are same-origin.
+ */
+
+const CACHE_NAME = 'loadpulse-v1';
+
+const ASSETS = [
+  './',
+  'index.html',
+  'css/styles.css',
+  'js/main.js',
+  'js/engine/ewma.js',
+  'js/engine/banister.js',
+  'js/engine/injury-risk.js',
+  'js/engine/datasets.js',
+  'js/engine/csv.js',
+  'js/engine/optimizer.js',
+  'js/charts/charts.js',
+  'js/ui/theme.js',
+  'js/ui/demo.js',
+  'js/ui/export.js',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS))
+  );
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((names) =>
+      names.filter((n) => n !== CACHE_NAME).forEach((n) => caches.delete(n))
+    )
+  );
+  self.clients.claim();
+});
+
+self.addEventListener('fetch', (event) => {
+  // Only handle same-origin GET requests
+  if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      if (cached) return cached;
+      return fetch(event.request).then((response) => {
+        // Cache successful same-origin responses
+        if (response.ok) {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+        }
+        return response;
+      }).catch(() => {
+        // Offline fallback: serve index.html for navigations
+        if (event.request.mode === 'navigate') {
+          return caches.match('index.html');
+        }
+        return new Response('Offline', { status: 503 });
+      });
+    })
+  );
+});

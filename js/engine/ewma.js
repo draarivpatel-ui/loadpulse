@@ -1,0 +1,137 @@
+/**
+ * EWMA and Rolling ACWR (Acute:Chronic Workload Ratio) Engine
+ * Implements Williams et al. 2017 exponentially weighted moving average
+ * and coupled/uncoupled rolling average ACWR formulations.
+ *
+ * Pure deterministic JS. Zero external dependencies.
+ */
+
+/** EWMA decay constant for acute (7-day) window: 2/(N+1) */
+export const LAMBDA_ACUTE = 2 / (7 + 1); // 0.25
+
+/** EWMA decay constant for chronic (28-day) window: 2/(N+1) */
+export const LAMBDA_CHRONIC = 2 / (28 + 1); // ~0.0689655
+
+/**
+ * Compute EWMA series from a load array.
+ * EWMA(t) = lambda * load(t) + (1 - lambda) * EWMA(t-1)
+ * Seed: EWMA(0) = load(0)
+ *
+ * @param {number[]} loads - Daily load values
+ * @param {number} lambda - Decay constant (0 < lambda <= 1)
+ * @returns {number[]} EWMA values, same length as input
+ */
+export function ewma(loads, lambda) {
+  if (!Array.isArray(loads) || loads.length === 0) return [];
+  if (lambda <= 0 || lambda > 1) throw new Error('lambda must be in (0, 1]');
+  const out = new Array(loads.length);
+  out[0] = loads[0];
+  for (let i = 1; i < loads.length; i++) {
+    out[i] = lambda * loads[i] + (1 - lambda) * out[i - 1];
+  }
+  return out;
+}
+
+/**
+ * Compute EWMA-based ACWR series.
+ * ACWR_EWMA(t) = EWMA_acute(t) / EWMA_chronic(t)
+ *
+ * @param {number[]} loads - Daily load values
+ * @returns {number[]} ACWR values (null where chronic is 0)
+ */
+export function ewmaACWR(loads) {
+  const acute = ewma(loads, LAMBDA_ACUTE);
+  const chronic = ewma(loads, LAMBDA_CHRONIC);
+  return acute.map((a, i) => (chronic[i] === 0 ? null : a / chronic[i]));
+}
+
+/**
+ * Rolling average helper.
+ * @param {number[]} arr
+ * @param {number} start - inclusive
+ * @param {number} end - exclusive
+ * @returns {number} mean of arr[start..end-1], or 0 if empty
+ */
+function rollingAvg(arr, start, end) {
+  const s = Math.max(0, start);
+  const e = Math.min(arr.length, end);
+  if (e <= s) return 0;
+  let sum = 0;
+  for (let i = s; i < e; i++) sum += arr[i];
+  return sum / (e - s);
+}
+
+/**
+ * Coupled rolling ACWR (7:28).
+ * Acute = avg(last 7 days including today)
+ * Chronic = avg(last 28 days including today) -- INCLUDES the acute window.
+ * This mathematical coupling biases the ratio toward 1.0.
+ *
+ * At index i:
+ *   acute = mean(loads[i-6..i])
+ *   chronic = mean(loads[i-27..i])
+ *
+ * @param {number[]} loads
+ * @returns {number[]} ACWR values (null when insufficient data or chronic=0)
+ */
+export function coupledACWR(loads) {
+  const n = loads.length;
+  const out = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    if (i < 27) continue; // need full 28-day window
+    const acute = rollingAvg(loads, i - 6, i + 1);
+    const chronic = rollingAvg(loads, i - 27, i + 1);
+    out[i] = chronic === 0 ? null : acute / chronic;
+  }
+  return out;
+}
+
+/**
+ * Uncoupled rolling ACWR (7:28).
+ * Acute = avg(last 7 days including today): loads[i-6..i]
+ * Chronic = avg(28 days BEFORE the acute window): loads[i-34..i-7]
+ * The windows do NOT overlap, removing mathematical coupling.
+ *
+ * @param {number[]} loads
+ * @returns {number[]} ACWR values (null when insufficient data or chronic=0)
+ */
+export function uncoupledACWR(loads) {
+  const n = loads.length;
+  const out = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    if (i < 34) continue; // need 7 acute + 28 prior chronic days
+    const acute = rollingAvg(loads, i - 6, i + 1);
+    const chronic = rollingAvg(loads, i - 34, i - 6); // days i-34..i-7
+    out[i] = chronic === 0 ? null : acute / chronic;
+  }
+  return out;
+}
+
+/**
+ * Classify an ACWR value into a risk zone.
+ * @param {number|null} acwr
+ * @returns {'low'|'sweet'|'caution'|'danger'|'unknown'}
+ */
+export function acwrZone(acwr) {
+  if (acwr === null || acwr === undefined || Number.isNaN(acwr)) return 'unknown';
+  if (acwr < 0.8) return 'low';
+  if (acwr <= 1.3) return 'sweet';
+  if (acwr <= 1.5) return 'caution';
+  return 'danger';
+}
+
+/**
+ * Compute the coupling bias at each index: coupled - uncoupled.
+ * Positive bias means the coupled ratio understates the true (uncoupled) spike.
+ * @param {number[]} loads
+ * @returns {number[]} bias values (null when either is null)
+ */
+export function couplingBias(loads) {
+  const coupled = coupledACWR(loads);
+  const uncoupled = uncoupledACWR(loads);
+  return coupled.map((c, i) => {
+    const u = uncoupled[i];
+    if (c === null || u === null) return null;
+    return c - u;
+  });
+}

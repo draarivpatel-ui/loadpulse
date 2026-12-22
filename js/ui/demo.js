@@ -1,0 +1,152 @@
+/**
+ * 6-Step Guided Judge Demo
+ * Walks judges through the key features of LoadPulse.
+ */
+
+const DEMO_STEPS = [
+  {
+    title: 'Welcome to LoadPulse',
+    body: `<p>LoadPulse is a <strong>zero-backend, offline-first</strong> athlete workload workbench built for the AQX Sports Analytics Data Bowl 5.0.</p>
+           <p>Every computation runs deterministically in your browser. No server, no CDN, no external requests. Refresh the page offline and it still works.</p>
+           <p>This 6-step tour covers the four analytical engines, the tapering optimizer, and data export.</p>`,
+    action: null,
+  },
+  {
+    title: 'EWMA vs Rolling ACWR',
+    body: `<p>The <strong>Acute:Chronic Workload Ratio</strong> compares short-term (acute, 7-day) load to long-term (chronic, 28-day) load.</p>
+           <p>LoadPulse computes three formulations side by side:</p>
+           <p>&bull; <strong>EWMA</strong> (Williams et al. 2017): exponentially weighted, responds fastest to spikes.<br>
+              &bull; <strong>Coupled 7:28</strong>: rolling average where the chronic window <em>includes</em> the acute days.<br>
+              &bull; <strong>Uncoupled 7:28</strong>: rolling average where the windows are fully separate.</p>
+           <p>The coupling bias chart shows how the coupled ratio <strong>understates danger</strong> because the acute spike inflates its own denominator.</p>`,
+    action: { label: 'Open ACWR Analysis', tab: 'acwr' },
+  },
+  {
+    title: 'Banister Fitness-Fatigue Model',
+    body: `<p>The <strong>Banister impulse-response model</strong> separates training load into two components:</p>
+           <p>&bull; <strong>Fitness</strong> (&tau;=42 days): slow-decaying positive adaptation.<br>
+              &bull; <strong>Fatigue</strong> (&tau;=7 days): fast-decaying negative response.</p>
+           <p><strong>Readiness = 50 + Fitness - Fatigue.</strong> When fatigue decays faster than fitness after a taper, readiness peaks on game day. This is the mathematical basis for evidence-based tapering.</p>`,
+    action: { label: 'Open Fitness-Fatigue', tab: 'fitness' },
+  },
+  {
+    title: 'Injury-Risk Model Validation',
+    body: `<p>A <strong>logistic regression</strong> maps ACWR to injury probability with a U-shaped risk curve: both under-training (ACWR &lt; 0.8) and over-training (ACWR &gt; 1.5) elevate risk.</p>
+           <p>LoadPulse validates the model with:</p>
+           <p>&bull; <strong>Brier score</strong>: mean squared error of probabilistic predictions.<br>
+              &bull; <strong>ROC-AUC</strong>: discrimination ability across all thresholds.<br>
+              &bull; <strong>Precision/Recall</strong> at configurable alert thresholds (0.3, 0.5, 0.7).<br>
+              &bull; <strong>Calibration bins</strong>: predicted vs observed frequency across 10 bins.</p>
+           <p>Four deterministic synthetic seasons (basketball, soccer, track, baseball) provide the test data.</p>`,
+    action: { label: 'Open Injury Risk', tab: 'risk' },
+  },
+  {
+    title: 'Tapering Optimizer',
+    body: `<p>The <strong>What-If planner</strong> projects your next 7 days. Adjust any daily load and watch the projected ACWR update in real time.</p>
+           <p>Click <strong>Auto-Suggest Taper</strong> and the optimizer binary-searches the maximum safe load for each day to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness.</p>
+           <p>Every plan is validated against hard danger caps. Violations are flagged inline.</p>`,
+    action: { label: 'Open Taper Optimizer', tab: 'optimizer' },
+  },
+  {
+    title: 'Your Data, Your Export',
+    body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or download the template to get started.</p>
+           <p>Export the full analysis as <strong>CSV</strong> or <strong>JSON</strong> for offline review. The service worker caches every asset, so LoadPulse works fully offline after the first visit.</p>
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 100+ deterministic unit tests.</p>`,
+    action: { label: 'Open Data & Export', tab: 'data' },
+  },
+];
+
+/**
+ * Guided demo controller.
+ */
+export class GuidedDemo {
+  constructor(onNavigate) {
+    this.step = 0;
+    this.onNavigate = onNavigate;
+    this.modal = document.getElementById('demo-modal');
+    this.titleEl = document.getElementById('demo-title');
+    this.bodyEl = document.getElementById('demo-body');
+    this.badgeEl = document.getElementById('demo-step-badge');
+    this.dotsEl = document.getElementById('demo-dots');
+    this.prevBtn = document.getElementById('demo-prev');
+    this.nextBtn = document.getElementById('demo-next');
+    this.closeBtn = document.getElementById('demo-close');
+    this.backdrop = document.getElementById('demo-backdrop');
+
+    this._bind();
+    this._renderDots();
+  }
+
+  _bind() {
+    this.prevBtn.addEventListener('click', () => this.prev());
+    this.nextBtn.addEventListener('click', () => this.next());
+    this.closeBtn.addEventListener('click', () => this.close());
+    this.backdrop.addEventListener('click', () => this.close());
+    document.addEventListener('keydown', (e) => {
+      if (this.modal.hidden) return;
+      if (e.key === 'Escape') this.close();
+      if (e.key === 'ArrowRight') this.next();
+      if (e.key === 'ArrowLeft') this.prev();
+    });
+  }
+
+  _renderDots() {
+    this.dotsEl.innerHTML = '';
+    for (let i = 0; i < DEMO_STEPS.length; i++) {
+      const dot = document.createElement('span');
+      dot.className = 'demo-dot' + (i === this.step ? ' active' : '');
+      this.dotsEl.appendChild(dot);
+    }
+  }
+
+  _render() {
+    const s = DEMO_STEPS[this.step];
+    this.badgeEl.textContent = `Step ${this.step + 1} of ${DEMO_STEPS.length}`;
+    this.titleEl.textContent = s.title;
+    let html = s.body;
+    if (s.action) {
+      html += `<br><button class="btn btn-outline demo-action-btn" data-tab="${s.action.tab}" type="button">${s.action.label}</button>`;
+    }
+    this.bodyEl.innerHTML = html;
+
+    const actionBtn = this.bodyEl.querySelector('.demo-action-btn');
+    if (actionBtn) {
+      actionBtn.addEventListener('click', () => {
+        const tab = actionBtn.getAttribute('data-tab');
+        this.close();
+        if (typeof this.onNavigate === 'function') this.onNavigate(tab);
+      });
+    }
+
+    this.prevBtn.disabled = this.step === 0;
+    this.prevBtn.style.opacity = this.step === 0 ? '0.4' : '1';
+    this.nextBtn.textContent = this.step === DEMO_STEPS.length - 1 ? 'Finish' : 'Next';
+    this._renderDots();
+  }
+
+  open() {
+    this.step = 0;
+    this.modal.hidden = false;
+    this._render();
+  }
+
+  close() {
+    this.modal.hidden = true;
+  }
+
+  next() {
+    if (this.step < DEMO_STEPS.length - 1) {
+      this.step++;
+      this._render();
+    } else {
+      this.close();
+    }
+  }
+
+  prev() {
+    if (this.step > 0) {
+      this.step--;
+      this._render();
+    }
+  }
+}

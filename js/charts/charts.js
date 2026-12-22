@@ -1,0 +1,801 @@
+/**
+ * Interactive SVG Chart Library
+ * Zero external dependencies. All charts are hand-rolled SVG.
+ * Responsive via viewBox. Tooltips via mouse events.
+ */
+
+const NS = 'http://www.w3.org/2000/svg';
+
+/** Create an SVG element with attributes. */
+function el(tag, attrs = {}, parent) {
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, v);
+  }
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+/** Get a CSS custom property value. */
+function cssVar(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/** Format a number for display. */
+function fmt(v, decimals = 2) {
+  if (v === null || v === undefined || Number.isNaN(v)) return 'N/A';
+  return v.toFixed(decimals);
+}
+
+/** Shared tooltip element. */
+let tooltipEl = null;
+function getTooltip() {
+  if (!tooltipEl) {
+    tooltipEl = document.createElement('div');
+    tooltipEl.className = 'chart-tooltip';
+    document.body.appendChild(tooltipEl);
+  }
+  return tooltipEl;
+}
+
+function showTooltip(evt, html) {
+  const tip = getTooltip();
+  tip.innerHTML = html;
+  tip.style.display = 'block';
+  tip.style.left = (evt.clientX + 14) + 'px';
+  tip.style.top = (evt.clientY + 14) + 'px';
+}
+
+function hideTooltip() {
+  const tip = getTooltip();
+  tip.style.display = 'none';
+}
+
+/**
+ * Render the ACWR danger-zone band chart.
+ * Shows ACWR line with colored background bands for risk zones.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {number[]} opts.dates - x-axis labels (date strings)
+ * @param {object[]} opts.series - [{name, values, color, dash}]
+ * @param {number} [opts.height=320]
+ */
+export function renderACWRChart(container, opts) {
+  const { dates, series, height = 320 } = opts;
+  container.innerHTML = '';
+  if (!dates.length || !series.length) return;
+
+  const W = 800;
+  const H = height;
+  const margin = { top: 20, right: 20, bottom: 40, left: 50 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'ACWR chart with danger zone bands',
+  });
+
+  // Collect all values for y-domain
+  const allVals = series.flatMap((s) => s.values).filter((v) => v !== null && !Number.isNaN(v));
+  const yMax = Math.max(2.0, ...allVals) * 1.1;
+  const yMin = 0;
+
+  const x = (i) => margin.left + (i / Math.max(1, dates.length - 1)) * iw;
+  const y = (v) => margin.top + ih - ((v - yMin) / (yMax - yMin)) * ih;
+
+  // Danger zone bands
+  const bands = [
+    { from: 0, to: 0.8, color: cssVar('--low-subtle'), label: 'Under-trained' },
+    { from: 0.8, to: 1.3, color: cssVar('--sweet-subtle'), label: 'Sweet spot' },
+    { from: 1.3, to: 1.5, color: cssVar('--caution-subtle'), label: 'Caution' },
+    { from: 1.5, to: yMax, color: cssVar('--danger-subtle'), label: 'Danger' },
+  ];
+
+  for (const band of bands) {
+    const y1 = y(Math.min(band.to, yMax));
+    const y2 = y(Math.max(band.from, yMin));
+    el('rect', {
+      x: margin.left, y: y1, width: iw, height: Math.max(0, y2 - y1),
+      fill: band.color, opacity: 0.5,
+    }, svg);
+  }
+
+  // Zone boundary lines
+  for (const z of [0.8, 1.3, 1.5]) {
+    if (z > yMax) continue;
+    el('line', {
+      x1: margin.left, y1: y(z), x2: W - margin.right, y2: y(z),
+      stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.5,
+    }, svg);
+    el('text', {
+      x: W - margin.right + 4, y: y(z) + 3,
+      'font-size': 9, fill: cssVar('--text-muted'),
+    }, svg).textContent = z.toFixed(1);
+  }
+
+  // Grid lines + y-axis labels
+  const yTicks = 5;
+  for (let i = 0; i <= yTicks; i++) {
+    const val = yMin + (i / yTicks) * (yMax - yMin);
+    const yy = y(val);
+    el('line', {
+      x1: margin.left, y1: yy, x2: W - margin.right, y2: yy,
+      stroke: cssVar('--chart-grid'), 'stroke-width': 1,
+    }, svg);
+    el('text', {
+      x: margin.left - 6, y: yy + 3, 'text-anchor': 'end',
+      'font-size': 10, fill: cssVar('--text-muted'),
+    }, svg).textContent = val.toFixed(1);
+  }
+
+  // X-axis labels (show ~6 dates)
+  const xLabelEvery = Math.max(1, Math.floor(dates.length / 6));
+  for (let i = 0; i < dates.length; i += xLabelEvery) {
+    el('text', {
+      x: x(i), y: H - margin.bottom + 16, 'text-anchor': 'middle',
+      'font-size': 9, fill: cssVar('--text-muted'),
+    }, svg).textContent = dates[i].slice(5); // MM-DD
+  }
+
+  // Axis lines
+  el('line', {
+    x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom,
+    stroke: cssVar('--chart-axis'), 'stroke-width': 1,
+  }, svg);
+  el('line', {
+    x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom,
+    stroke: cssVar('--chart-axis'), 'stroke-width': 1,
+  }, svg);
+
+  // Series lines
+  for (const s of series) {
+    const pts = [];
+    for (let i = 0; i < s.values.length; i++) {
+      const v = s.values[i];
+      if (v === null || Number.isNaN(v)) continue;
+      pts.push(`${x(i)},${y(v)}`);
+    }
+    if (pts.length < 2) continue;
+    el('polyline', {
+      points: pts.join(' '),
+      fill: 'none',
+      stroke: s.color,
+      'stroke-width': 2,
+      'stroke-linejoin': 'round',
+      'stroke-linecap': 'round',
+      'stroke-dasharray': s.dash || 'none',
+    }, svg);
+  }
+
+  // Interactive hover layer
+  const hoverLine = el('line', {
+    y1: margin.top, y2: H - margin.bottom,
+    stroke: cssVar('--accent'), 'stroke-width': 1, opacity: 0,
+    'pointer-events': 'none',
+  }, svg);
+
+  const hoverDots = series.map((s) =>
+    el('circle', { r: 4, fill: s.color, opacity: 0, 'pointer-events': 'none' }, svg)
+  );
+
+  const overlay = el('rect', {
+    x: margin.left, y: margin.top, width: iw, height: ih,
+    fill: 'transparent', style: 'cursor: crosshair',
+  }, svg);
+
+  overlay.addEventListener('mousemove', (evt) => {
+    const rect = svg.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const mx = (evt.clientX - rect.left) * scaleX;
+    const idx = Math.round(((mx - margin.left) / iw) * (dates.length - 1));
+    const i = Math.max(0, Math.min(dates.length - 1, idx));
+
+    hoverLine.setAttribute('x1', x(i));
+    hoverLine.setAttribute('x2', x(i));
+    hoverLine.setAttribute('opacity', 0.4);
+
+    let html = `<strong>${dates[i]}</strong><br>`;
+    series.forEach((s, si) => {
+      const v = s.values[i];
+      if (v !== null && !Number.isNaN(v)) {
+        hoverDots[si].setAttribute('cx', x(i));
+        hoverDots[si].setAttribute('cy', y(v));
+        hoverDots[si].setAttribute('opacity', 1);
+        html += `<span style="color:${s.color}">&#9679;</span> ${s.name}: <strong>${fmt(v)}</strong><br>`;
+      } else {
+        hoverDots[si].setAttribute('opacity', 0);
+      }
+    });
+    showTooltip(evt, html);
+  });
+
+  overlay.addEventListener('mouseleave', () => {
+    hoverLine.setAttribute('opacity', 0);
+    hoverDots.forEach((d) => d.setAttribute('opacity', 0));
+    hideTooltip();
+  });
+
+  // Legend
+  const legendY = 12;
+  let legendX = margin.left;
+  for (const s of series) {
+    el('line', {
+      x1: legendX, y1: legendY, x2: legendX + 20, y2: legendY,
+      stroke: s.color, 'stroke-width': 2, 'stroke-dasharray': s.dash || 'none',
+    }, svg);
+    const txt = el('text', {
+      x: legendX + 24, y: legendY + 3, 'font-size': 10, fill: cssVar('--text-secondary'),
+    }, svg);
+    txt.textContent = s.name;
+    legendX += 24 + s.name.length * 5.5 + 16;
+  }
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render the Banister Fitness-Fatigue dual curve chart.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {string[]} opts.dates
+ * @param {number[]} opts.fitness
+ * @param {number[]} opts.fatigue
+ * @param {number[]} opts.readiness
+ * @param {number} [opts.height=320]
+ */
+export function renderFitnessFatigueChart(container, opts) {
+  const { dates, fitness, fatigue, readiness, height = 320 } = opts;
+  container.innerHTML = '';
+  if (!dates.length) return;
+
+  const W = 800;
+  const H = height;
+  const margin = { top: 20, right: 20, bottom: 40, left: 50 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'Fitness-Fatigue-Readiness chart',
+  });
+
+  const allVals = [...fitness, ...fatigue, ...readiness];
+  const yMax = Math.max(...allVals) * 1.1;
+  const yMin = Math.min(...allVals, 0);
+
+  const x = (i) => margin.left + (i / Math.max(1, dates.length - 1)) * iw;
+  const y = (v) => margin.top + ih - ((v - yMin) / (yMax - yMin)) * ih;
+
+  // Zero line
+  if (yMin < 0 && yMax > 0) {
+    el('line', {
+      x1: margin.left, y1: y(0), x2: W - margin.right, y2: y(0),
+      stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.6,
+    }, svg);
+  }
+
+  // Grid + y-axis
+  const yTicks = 5;
+  for (let i = 0; i <= yTicks; i++) {
+    const val = yMin + (i / yTicks) * (yMax - yMin);
+    const yy = y(val);
+    el('line', {
+      x1: margin.left, y1: yy, x2: W - margin.right, y2: yy,
+      stroke: cssVar('--chart-grid'), 'stroke-width': 1,
+    }, svg);
+    el('text', {
+      x: margin.left - 6, y: yy + 3, 'text-anchor': 'end',
+      'font-size': 10, fill: cssVar('--text-muted'),
+    }, svg).textContent = val.toFixed(0);
+  }
+
+  // X-axis labels
+  const xLabelEvery = Math.max(1, Math.floor(dates.length / 6));
+  for (let i = 0; i < dates.length; i += xLabelEvery) {
+    el('text', {
+      x: x(i), y: H - margin.bottom + 16, 'text-anchor': 'middle',
+      'font-size': 9, fill: cssVar('--text-muted'),
+    }, svg).textContent = dates[i].slice(5);
+  }
+
+  // Axis lines
+  el('line', {
+    x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom,
+    stroke: cssVar('--chart-axis'), 'stroke-width': 1,
+  }, svg);
+  el('line', {
+    x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom,
+    stroke: cssVar('--chart-axis'), 'stroke-width': 1,
+  }, svg);
+
+  // Draw series
+  const seriesDefs = [
+    { name: 'Fitness', values: fitness, color: cssVar('--accent'), width: 2.5 },
+    { name: 'Fatigue', values: fatigue, color: cssVar('--danger'), width: 2 },
+    { name: 'Readiness', values: readiness, color: cssVar('--caution'), width: 2, dash: '6 3' },
+  ];
+
+  for (const s of seriesDefs) {
+    const pts = s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
+    el('polyline', {
+      points: pts, fill: 'none', stroke: s.color,
+      'stroke-width': s.width, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+      'stroke-dasharray': s.dash || 'none',
+    }, svg);
+  }
+
+  // Hover
+  const hoverLine = el('line', {
+    y1: margin.top, y2: H - margin.bottom,
+    stroke: cssVar('--accent'), 'stroke-width': 1, opacity: 0, 'pointer-events': 'none',
+  }, svg);
+
+  const hoverDots = seriesDefs.map((s) =>
+    el('circle', { r: 4, fill: s.color, opacity: 0, 'pointer-events': 'none' }, svg)
+  );
+
+  const overlay = el('rect', {
+    x: margin.left, y: margin.top, width: iw, height: ih,
+    fill: 'transparent', style: 'cursor: crosshair',
+  }, svg);
+
+  overlay.addEventListener('mousemove', (evt) => {
+    const rect = svg.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const mx = (evt.clientX - rect.left) * scaleX;
+    const idx = Math.round(((mx - margin.left) / iw) * (dates.length - 1));
+    const i = Math.max(0, Math.min(dates.length - 1, idx));
+
+    hoverLine.setAttribute('x1', x(i));
+    hoverLine.setAttribute('x2', x(i));
+    hoverLine.setAttribute('opacity', 0.4);
+
+    let html = `<strong>${dates[i]}</strong><br>`;
+    seriesDefs.forEach((s, si) => {
+      hoverDots[si].setAttribute('cx', x(i));
+      hoverDots[si].setAttribute('cy', y(s.values[i]));
+      hoverDots[si].setAttribute('opacity', 1);
+      html += `<span style="color:${s.color}">&#9679;</span> ${s.name}: <strong>${fmt(s.values[i], 1)}</strong><br>`;
+    });
+    showTooltip(evt, html);
+  });
+
+  overlay.addEventListener('mouseleave', () => {
+    hoverLine.setAttribute('opacity', 0);
+    hoverDots.forEach((d) => d.setAttribute('opacity', 0));
+    hideTooltip();
+  });
+
+  // Legend
+  let legendX = margin.left;
+  for (const s of seriesDefs) {
+    el('line', {
+      x1: legendX, y1: 12, x2: legendX + 20, y2: 12,
+      stroke: s.color, 'stroke-width': 2, 'stroke-dasharray': s.dash || 'none',
+    }, svg);
+    el('text', {
+      x: legendX + 24, y: 15, 'font-size': 10, fill: cssVar('--text-secondary'),
+    }, svg).textContent = s.name;
+    legendX += 24 + s.name.length * 5.5 + 16;
+  }
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render an ROC curve.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {number[]} opts.fpr
+ * @param {number[]} opts.tpr
+ * @param {number} opts.auc
+ * @param {number} [opts.height=300]
+ */
+export function renderROCChart(container, opts) {
+  const { fpr, tpr, auc, height = 300 } = opts;
+  container.innerHTML = '';
+
+  const W = 400;
+  const H = height;
+  const margin = { top: 20, right: 20, bottom: 40, left: 50 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': `ROC curve, AUC ${auc.toFixed(3)}`,
+  });
+
+  const x = (v) => margin.left + v * iw;
+  const y = (v) => margin.top + ih - v * ih;
+
+  // Diagonal reference
+  el('line', {
+    x1: x(0), y1: y(0), x2: x(1), y2: y(1),
+    stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4',
+  }, svg);
+
+  // Grid
+  for (let i = 0; i <= 4; i++) {
+    const v = i / 4;
+    el('line', { x1: x(v), y1: y(0), x2: x(v), y2: y(1), stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('line', { x1: x(0), y1: y(v), x2: x(1), y2: y(v), stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: x(v), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(2);
+    el('text', { x: margin.left - 6, y: y(v) + 3, 'text-anchor': 'end', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(2);
+  }
+
+  // Axis labels
+  el('text', { x: margin.left + iw / 2, y: H - 4, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = 'False Positive Rate';
+  const yLabel = el('text', { x: 12, y: margin.top + ih / 2, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600, transform: `rotate(-90 12 ${margin.top + ih / 2})` }, svg);
+  yLabel.textContent = 'True Positive Rate';
+
+  // ROC curve
+  const pts = fpr.map((f, i) => `${x(f)},${y(tpr[i])}`).join(' ');
+  el('polyline', {
+    points: pts, fill: 'none', stroke: cssVar('--accent'),
+    'stroke-width': 2.5, 'stroke-linejoin': 'round',
+  }, svg);
+
+  // AUC annotation
+  el('text', {
+    x: W - margin.right - 8, y: margin.top + 16, 'text-anchor': 'end',
+    'font-size': 13, 'font-weight': 800, fill: cssVar('--accent'),
+  }, svg).textContent = `AUC = ${auc.toFixed(3)}`;
+
+  // Axis lines
+  el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render a calibration plot (reliability diagram).
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {object[]} opts.bins - [{meanPredicted, observedFreq, count}]
+ * @param {number} [opts.height=300]
+ */
+export function renderCalibrationChart(container, opts) {
+  const { bins, height = 300 } = opts;
+  container.innerHTML = '';
+
+  const W = 400;
+  const H = height;
+  const margin = { top: 20, right: 20, bottom: 40, left: 50 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'Calibration plot',
+  });
+
+  const x = (v) => margin.left + v * iw;
+  const y = (v) => margin.top + ih - v * ih;
+
+  // Perfect calibration diagonal
+  el('line', {
+    x1: x(0), y1: y(0), x2: x(1), y2: y(1),
+    stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4',
+  }, svg);
+
+  // Grid
+  for (let i = 0; i <= 4; i++) {
+    const v = i / 4;
+    el('line', { x1: x(v), y1: y(0), x2: x(v), y2: y(1), stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('line', { x1: x(0), y1: y(v), x2: x(1), y2: y(v), stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: x(v), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(2);
+    el('text', { x: margin.left - 6, y: y(v) + 3, 'text-anchor': 'end', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(2);
+  }
+
+  el('text', { x: margin.left + iw / 2, y: H - 4, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = 'Mean Predicted Probability';
+  const yLabel = el('text', { x: 12, y: margin.top + ih / 2, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600, transform: `rotate(-90 12 ${margin.top + ih / 2})` }, svg);
+  yLabel.textContent = 'Observed Frequency';
+
+  // Calibration points
+  for (const b of bins) {
+    const cx = x(b.meanPredicted);
+    const cy = y(b.observedFreq);
+    const r = Math.max(4, Math.min(12, Math.sqrt(b.count) * 1.5));
+    const circle = el('circle', {
+      cx, cy, r,
+      fill: cssVar('--accent'), opacity: 0.6,
+      stroke: cssVar('--accent'), 'stroke-width': 1.5,
+    }, svg);
+    circle.addEventListener('mousemove', (evt) => {
+      showTooltip(evt, `Bin ${b.bin + 1}<br>Predicted: <strong>${fmt(b.meanPredicted, 3)}</strong><br>Observed: <strong>${fmt(b.observedFreq, 3)}</strong><br>Count: ${b.count}`);
+    });
+    circle.addEventListener('mouseleave', hideTooltip);
+  }
+
+  // Connect points
+  if (bins.length > 1) {
+    const sorted = [...bins].sort((a, b) => a.meanPredicted - b.meanPredicted);
+    const pts = sorted.map((b) => `${x(b.meanPredicted)},${y(b.observedFreq)}`).join(' ');
+    el('polyline', {
+      points: pts, fill: 'none', stroke: cssVar('--accent'),
+      'stroke-width': 1.5, opacity: 0.5,
+    }, svg);
+  }
+
+  el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render the roster risk matrix: a grid of athletes x current ACWR zone.
+ *
+ * @param {HTMLElement} container
+ * @param {object[]} athletes - [{name, sport, acwr, zone, readiness}]
+ */
+export function renderRiskMatrix(container, athletes) {
+  container.innerHTML = '';
+  if (!athletes.length) return;
+
+  const W = 800;
+  const rowH = 56;
+  const H = 40 + athletes.length * rowH + 20;
+  const margin = { top: 20, right: 20, bottom: 20, left: 200 };
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'Roster risk matrix',
+  });
+
+  // Column headers
+  const cols = [
+    { label: 'Athlete', x: 8, anchor: 'start' },
+    { label: 'Sport', x: 210, anchor: 'start' },
+    { label: 'ACWR', x: 420, anchor: 'middle' },
+    { label: 'Zone', x: 520, anchor: 'middle' },
+    { label: 'Readiness', x: 680, anchor: 'middle' },
+  ];
+  for (const c of cols) {
+    el('text', {
+      x: c.x, y: 16, 'text-anchor': c.anchor,
+      'font-size': 10, 'font-weight': 700,
+      fill: cssVar('--text-muted'), 'text-transform': 'uppercase',
+      'letter-spacing': '0.05em',
+    }, svg).textContent = c.label;
+  }
+
+  athletes.forEach((a, i) => {
+    const y = 40 + i * rowH;
+    const cy = y + rowH / 2;
+
+    // Row background
+    el('rect', {
+      x: 0, y, width: W, height: rowH,
+      fill: i % 2 === 0 ? 'transparent' : cssVar('--bg-subtle'),
+      opacity: 0.5,
+    }, svg);
+
+    // Athlete name
+    el('text', { x: 8, y: cy + 4, 'font-size': 13, 'font-weight': 600, fill: cssVar('--text') }, svg).textContent = a.name;
+    // Sport
+    el('text', { x: 210, y: cy + 4, 'font-size': 12, fill: cssVar('--text-secondary') }, svg).textContent = a.sport;
+    // ACWR value
+    const acwrColor = a.zone === 'danger' ? cssVar('--danger')
+      : a.zone === 'caution' ? cssVar('--caution')
+      : a.zone === 'sweet' ? cssVar('--sweet')
+      : cssVar('--low');
+    el('text', { x: 420, y: cy + 4, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 800, fill: acwrColor, 'font-variant-numeric': 'tabular-nums' }, svg).textContent = fmt(a.acwr);
+    // Zone badge
+    const zoneColors = {
+      low: [cssVar('--low-subtle'), cssVar('--low')],
+      sweet: [cssVar('--sweet-subtle'), cssVar('--sweet')],
+      caution: [cssVar('--caution-subtle'), cssVar('--caution')],
+      danger: [cssVar('--danger-subtle'), cssVar('--danger')],
+      unknown: [cssVar('--bg-subtle'), cssVar('--text-muted')],
+    };
+    const [bg, fg] = zoneColors[a.zone] || zoneColors.unknown;
+    const badgeW = 80;
+    el('rect', { x: 520 - badgeW / 2, y: cy - 12, width: badgeW, height: 24, rx: 12, fill: bg }, svg);
+    el('text', { x: 520, y: cy + 4, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: fg, 'text-transform': 'uppercase', 'letter-spacing': '0.04em' }, svg).textContent = a.zone;
+    // Readiness bar
+    const barW = 120;
+    const barX = 680 - barW / 2;
+    el('rect', { x: barX, y: cy - 6, width: barW, height: 12, rx: 6, fill: cssVar('--bg-subtle') }, svg);
+    const readinessPct = Math.max(0, Math.min(100, a.readiness)) / 100;
+    const barColor = readinessPct > 0.6 ? cssVar('--sweet') : readinessPct > 0.4 ? cssVar('--caution') : cssVar('--danger');
+    el('rect', { x: barX, y: cy - 6, width: barW * readinessPct, height: 12, rx: 6, fill: barColor }, svg);
+    el('text', { x: 680, y: cy + 20, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = fmt(a.readiness, 0);
+  });
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render a bar chart of injury risk by ACWR zone.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {{zone: string, count: number, injuries: number, rate: number}[]} opts.zones
+ * @param {number} [opts.height=260]
+ */
+export function renderRiskZoneChart(container, opts) {
+  const { zones, height = 260 } = opts;
+  container.innerHTML = '';
+  if (!zones.length) return;
+
+  const W = 800;
+  const H = height;
+  const margin = { top: 20, right: 20, bottom: 40, left: 50 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'Injury rate by ACWR zone',
+  });
+
+  const maxRate = Math.max(...zones.map((z) => z.rate), 0.1) * 1.2;
+  const bandW = iw / zones.length;
+  const barW = Math.min(80, bandW * 0.6);
+
+  const y = (v) => margin.top + ih - (v / maxRate) * ih;
+
+  // Grid
+  for (let i = 0; i <= 4; i++) {
+    const v = (i / 4) * maxRate;
+    const yy = y(v);
+    el('line', { x1: margin.left, y1: yy, x2: W - margin.right, y2: yy, stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: margin.left - 6, y: yy + 3, 'text-anchor': 'end', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = (v * 100).toFixed(0) + '%';
+  }
+
+  const zoneColors = {
+    low: cssVar('--low'),
+    sweet: cssVar('--sweet'),
+    caution: cssVar('--caution'),
+    danger: cssVar('--danger'),
+    unknown: cssVar('--text-muted'),
+  };
+
+  zones.forEach((z, i) => {
+    const cx = margin.left + i * bandW + bandW / 2;
+    const barH = (z.rate / maxRate) * ih;
+    const rect = el('rect', {
+      x: cx - barW / 2, y: y(z.rate), width: barW, height: Math.max(0, barH),
+      fill: zoneColors[z.zone] || cssVar('--text-muted'),
+      rx: 4, opacity: 0.85,
+    }, svg);
+    rect.addEventListener('mousemove', (evt) => {
+      showTooltip(evt, `<strong>${z.zone}</strong><br>Injury rate: <strong>${(z.rate * 100).toFixed(1)}%</strong><br>${z.injuries} injuries / ${z.count} days`);
+    });
+    rect.addEventListener('mouseleave', hideTooltip);
+
+    el('text', { x: cx, y: y(z.rate) - 6, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: cssVar('--text') }, svg).textContent = (z.rate * 100).toFixed(1) + '%';
+    el('text', { x: cx, y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = z.zone;
+    el('text', { x: cx, y: H - margin.bottom + 28, 'text-anchor': 'middle', 'font-size': 8, fill: cssVar('--text-muted') }, svg).textContent = `n=${z.count}`;
+  });
+
+  el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render a simple line chart for the optimizer projection.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {string[]} opts.labels
+ * @param {number[]} opts.historical - historical ACWR values
+ * @param {number[]} opts.projected - projected ACWR values
+ * @param {number} [opts.height=280]
+ */
+export function renderOptimizerChart(container, opts) {
+  const { labels, historical, projected, height = 280 } = opts;
+  container.innerHTML = '';
+
+  const W = 800;
+  const H = height;
+  const margin = { top: 20, right: 20, bottom: 40, left: 50 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'ACWR projection chart',
+  });
+
+  const allVals = [...historical, ...projected].filter((v) => v !== null && !Number.isNaN(v));
+  const yMax = Math.max(2.0, ...allVals) * 1.1;
+  const total = historical.length + projected.length;
+
+  const x = (i) => margin.left + (i / Math.max(1, total - 1)) * iw;
+  const y = (v) => margin.top + ih - (v / yMax) * ih;
+
+  // Danger bands
+  const bands = [
+    { from: 0, to: 0.8, color: cssVar('--low-subtle') },
+    { from: 0.8, to: 1.3, color: cssVar('--sweet-subtle') },
+    { from: 1.3, to: 1.5, color: cssVar('--caution-subtle') },
+    { from: 1.5, to: yMax, color: cssVar('--danger-subtle') },
+  ];
+  for (const band of bands) {
+    const y1 = y(Math.min(band.to, yMax));
+    const y2 = y(Math.max(band.from, 0));
+    el('rect', { x: margin.left, y: y1, width: iw, height: Math.max(0, y2 - y1), fill: band.color, opacity: 0.5 }, svg);
+  }
+
+  // Zone lines
+  for (const z of [0.8, 1.3, 1.5]) {
+    if (z > yMax) continue;
+    el('line', { x1: margin.left, y1: y(z), x2: W - margin.right, y2: y(z), stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.5 }, svg);
+  }
+
+  // Divider between historical and projected
+  const dividerX = x(historical.length - 0.5);
+  el('line', { x1: dividerX, y1: margin.top, x2: dividerX, y2: H - margin.bottom, stroke: cssVar('--accent'), 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }, svg);
+  el('text', { x: dividerX + 4, y: margin.top + 12, 'font-size': 9, fill: cssVar('--accent'), 'font-weight': 700 }, svg).textContent = 'PROJECTION';
+
+  // Grid + y-axis
+  for (let i = 0; i <= 4; i++) {
+    const v = (i / 4) * yMax;
+    const yy = y(v);
+    el('line', { x1: margin.left, y1: yy, x2: W - margin.right, y2: yy, stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: margin.left - 6, y: yy + 3, 'text-anchor': 'end', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(1);
+  }
+
+  // Historical line (solid)
+  const histPts = historical.map((v, i) => (v === null ? null : `${x(i)},${y(v)}`)).filter(Boolean).join(' ');
+  if (histPts) {
+    el('polyline', { points: histPts, fill: 'none', stroke: cssVar('--text-secondary'), 'stroke-width': 2, 'stroke-linejoin': 'round' }, svg);
+  }
+
+  // Projected line (accent, dashed)
+  const projPts = [];
+  // Connect from last historical point
+  if (historical.length > 0 && historical[historical.length - 1] !== null) {
+    projPts.push(`${x(historical.length - 1)},${y(historical[historical.length - 1])}`);
+  }
+  projected.forEach((v, i) => {
+    if (v !== null && !Number.isNaN(v)) {
+      projPts.push(`${x(historical.length + i)},${y(v)}`);
+    }
+  });
+  if (projPts.length > 1) {
+    el('polyline', { points: projPts.join(' '), fill: 'none', stroke: cssVar('--accent'), 'stroke-width': 2.5, 'stroke-dasharray': '6 3', 'stroke-linejoin': 'round' }, svg);
+  }
+
+  // Projected dots
+  projected.forEach((v, i) => {
+    if (v === null || Number.isNaN(v)) return;
+    el('circle', { cx: x(historical.length + i), cy: y(v), r: 4, fill: cssVar('--accent') }, svg);
+  });
+
+  // X-axis labels
+  const allLabels = [...labels.slice(-14), ...Array(projected.length).fill(null).map((_, i) => `+${i + 1}d`)];
+  const labelEvery = Math.max(1, Math.floor(allLabels.length / 8));
+  for (let i = 0; i < allLabels.length; i += labelEvery) {
+    el('text', { x: x(i), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 8, fill: cssVar('--text-muted') }, svg).textContent = allLabels[i] || '';
+  }
+
+  el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  // Legend
+  el('line', { x1: margin.left, y1: 12, x2: margin.left + 20, y2: 12, stroke: cssVar('--text-secondary'), 'stroke-width': 2 }, svg);
+  el('text', { x: margin.left + 24, y: 15, 'font-size': 10, fill: cssVar('--text-secondary') }, svg).textContent = 'Historical';
+  el('line', { x1: margin.left + 100, y1: 12, x2: margin.left + 120, y2: 12, stroke: cssVar('--accent'), 'stroke-width': 2, 'stroke-dasharray': '6 3' }, svg);
+  el('text', { x: margin.left + 124, y: 15, 'font-size': 10, fill: cssVar('--text-secondary') }, svg).textContent = 'Projected';
+
+  container.appendChild(svg);
+}

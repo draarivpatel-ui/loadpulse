@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="description" content="LoadPulse: Athlete Workload, EWMA ACWR & Banister Fitness-Fatigue Injury-Risk Workbench. AQX Sports Analytics Data Bowl 5.0.">
+  <meta name="theme-color" content="#0e7c66">
+  <title>LoadPulse | Athlete Workload & Injury-Risk Workbench</title>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7c66'/%3E%3Cpath d='M6 20 L12 12 L18 16 L26 6' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="var(--accent)"/>
+          <path d="M6 20 L12 12 L18 16 L26 6" stroke="white" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <div class="brand-text">
+          <span class="brand-name">LoadPulse</span>
+          <span class="brand-sub">Athlete Workload &amp; Injury-Risk Workbench</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="demo-btn" class="btn btn-outline" type="button">Guided Demo</button>
+        <button id="theme-toggle" class="btn btn-icon" type="button" aria-label="Toggle dark mode" title="Toggle theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tab-bar" role="tablist" aria-label="Workbench sections">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="overview" id="tab-overview">Overview</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="acwr" id="tab-acwr">ACWR Analysis</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="fitness" id="tab-fitness">Fitness-Fatigue</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="risk" id="tab-risk">Injury Risk</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="optimizer" id="tab-optimizer">Taper Optimizer</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="data" id="tab-data">Data &amp; Export</button>
+  </nav>
+
+  <main id="main" class="main-content">
+
+    <!-- ===== OVERVIEW ===== -->
+    <section id="panel-overview" class="panel active" role="tabpanel" aria-labelledby="tab-overview">
+      <div class="hero">
+        <h1>Athlete Workload Intelligence,<br>Built for the Sideline.</h1>
+        <p class="hero-sub">
+          LoadPulse computes EWMA and rolling Acute:Chronic Workload Ratio, fits the Banister
+          Fitness-Fatigue model, and validates a logistic injury-risk classifier across four
+          synthetic multi-sport seasons. Everything runs offline in your browser. No server. No CDN.
+        </p>
+      </div>
+
+      <div class="stat-grid" id="overview-stats">
+        <!-- Populated by app.js -->
+      </div>
+
+      <div class="card">
+        <h2>Roaster Risk Matrix</h2>
+        <p class="card-sub">Current ACWR zone for each athlete across all four synthetic seasons.</p>
+        <div id="risk-matrix" class="chart-container"></div>
+      </div>
+
+      <div class="card">
+        <h2>How It Works</h2>
+        <div class="method-grid">
+          <div class="method-item">
+            <h3>EWMA ACWR</h3>
+            <p>Exponentially weighted acute (7-day, &lambda;=0.25) and chronic (28-day, &lambda;&asymp;0.069) moving averages. Responds faster to load spikes than rolling averages.</p>
+          </div>
+          <div class="method-item">
+            <h3>Coupling Bias</h3>
+            <p>Coupled 7:28 ACWR includes the acute window inside the chronic denominator, mathematically biasing the ratio toward 1.0. LoadPulse shows both side by side.</p>
+          </div>
+          <div class="method-item">
+            <h3>Banister Model</h3>
+            <p>Impulse-response Fitness (&tau;=42d) minus Fatigue (&tau;=7d) yields a daily Readiness score for competition planning.</p>
+          </div>
+          <div class="method-item">
+            <h3>Risk Calibration</h3>
+            <p>Logistic injury-risk model evaluated with Brier score, ROC-AUC, and precision/recall at configurable alert thresholds.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== ACWR ANALYSIS ===== -->
+    <section id="panel-acwr" class="panel" role="tabpanel" aria-labelledby="tab-acwr" hidden>
+      <div class="panel-header">
+        <h1>ACWR Analysis</h1>
+        <div class="controls-row">
+          <label class="control-label" for="acwr-athlete">Athlete</label>
+          <select id="acwr-athlete" class="select"></select>
+          <label class="control-label" for="acwr-method">Method</label>
+          <select id="acwr-method" class="select">
+            <option value="ewma">EWMA (Williams 2017)</option>
+            <option value="coupled">Rolling Coupled 7:28</option>
+            <option value="uncoupled">Rolling Uncoupled 7:28</option>
+            <option value="compare">Compare All Three</option>
+          </select>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Acute:Chronic Workload Ratio</h2>
+        <p class="card-sub">Danger zones: below 0.8 (under-trained), 0.8-1.3 (sweet spot), 1.3-1.5 (caution), above 1.5 (danger).</p>
+        <div id="acwr-chart" class="chart-container chart-tall"></div>
+      </div>
+      <div class="card" id="coupling-card" hidden>
+        <h2>Mathematical Coupling Bias</h2>
+        <p class="card-sub">Difference between coupled and uncoupled ACWR. Positive values mean the coupled ratio understates the true load spike because the acute window inflates its own denominator.</p>
+        <div id="coupling-chart" class="chart-container"></div>
+      </div>
+      <div class="stat-grid" id="acwr-stats"></div>
+    </section>
+
+    <!-- ===== FITNESS-FATIGUE ===== -->
+    <section id="panel-fitness" class="panel" role="tabpanel" aria-labelledby="tab-fitness" hidden>
+      <div class="panel-header">
+        <h1>Banister Fitness-Fatigue Model</h1>
+        <div class="controls-row">
+          <label class="control-label" for="ff-athlete">Athlete</label>
+          <select id="ff-athlete" class="select"></select>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Fitness, Fatigue &amp; Readiness</h2>
+        <p class="card-sub">Fitness (&tau;<sub>1</sub>=42d, k<sub>1</sub>=1.0) and Fatigue (&tau;<sub>2</sub>=7d, k<sub>2</sub>=2.0). Readiness = 50 + Fitness - Fatigue.</p>
+        <div id="ff-chart" class="chart-container chart-tall"></div>
+      </div>
+      <div class="stat-grid" id="ff-stats"></div>
+    </section>
+
+    <!-- ===== INJURY RISK ===== -->
+    <section id="panel-risk" class="panel" role="tabpanel" aria-labelledby="tab-risk" hidden>
+      <div class="panel-header">
+        <h1>Injury-Risk Model Validation</h1>
+        <div class="controls-row">
+          <label class="control-label" for="risk-athlete">Athlete</label>
+          <select id="risk-athlete" class="select"></select>
+          <label class="control-label" for="risk-threshold">Alert Threshold</label>
+          <select id="risk-threshold" class="select">
+            <option value="0.3">0.30 (sensitive)</option>
+            <option value="0.5" selected>0.50 (balanced)</option>
+            <option value="0.7">0.70 (specific)</option>
+          </select>
+        </div>
+      </div>
+      <div class="stat-grid" id="risk-stats"></div>
+      <div class="chart-row">
+        <div class="card">
+          <h2>ROC Curve</h2>
+          <div id="roc-chart" class="chart-container"></div>
+        </div>
+        <div class="card">
+          <h2>Calibration Plot</h2>
+          <p class="card-sub">Predicted probability vs observed injury frequency across 10 bins.</p>
+          <div id="calibration-chart" class="chart-container"></div>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Risk Distribution by ACWR Zone</h2>
+        <div id="risk-zone-chart" class="chart-container"></div>
+      </div>
+    </section>
+
+    <!-- ===== TAPER OPTIMIZER ===== -->
+    <section id="panel-optimizer" class="panel" role="tabpanel" aria-labelledby="tab-optimizer" hidden>
+      <div class="panel-header">
+        <h1>Rotation &amp; Tapering Optimizer</h1>
+        <div class="controls-row">
+          <label class="control-label" for="opt-athlete">Athlete</label>
+          <select id="opt-athlete" class="select"></select>
+        </div>
+      </div>
+      <div class="card">
+        <h2>What-If: Next 7 Days</h2>
+        <p class="card-sub">Adjust daily loads below. The optimizer suggests caps to return a red-zone athlete to the 0.8-1.3 sweet spot before game day.</p>
+        <div id="optimizer-status" class="optimizer-status"></div>
+        <div id="optimizer-plan" class="optimizer-plan"></div>
+        <div class="optimizer-actions">
+          <button id="opt-suggest" class="btn btn-primary" type="button">Auto-Suggest Taper</button>
+          <button id="opt-reset" class="btn btn-outline" type="button">Reset to Recent Avg</button>
+        </div>
+        <div id="optimizer-chart" class="chart-container chart-tall"></div>
+        <div id="optimizer-validation" class="validation-box"></div>
+      </div>
+    </section>
+
+    <!-- ===== DATA & EXPORT ===== -->
+    <section id="panel-data" class="panel" role="tabpanel" aria-labelledby="tab-data" hidden>
+      <div class="panel-header">
+        <h1>Data &amp; Export</h1>
+      </div>
+      <div class="card">
+        <h2>Upload Your Own Athlete Log</h2>
+        <p class="card-sub">CSV format: <code>date,load,injury,notes</code>. The <code>injury</code> column is optional (0 or 1).</p>
+        <div class="upload-zone" id="upload-zone">
+          <input type="file" id="csv-file" accept=".csv" hidden>
+          <button class="btn btn-outline" id="upload-btn" type="button">Choose CSV File</button>
+          <button class="btn btn-outline" id="template-btn" type="button">Download Template</button>
+        </div>
+        <div id="upload-status" class="upload-status"></div>
+      </div>
+      <div class="card">
+        <h2>Export Report</h2>
+        <p class="card-sub">Download the full analysis as CSV or JSON for offline review.</p>
+        <div class="export-actions">
+          <button id="export-csv" class="btn btn-primary" type="button">Export CSV Report</button>
+          <button id="export-json" class="btn btn-primary" type="button">Export JSON Report</button>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Loaded Dataset Preview</h2>
+        <div id="data-preview" class="data-preview"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ===== GUIDED DEMO MODAL ===== -->
+  <div id="demo-modal" class="modal" hidden>
+    <div class="modal-backdrop" id="demo-backdrop"></div>
+    <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="demo-title">
+      <div class="modal-header">
+        <span class="demo-step-badge" id="demo-step-badge">Step 1 of 6</span>
+        <button class="modal-close" id="demo-close" type="button" aria-label="Close demo">&times;</button>
+      </div>
+      <h2 id="demo-title" class="modal-title"></h2>
+      <div id="demo-body" class="modal-body"></div>
+      <div class="modal-footer">
+        <button id="demo-prev" class="btn btn-outline" type="button">Back</button>
+        <div class="demo-dots" id="demo-dots"></div>
+        <button id="demo-next" class="btn btn-primary" type="button">Next</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <p>LoadPulse &middot; AQX Sports Analytics Data Bowl 5.0 &middot; Zero backend, offline-first, deterministic.</p>
+    <p class="footer-fine">Synthetic data for demonstration. Not medical advice. Consult a qualified sports scientist for real athlete decisions.</p>
+  </footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
