@@ -122,7 +122,11 @@ export function acwrZone(acwr) {
 
 /**
  * Compute the coupling bias at each index: coupled - uncoupled.
- * Positive bias means the coupled ratio understates the true (uncoupled) spike.
+ * When the bias is NEGATIVE, the coupled ratio is lower than the uncoupled
+ * ratio, meaning the coupled formulation UNDERSTATES a workload spike
+ * (the acute window inflates its own chronic denominator, pulling the
+ * ratio toward 1.0). When the bias is positive, the coupled ratio
+ * overstates the relative load.
  * @param {number[]} loads
  * @returns {number[]} bias values (null when either is null)
  */

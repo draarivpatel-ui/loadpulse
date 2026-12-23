@@ -4,7 +4,8 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v1';
+const CACHE_NAME = 'loadpulse-v2';
+const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [
   './',
@@ -33,7 +34,9 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((names) =>
-      names.filter((n) => n !== CACHE_NAME).forEach((n) => caches.delete(n))
+      names
+        .filter((n) => n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME)
+        .forEach((n) => caches.delete(n))
     )
   );
   self.clients.claim();

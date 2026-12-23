@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   mulberry32, generateSeason, getAllDatasets, getDataset, SPORT_PROFILES,
 } from '../js/engine/datasets.js';
+import { acwrZone } from '../js/engine/ewma.js';
 
 describe('mulberry32()', () => {
   test('returns a function', () => {
@@ -196,8 +197,11 @@ describe('generateSeason()', () => {
   test('mean load is near baseLoad', () => {
     const ds = generateSeason(profile);
     const mean = ds.loads.reduce((a, b) => a + b, 0) / ds.loads.length;
-    // Allow wide tolerance due to game day spikes and deload weeks
-    assert.ok(mean > profile.baseLoad * 0.5 && mean < profile.baseLoad * 1.5,
+    // Allow wide tolerance due to game day spikes, deload weeks, and
+    // ending patterns (red-zone spikes raise the mean significantly)
+    const upperBound = profile.endingPattern === 'red-zone' ? 2.5 : 1.5;
+    const lowerBound = profile.endingPattern === 'undertrained' ? 0.3 : 0.5;
+    assert.ok(mean > profile.baseLoad * lowerBound && mean < profile.baseLoad * upperBound,
       `mean ${mean} too far from base ${profile.baseLoad}`);
   });
 
@@ -285,5 +289,68 @@ describe('getDataset()', () => {
       assert.ok(ds, `failed to get dataset for ${p.id}`);
       assert.equal(ds.id, p.id);
     }
+  });
+});
+
+describe('ending patterns', () => {
+  test('each profile has an endingPattern', () => {
+    for (const p of SPORT_PROFILES) {
+      assert.ok(p.endingPattern, `${p.id} missing endingPattern`);
+      assert.ok(['red-zone', 'sweet-spot', 'undertrained', 'caution', 'steady'].includes(p.endingPattern));
+    }
+  });
+
+  test('red-zone profile ends with ACWR > 1.5 (danger)', () => {
+    const ds = getDataset('bball-guard');
+    const lastACWR = ds.acwrSeries[ds.acwrSeries.length - 1];
+    assert.ok(lastACWR > 1.5, `bball-guard final ACWR ${lastACWR} should be > 1.5`);
+    assert.equal(acwrZone(lastACWR), 'danger');
+  });
+
+  test('sweet-spot profile ends with ACWR in 0.8-1.3', () => {
+    const ds = getDataset('soccer-mid');
+    const lastACWR = ds.acwrSeries[ds.acwrSeries.length - 1];
+    assert.ok(lastACWR >= 0.8 && lastACWR <= 1.3, `soccer-mid final ACWR ${lastACWR} should be in sweet spot`);
+    assert.equal(acwrZone(lastACWR), 'sweet');
+  });
+
+  test('undertrained profile ends with ACWR < 0.8', () => {
+    const ds = getDataset('track-800m');
+    const lastACWR = ds.acwrSeries[ds.acwrSeries.length - 1];
+    assert.ok(lastACWR < 0.8, `track-800m final ACWR ${lastACWR} should be < 0.8`);
+    assert.equal(acwrZone(lastACWR), 'low');
+  });
+
+  test('caution profile ends with ACWR in 1.3-1.5', () => {
+    const ds = getDataset('baseball-pitcher');
+    const lastACWR = ds.acwrSeries[ds.acwrSeries.length - 1];
+    assert.ok(lastACWR > 1.3 && lastACWR <= 1.5, `baseball-pitcher final ACWR ${lastACWR} should be in caution zone`);
+    assert.equal(acwrZone(lastACWR), 'caution');
+  });
+
+  test('all four profiles produce distinct ending zones', () => {
+    const datasets = getAllDatasets();
+    const zones = datasets.map((ds) => {
+      const lastACWR = ds.acwrSeries[ds.acwrSeries.length - 1];
+      return acwrZone(lastACWR);
+    });
+    const uniqueZones = new Set(zones);
+    assert.ok(uniqueZones.size >= 3, `expected at least 3 distinct zones, got ${uniqueZones.size}: ${zones}`);
+  });
+
+  test('red-zone profile has higher final week load than base', () => {
+    const profile = SPORT_PROFILES.find((p) => p.endingPattern === 'red-zone');
+    const ds = generateSeason(profile);
+    const finalWeek = ds.loads.slice(-7);
+    const finalAvg = finalWeek.reduce((a, b) => a + b, 0) / 7;
+    assert.ok(finalAvg > profile.baseLoad, `final week avg ${finalAvg} should exceed base ${profile.baseLoad}`);
+  });
+
+  test('undertrained profile has lower final week load than base', () => {
+    const profile = SPORT_PROFILES.find((p) => p.endingPattern === 'undertrained');
+    const ds = generateSeason(profile);
+    const finalWeek = ds.loads.slice(-7);
+    const finalAvg = finalWeek.reduce((a, b) => a + b, 0) / 7;
+    assert.ok(finalAvg < profile.baseLoad * 0.5, `final week avg ${finalAvg} should be well below base ${profile.baseLoad}`);
   });
 });

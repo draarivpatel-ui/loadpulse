@@ -362,9 +362,46 @@ describe('csvTemplate()', () => {
     assert.ok(injuries.includes(1));
   });
 
-  test('template has at least 7 days of data', () => {
+  test('template has exactly 35 rows (meets >=28 day upload requirement)', () => {
     const t = csvTemplate();
     const { rows } = parseCSV(t);
-    assert.ok(rows.length >= 7);
+    assert.equal(rows.length, 35);
+  });
+
+  test('template round-trip: generated template passes upload validator (>=28 rows)', () => {
+    const t = csvTemplate();
+    const { rows, errors } = parseCSV(t);
+    assert.equal(errors.length, 0, 'template should parse without errors');
+    const { loads, injuries, dates } = rowsToLoadSeries(rows);
+    // This mirrors the upload validation in main.js handleCSVUpload
+    assert.ok(loads.length >= 28, `template has ${loads.length} rows, need >= 28`);
+    assert.equal(loads.length, injuries.length);
+    assert.equal(loads.length, dates.length);
+  });
+
+  test('template dates are consecutive', () => {
+    const t = csvTemplate();
+    const { dates } = rowsToLoadSeries(parseCSV(t).rows);
+    for (let i = 1; i < dates.length; i++) {
+      const prev = new Date(dates[i - 1] + 'T00:00:00Z');
+      const cur = new Date(dates[i] + 'T00:00:00Z');
+      const diff = (cur - prev) / 86400000;
+      assert.equal(diff, 1, `gap between ${dates[i - 1]} and ${dates[i]}`);
+    }
+  });
+
+  test('template loads are non-negative numbers', () => {
+    const t = csvTemplate();
+    const { loads } = rowsToLoadSeries(parseCSV(t).rows);
+    for (const load of loads) {
+      assert.equal(typeof load, 'number');
+      assert.ok(load >= 0, `negative load: ${load}`);
+    }
+  });
+
+  test('template is deterministic', () => {
+    const t1 = csvTemplate();
+    const t2 = csvTemplate();
+    assert.equal(t1, t2);
   });
 });

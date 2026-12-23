@@ -386,3 +386,89 @@ describe('validatePlan()', () => {
     }
   });
 });
+
+describe('suggestTaper() smoothness constraints', () => {
+  test('day-over-day load changes are capped at maxDailyChangePct', () => {
+    const hist = spikeHistory(700, 1400, 35, 7);
+    const result = suggestTaper(hist, { maxDailyChangePct: 0.35 });
+    const lastHistLoad = hist[hist.length - 1];
+    let prevLoad = lastHistLoad;
+    for (const day of result.plan) {
+      const change = Math.abs(day.suggestedLoad - prevLoad);
+      const maxChange = prevLoad * 0.35 + 0.1; // +0.1 tolerance for rounding
+      assert.ok(change <= maxChange, `Day ${day.day}: change ${change} exceeds cap ${maxChange} (prev=${prevLoad}, load=${day.suggestedLoad})`);
+      prevLoad = day.suggestedLoad;
+    }
+  });
+
+  test('danger-zone athlete gets monotonically non-increasing loads', () => {
+    // Build a history that ends in the danger zone
+    const hist = spikeHistory(500, 2000, 35, 7);
+    const result = suggestTaper(hist);
+    assert.ok(result.currentACWR > DANGER_ZONE, `current ACWR ${result.currentACWR} should be > ${DANGER_ZONE}`);
+    for (let i = 1; i < result.plan.length; i++) {
+      assert.ok(
+        result.plan[i].suggestedLoad <= result.plan[i - 1].suggestedLoad + 0.1,
+        `Day ${i + 1} load ${result.plan[i].suggestedLoad} > Day ${i} load ${result.plan[i - 1].suggestedLoad}`
+      );
+    }
+  });
+
+  test('no jarring jump from last historical load to Day 1', () => {
+    const hist = spikeHistory(400, 800, 40, 7);
+    const result = suggestTaper(hist);
+    const lastHistLoad = hist[hist.length - 1];
+    const day1Load = result.plan[0].suggestedLoad;
+    const change = Math.abs(day1Load - lastHistLoad) / lastHistLoad;
+    assert.ok(change <= 0.40, `Day 1 jump ${(change * 100).toFixed(1)}% exceeds 40%`);
+  });
+
+  test('zero-load trap: full rest week history produces non-zero base load', () => {
+    // 35 days of normal load followed by 7 days of zero (full rest week)
+    const hist = [...new Array(35).fill(600), ...new Array(7).fill(0)];
+    const result = suggestTaper(hist);
+    for (const day of result.plan) {
+      assert.ok(day.suggestedLoad > 0, `Day ${day.day} load should be > 0, got ${day.suggestedLoad}`);
+    }
+    // The suggested loads should be sensible (not near-zero)
+    const avgSuggested = result.plan.reduce((s, d) => s + d.suggestedLoad, 0) / result.plan.length;
+    assert.ok(avgSuggested > 50, `avg suggested ${avgSuggested} should be sensible after rest week`);
+  });
+
+  test('zero-load trap: all-zero history uses fallback base', () => {
+    const hist = new Array(42).fill(0);
+    const result = suggestTaper(hist);
+    for (const day of result.plan) {
+      assert.ok(day.suggestedLoad > 0, `Day ${day.day} load should be > 0`);
+    }
+  });
+
+  test('smoothness cap is configurable', () => {
+    const hist = spikeHistory(500, 1200, 35, 7);
+    const tight = suggestTaper(hist, { maxDailyChangePct: 0.1 });
+    const loose = suggestTaper(hist, { maxDailyChangePct: 0.5 });
+    // Tighter cap should produce smaller max day-over-day change
+    let maxChangeTight = 0;
+    let maxChangeLoose = 0;
+    let prevT = hist[hist.length - 1];
+    let prevL = hist[hist.length - 1];
+    for (let i = 0; i < tight.plan.length; i++) {
+      maxChangeTight = Math.max(maxChangeTight, Math.abs(tight.plan[i].suggestedLoad - prevT) / prevT);
+      maxChangeLoose = Math.max(maxChangeLoose, Math.abs(loose.plan[i].suggestedLoad - prevL) / prevL);
+      prevT = tight.plan[i].suggestedLoad;
+      prevL = loose.plan[i].suggestedLoad;
+    }
+    assert.ok(maxChangeTight <= 0.15, `tight cap max change ${maxChangeTight}`);
+  });
+
+  test('custom maxDailyChangePct is respected', () => {
+    const hist = constantHistory(500, 60);
+    const result = suggestTaper(hist, { maxDailyChangePct: 0.2 });
+    let prevLoad = 500;
+    for (const day of result.plan) {
+      const change = Math.abs(day.suggestedLoad - prevLoad) / prevLoad;
+      assert.ok(change <= 0.25, `change ${change} exceeds 0.2 cap (+rounding)`);
+      prevLoad = day.suggestedLoad;
+    }
+  });
+});

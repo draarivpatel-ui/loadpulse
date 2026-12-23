@@ -150,18 +150,46 @@ export function toCSV(rows, headers) {
 
 /**
  * Generate a CSV template string for download.
+ * Produces 35 days of sample data so the template meets the minimum
+ * 28-day upload requirement and can be round-tripped immediately.
  * @returns {string}
  */
 export function csvTemplate() {
-  const lines = [
-    'date,load,injury,notes',
-    '2026-01-01,500,0,Morning practice',
-    '2026-01-02,650,0,Scrimmage',
-    '2026-01-03,0,0,Rest day',
-    '2026-01-04,800,0,Game day',
-    '2026-01-05,400,0,Recovery',
-    '2026-01-06,700,0,Practice',
-    '2026-01-07,900,1,Injured during drill',
+  const lines = ['date,load,injury,notes'];
+  const startDate = new Date('2026-01-05T00:00:00Z');
+  const notes = [
+    'Morning practice', 'Scrimmage', 'Rest day', 'Game day',
+    'Recovery', 'Practice', 'Team drill', 'Strength training',
+    'Film session', 'Light practice', 'Game day', 'Recovery',
+    'Practice', 'Scrimmage', 'Rest day', 'Morning practice',
+    'Team drill', 'Game day', 'Recovery', 'Practice',
+    'Strength training', 'Light practice', 'Game day', 'Recovery',
+    'Practice', 'Team drill', 'Rest day', 'Morning practice',
+    'Scrimmage', 'Game day', 'Recovery', 'Practice',
+    'Light practice', 'Team drill', 'Injured during drill',
   ];
+  // Deterministic pseudo-random loads using a simple LCG for variety
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+
+  for (let d = 0; d < 35; d++) {
+    const date = new Date(startDate.getTime() + d * 86400000);
+    const dateStr = date.toISOString().slice(0, 10);
+    const dow = d % 7;
+    let load;
+    if (dow === 6) {
+      load = 0; // rest day
+    } else if (dow === 4 || dow === 5) {
+      load = Math.round(700 + rand() * 300); // game days
+    } else {
+      load = Math.round(400 + rand() * 400); // practice days
+    }
+    const injury = d === 34 ? 1 : 0; // one injury on the last day
+    const note = notes[d % notes.length];
+    lines.push(`${dateStr},${load},${injury},${note}`);
+  }
   return lines.join('\n');
 }

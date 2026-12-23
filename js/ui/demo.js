@@ -18,7 +18,7 @@ const DEMO_STEPS = [
            <p>&bull; <strong>EWMA</strong> (Williams et al. 2017): exponentially weighted, responds fastest to spikes.<br>
               &bull; <strong>Coupled 7:28</strong>: rolling average where the chronic window <em>includes</em> the acute days.<br>
               &bull; <strong>Uncoupled 7:28</strong>: rolling average where the windows are fully separate.</p>
-           <p>The coupling bias chart shows how the coupled ratio <strong>understates danger</strong> because the acute spike inflates its own denominator.</p>`,
+           <p>The coupling bias chart (zero-centered) shows how the coupled ratio <strong>understates danger</strong> (negative bias) because the acute spike inflates its own denominator.</p>`,
     action: { label: 'Open ACWR Analysis', tab: 'acwr' },
   },
   {
@@ -35,23 +35,24 @@ const DEMO_STEPS = [
            <p>LoadPulse validates the model with:</p>
            <p>&bull; <strong>Brier score</strong>: mean squared error of probabilistic predictions.<br>
               &bull; <strong>ROC-AUC</strong>: discrimination ability across all thresholds.<br>
-              &bull; <strong>Precision/Recall</strong> at configurable alert thresholds (0.3, 0.5, 0.7).<br>
-              &bull; <strong>Calibration bins</strong>: predicted vs observed frequency across 10 bins.</p>
-           <p>Four deterministic synthetic seasons (basketball, soccer, track, baseball) provide the test data.</p>`,
+              &bull; <strong>Precision/Recall</strong> at configurable alert thresholds (0.10, 0.20, 0.30).<br>
+              &bull; <strong>Calibration bins</strong>: predicted vs observed frequency across 10 bins.<br>
+              &bull; <strong>Held-out evaluation</strong>: fitted on first 60% of season, tested on final 40%.</p>
+           <p>Four deterministic synthetic seasons (basketball, soccer, track, baseball) provide the test data. The basketball guard ends the season in the red zone (ACWR above 1.5) for a live danger-zone demo.</p>`,
     action: { label: 'Open Injury Risk', tab: 'risk' },
   },
   {
-    title: 'Tapering Optimizer',
+    title: '7-Day Load Taper Planner',
     body: `<p>The <strong>What-If planner</strong> projects your next 7 days. Adjust any daily load and watch the projected ACWR update in real time.</p>
-           <p>Click <strong>Auto-Suggest Taper</strong> and the optimizer binary-searches the maximum safe load for each day to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness.</p>
+           <p>Click <strong>Auto-Suggest Taper</strong> and the optimizer binary-searches the maximum safe load for each day to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness. Daily load changes are capped for smooth, realistic ramps.</p>
            <p>Every plan is validated against hard danger caps. Violations are flagged inline.</p>`,
-    action: { label: 'Open Taper Optimizer', tab: 'optimizer' },
+    action: { label: 'Open Taper Planner', tab: 'optimizer' },
   },
   {
     title: 'Your Data, Your Export',
     body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or download the template to get started.</p>
            <p>Export the full analysis as <strong>CSV</strong> or <strong>JSON</strong> for offline review. The service worker caches every asset, so LoadPulse works fully offline after the first visit.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 100+ deterministic unit tests.</p>`,
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 300+ deterministic unit tests.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];

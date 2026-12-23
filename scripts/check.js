@@ -181,6 +181,7 @@ const required = [
   'index.html',
   'package.json',
   'sw.js',
+  'LICENSE',
   'css/styles.css',
   'js/main.js',
   'js/engine/ewma.js',

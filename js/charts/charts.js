@@ -54,15 +54,18 @@ function hideTooltip() {
 /**
  * Render the ACWR danger-zone band chart.
  * Shows ACWR line with colored background bands for risk zones.
+ * When `zeroCentered` is true, renders a difference chart with a
+ * zero-centered Y axis (no danger bands, clear y=0 reference line).
  *
  * @param {HTMLElement} container
  * @param {object} opts
  * @param {number[]} opts.dates - x-axis labels (date strings)
  * @param {object[]} opts.series - [{name, values, color, dash}]
  * @param {number} [opts.height=320]
+ * @param {boolean} [opts.zeroCentered=false] - render as zero-centered difference chart
  */
 export function renderACWRChart(container, opts) {
-  const { dates, series, height = 320 } = opts;
+  const { dates, series, height = 320, zeroCentered = false } = opts;
   container.innerHTML = '';
   if (!dates.length || !series.length) return;
 
@@ -75,45 +78,65 @@ export function renderACWRChart(container, opts) {
   const svg = el('svg', {
     viewBox: `0 0 ${W} ${H}`,
     role: 'img',
-    'aria-label': 'ACWR chart with danger zone bands',
+    'aria-label': zeroCentered ? 'Coupling bias difference chart' : 'ACWR chart with danger zone bands',
   });
 
   // Collect all values for y-domain
   const allVals = series.flatMap((s) => s.values).filter((v) => v !== null && !Number.isNaN(v));
-  const yMax = Math.max(2.0, ...allVals) * 1.1;
-  const yMin = 0;
+
+  let yMax, yMin;
+  if (zeroCentered) {
+    const absMax = Math.max(0.1, ...allVals.map((v) => Math.abs(v))) * 1.15;
+    yMax = absMax;
+    yMin = -absMax;
+  } else {
+    yMax = Math.max(2.0, ...allVals) * 1.1;
+    yMin = 0;
+  }
 
   const x = (i) => margin.left + (i / Math.max(1, dates.length - 1)) * iw;
   const y = (v) => margin.top + ih - ((v - yMin) / (yMax - yMin)) * ih;
 
-  // Danger zone bands
-  const bands = [
-    { from: 0, to: 0.8, color: cssVar('--low-subtle'), label: 'Under-trained' },
-    { from: 0.8, to: 1.3, color: cssVar('--sweet-subtle'), label: 'Sweet spot' },
-    { from: 1.3, to: 1.5, color: cssVar('--caution-subtle'), label: 'Caution' },
-    { from: 1.5, to: yMax, color: cssVar('--danger-subtle'), label: 'Danger' },
-  ];
-
-  for (const band of bands) {
-    const y1 = y(Math.min(band.to, yMax));
-    const y2 = y(Math.max(band.from, yMin));
-    el('rect', {
-      x: margin.left, y: y1, width: iw, height: Math.max(0, y2 - y1),
-      fill: band.color, opacity: 0.5,
-    }, svg);
-  }
-
-  // Zone boundary lines
-  for (const z of [0.8, 1.3, 1.5]) {
-    if (z > yMax) continue;
+  if (zeroCentered) {
+    // Zero reference line (prominent)
     el('line', {
-      x1: margin.left, y1: y(z), x2: W - margin.right, y2: y(z),
-      stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.5,
+      x1: margin.left, y1: y(0), x2: W - margin.right, y2: y(0),
+      stroke: cssVar('--chart-axis'), 'stroke-width': 1.5, opacity: 0.8,
     }, svg);
     el('text', {
-      x: W - margin.right + 4, y: y(z) + 3,
-      'font-size': 9, fill: cssVar('--text-muted'),
-    }, svg).textContent = z.toFixed(1);
+      x: W - margin.right + 4, y: y(0) + 3,
+      'font-size': 9, fill: cssVar('--text-muted'), 'font-weight': 700,
+    }, svg).textContent = '0';
+  } else {
+    // Danger zone bands
+    const bands = [
+      { from: 0, to: 0.8, color: cssVar('--low-subtle'), label: 'Under-trained' },
+      { from: 0.8, to: 1.3, color: cssVar('--sweet-subtle'), label: 'Sweet spot' },
+      { from: 1.3, to: 1.5, color: cssVar('--caution-subtle'), label: 'Caution' },
+      { from: 1.5, to: yMax, color: cssVar('--danger-subtle'), label: 'Danger' },
+    ];
+
+    for (const band of bands) {
+      const y1 = y(Math.min(band.to, yMax));
+      const y2 = y(Math.max(band.from, yMin));
+      el('rect', {
+        x: margin.left, y: y1, width: iw, height: Math.max(0, y2 - y1),
+        fill: band.color, opacity: 0.5,
+      }, svg);
+    }
+
+    // Zone boundary lines
+    for (const z of [0.8, 1.3, 1.5]) {
+      if (z > yMax) continue;
+      el('line', {
+        x1: margin.left, y1: y(z), x2: W - margin.right, y2: y(z),
+        stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.5,
+      }, svg);
+      el('text', {
+        x: W - margin.right + 4, y: y(z) + 3,
+        'font-size': 9, fill: cssVar('--text-muted'),
+      }, svg).textContent = z.toFixed(1);
+    }
   }
 
   // Grid lines + y-axis labels
@@ -128,7 +151,7 @@ export function renderACWRChart(container, opts) {
     el('text', {
       x: margin.left - 6, y: yy + 3, 'text-anchor': 'end',
       'font-size': 10, fill: cssVar('--text-muted'),
-    }, svg).textContent = val.toFixed(1);
+    }, svg).textContent = zeroCentered ? val.toFixed(2) : val.toFixed(1);
   }
 
   // X-axis labels (show ~6 dates)
@@ -781,11 +804,20 @@ export function renderOptimizerChart(container, opts) {
     el('circle', { cx: x(historical.length + i), cy: y(v), r: 4, fill: cssVar('--accent') }, svg);
   });
 
-  // X-axis labels
-  const allLabels = [...labels.slice(-14), ...Array(projected.length).fill(null).map((_, i) => `+${i + 1}d`)];
+  // X-axis labels: align every historical label with its data point,
+  // then append +1d..+Nd for each projected day.
+  const allLabels = [
+    ...labels,
+    ...Array(projected.length).fill(null).map((_, i) => `+${i + 1}d`),
+  ];
   const labelEvery = Math.max(1, Math.floor(allLabels.length / 8));
   for (let i = 0; i < allLabels.length; i += labelEvery) {
     el('text', { x: x(i), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 8, fill: cssVar('--text-muted') }, svg).textContent = allLabels[i] || '';
+  }
+  // Always label the final projected day
+  const lastIdx = allLabels.length - 1;
+  if (lastIdx % labelEvery !== 0) {
+    el('text', { x: x(lastIdx), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 8, fill: cssVar('--text-muted') }, svg).textContent = allLabels[lastIdx] || '';
   }
 
   el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);

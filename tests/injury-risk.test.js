@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   sigmoid, injuryRisk, brierScore, rocAUC, precisionRecallAtThreshold,
   rocCurve, calibrationBins, evaluateModel,
+  fitLogisticRegression, trainTestSplit, baseRateBrier, predictRisks,
+  acwrFeatures, evaluateModelHeldOut,
 } from '../js/engine/injury-risk.js';
 
 describe('sigmoid()', () => {
@@ -461,5 +463,256 @@ describe('evaluateModel()', () => {
     // With all-zero coefs, sigmoid(0) = 0.5 for both
     assert.equal(result.predicted[0], 0.5);
     assert.equal(result.predicted[1], 0.5);
+  });
+});
+
+describe('acwrFeatures()', () => {
+  test('returns [1, x, x^2] where x = acwr - 1.0', () => {
+    const f = acwrFeatures(1.5);
+    assert.equal(f.length, 3);
+    assert.equal(f[0], 1);
+    assert.ok(Math.abs(f[1] - 0.5) < 1e-15);
+    assert.ok(Math.abs(f[2] - 0.25) < 1e-15);
+  });
+
+  test('acwr=1.0 gives [1, 0, 0]', () => {
+    const f = acwrFeatures(1.0);
+    assert.deepEqual(f, [1, 0, 0]);
+  });
+});
+
+describe('fitLogisticRegression()', () => {
+  test('returns coefficients object with b0, b1, b2', () => {
+    const coef = fitLogisticRegression([0.8, 1.0, 1.2, 1.5], [0, 0, 0, 1]);
+    assert.ok('b0' in coef);
+    assert.ok('b1' in coef);
+    assert.ok('b2' in coef);
+    assert.equal(typeof coef.b0, 'number');
+    assert.equal(typeof coef.b1, 'number');
+    assert.equal(typeof coef.b2, 'number');
+  });
+
+  test('empty input returns default coefficients', () => {
+    const coef = fitLogisticRegression([], []);
+    assert.equal(coef.b0, -2.5);
+    assert.equal(coef.b1, 0);
+    assert.equal(coef.b2, 3.0);
+  });
+
+  test('is deterministic: same input produces same output', () => {
+    const x = [0.5, 0.8, 1.0, 1.2, 1.5, 1.8, 2.0];
+    const y = [1, 0, 0, 0, 1, 1, 1];
+    const c1 = fitLogisticRegression(x, y);
+    const c2 = fitLogisticRegression(x, y);
+    assert.equal(c1.b0, c2.b0);
+    assert.equal(c1.b1, c2.b1);
+    assert.equal(c1.b2, c2.b2);
+  });
+
+  test('learns positive b2 for U-shaped data', () => {
+    // Injuries at both extremes, none in the middle
+    const x = [0.3, 0.5, 0.7, 0.9, 1.0, 1.1, 1.3, 1.5, 1.7, 1.9];
+    const y = [1, 1, 0, 0, 0, 0, 0, 1, 1, 1];
+    const coef = fitLogisticRegression(x, y, { learningRate: 0.5, iterations: 3000, l2: 0.001 });
+    assert.ok(coef.b2 > 0, `b2 should be positive for U-shaped data, got ${coef.b2}`);
+  });
+
+  test('fitted model predicts higher risk at extremes', () => {
+    const x = [0.3, 0.5, 0.7, 0.9, 1.0, 1.1, 1.3, 1.5, 1.7, 1.9];
+    const y = [1, 1, 0, 0, 0, 0, 0, 1, 1, 1];
+    const coef = fitLogisticRegression(x, y, { learningRate: 0.5, iterations: 3000, l2: 0.001 });
+    const rLow = injuryRisk(0.3, coef);
+    const rMid = injuryRisk(1.0, coef);
+    const rHigh = injuryRisk(1.9, coef);
+    assert.ok(rLow > rMid, 'low ACWR should have higher risk than mid');
+    assert.ok(rHigh > rMid, 'high ACWR should have higher risk than mid');
+  });
+
+  test('L2 regularization shrinks coefficients toward zero', () => {
+    const x = [0.5, 0.8, 1.0, 1.2, 1.5, 1.8];
+    const y = [1, 0, 0, 0, 1, 1];
+    const noReg = fitLogisticRegression(x, y, { l2: 0 });
+    const highReg = fitLogisticRegression(x, y, { l2: 1.0 });
+    const normNoReg = Math.abs(noReg.b1) + Math.abs(noReg.b2);
+    const normHighReg = Math.abs(highReg.b1) + Math.abs(highReg.b2);
+    assert.ok(normHighReg <= normNoReg + 1e-10, 'L2 should shrink coefficients');
+  });
+});
+
+describe('trainTestSplit()', () => {
+  test('returns train and test sets', () => {
+    const x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    const y = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1];
+    const { trainX, trainY, testX, testY } = trainTestSplit(x, y);
+    assert.ok(trainX.length > 0);
+    assert.ok(testX.length > 0);
+    assert.equal(trainX.length + testX.length, x.length);
+    assert.equal(trainY.length + testY.length, y.length);
+  });
+
+  test('approximately 60/40 split', () => {
+    const x = Array.from({ length: 100 }, (_, i) => i);
+    const y = Array.from({ length: 100 }, (_, i) => i % 2);
+    const { trainX, testX } = trainTestSplit(x, y);
+    assert.ok(trainX.length >= 55 && trainX.length <= 65, `train size ${trainX.length}`);
+    assert.ok(testX.length >= 35 && testX.length <= 45, `test size ${testX.length}`);
+  });
+
+  test('is deterministic', () => {
+    const x = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+    const y = [0, 1, 0, 1, 0, 1, 0, 1, 0, 1];
+    const s1 = trainTestSplit(x, y);
+    const s2 = trainTestSplit(x, y);
+    assert.deepEqual(s1.trainX, s2.trainX);
+    assert.deepEqual(s1.testX, s2.testX);
+  });
+
+  test('interleaved split covers full range in both sets', () => {
+    const x = Array.from({ length: 50 }, (_, i) => i * 0.1);
+    const y = Array.from({ length: 50 }, () => 0);
+    const { trainX, testX } = trainTestSplit(x, y);
+    const trainMin = Math.min(...trainX);
+    const trainMax = Math.max(...trainX);
+    const testMin = Math.min(...testX);
+    const testMax = Math.max(...testX);
+    // Both sets should span most of the range (interleaved, not temporal)
+    assert.ok(trainMax - trainMin > 3.0, 'train should cover wide range');
+    assert.ok(testMax - testMin > 3.0, 'test should cover wide range');
+  });
+
+  test('no overlap between train and test indices', () => {
+    const x = Array.from({ length: 20 }, (_, i) => i);
+    const y = Array.from({ length: 20 }, () => 0);
+    const { trainX, testX } = trainTestSplit(x, y);
+    const trainSet = new Set(trainX);
+    for (const v of testX) {
+      assert.ok(!trainSet.has(v), `value ${v} in both train and test`);
+    }
+  });
+});
+
+describe('baseRateBrier()', () => {
+  test('returns 0 for empty input', () => {
+    assert.equal(baseRateBrier([]), 0);
+  });
+
+  test('all same label gives Brier of 0', () => {
+    assert.equal(baseRateBrier([1, 1, 1, 1]), 0);
+    assert.equal(baseRateBrier([0, 0, 0, 0]), 0);
+  });
+
+  test('balanced labels give Brier of 0.25', () => {
+    const brier = baseRateBrier([0, 1, 0, 1]);
+    assert.ok(Math.abs(brier - 0.25) < 1e-15);
+  });
+
+  test('known value: 25% positive rate', () => {
+    // base rate = 0.25, Brier = 0.75*(0.25)^2 + 0.25*(0.75)^2 = 0.75*0.0625 + 0.25*0.5625 = 0.046875 + 0.140625 = 0.1875
+    const brier = baseRateBrier([1, 0, 0, 0]);
+    assert.ok(Math.abs(brier - 0.1875) < 1e-15);
+  });
+
+  test('is always in [0, 0.25]', () => {
+    for (const labels of [[0, 1], [0, 0, 1], [1, 1, 0, 0, 0], [0, 0, 0, 1, 1, 1]]) {
+      const brier = baseRateBrier(labels);
+      assert.ok(brier >= 0 && brier <= 0.25, `brier ${brier} out of range`);
+    }
+  });
+});
+
+describe('predictRisks()', () => {
+  test('returns array matching input length', () => {
+    const pred = predictRisks([0.8, 1.0, 1.2], { b0: -2.5, b1: 0, b2: 3.0 });
+    assert.equal(pred.length, 3);
+  });
+
+  test('matches injuryRisk for each value', () => {
+    const coef = { b0: -2.0, b1: 0.5, b2: 4.0 };
+    const acwr = [0.5, 1.0, 1.5];
+    const pred = predictRisks(acwr, coef);
+    for (let i = 0; i < acwr.length; i++) {
+      assert.ok(Math.abs(pred[i] - injuryRisk(acwr[i], coef)) < 1e-15);
+    }
+  });
+});
+
+describe('evaluateModelHeldOut()', () => {
+  const acwrValues = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7, 1.8, 1.9, 2.0];
+  const injuries =    [1,   1,   0,   0,   0,   0,   0,   0,   0,   1,   1,   1,   1,   1,   1,   1];
+
+  test('returns all expected keys', () => {
+    const result = evaluateModelHeldOut(acwrValues, injuries);
+    assert.ok('coef' in result);
+    assert.ok('predicted' in result);
+    assert.ok('actual' in result);
+    assert.ok('brier' in result);
+    assert.ok('baselineBrier' in result);
+    assert.ok('beatsBaseline' in result);
+    assert.ok('auc' in result);
+    assert.ok('curve' in result);
+    assert.ok('bins' in result);
+    assert.ok('prAtThresholds' in result);
+    assert.ok('trainSize' in result);
+    assert.ok('testSize' in result);
+  });
+
+  test('train and test sizes sum to input length', () => {
+    const result = evaluateModelHeldOut(acwrValues, injuries);
+    assert.equal(result.trainSize + result.testSize, acwrValues.length);
+  });
+
+  test('predicted length matches test size', () => {
+    const result = evaluateModelHeldOut(acwrValues, injuries);
+    assert.equal(result.predicted.length, result.testSize);
+    assert.equal(result.actual.length, result.testSize);
+  });
+
+  test('beatsBaseline is boolean', () => {
+    const result = evaluateModelHeldOut(acwrValues, injuries);
+    assert.equal(typeof result.beatsBaseline, 'boolean');
+  });
+
+  test('beatsBaseline equals (brier < baselineBrier)', () => {
+    const result = evaluateModelHeldOut(acwrValues, injuries);
+    assert.equal(result.beatsBaseline, result.brier < result.baselineBrier);
+  });
+
+  test('default thresholds are [0.1, 0.2, 0.3]', () => {
+    const result = evaluateModelHeldOut(acwrValues, injuries);
+    assert.equal(result.prAtThresholds.length, 3);
+    assert.equal(result.prAtThresholds[0].threshold, 0.1);
+    assert.equal(result.prAtThresholds[1].threshold, 0.2);
+    assert.equal(result.prAtThresholds[2].threshold, 0.3);
+  });
+
+  test('is deterministic', () => {
+    const r1 = evaluateModelHeldOut(acwrValues, injuries);
+    const r2 = evaluateModelHeldOut(acwrValues, injuries);
+    assert.equal(r1.brier, r2.brier);
+    assert.equal(r1.auc, r2.auc);
+    assert.deepEqual(r1.coef, r2.coef);
+  });
+
+  test('fitting on separable data achieves AUC > 0.7', () => {
+    // Strong U-shaped signal
+    const x = [];
+    const y = [];
+    for (let i = 0; i < 50; i++) {
+      const acwr = 0.3 + (i / 49) * 1.7; // 0.3 to 2.0
+      x.push(acwr);
+      const dist = Math.abs(acwr - 1.0);
+      y.push(dist > 0.4 ? 1 : 0);
+    }
+    const result = evaluateModelHeldOut(x, y, {
+      fitOpts: { learningRate: 0.5, iterations: 3000, l2: 0.001 },
+    });
+    assert.ok(result.auc > 0.7, `AUC ${result.auc} should be > 0.7`);
+  });
+
+  test('custom thresholds are respected', () => {
+    const result = evaluateModelHeldOut(acwrValues, injuries, { thresholds: [0.15, 0.25] });
+    assert.equal(result.prAtThresholds.length, 2);
+    assert.equal(result.prAtThresholds[0].threshold, 0.15);
+    assert.equal(result.prAtThresholds[1].threshold, 0.25);
   });
 });

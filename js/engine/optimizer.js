@@ -75,6 +75,7 @@ export function projectBanister(historicalLoads, plannedLoads, opts = {}) {
  * @param {number} [opts.targetMin=0.8] - target ACWR floor
  * @param {number} [opts.floorPct=0.3] - min load as fraction of recent avg
  * @param {number} [opts.maxCap] - absolute max daily load cap
+ * @param {number} [opts.maxDailyChangePct=0.35] - max day-over-day load change (smoothness cap)
  * @returns {{plan: object[], finalACWR: number|null, fitnessPreserved: boolean, message: string}}
  */
 export function suggestTaper(historicalLoads, opts = {}) {
@@ -84,6 +85,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
     targetMin = SWEET_SPOT_MIN,
     floorPct = 0.3,
     maxCap,
+    maxDailyChangePct = 0.35,
   } = opts;
 
   if (!Array.isArray(historicalLoads) || historicalLoads.length === 0) {
@@ -105,11 +107,31 @@ export function suggestTaper(historicalLoads, opts = {}) {
 
   const currentACWR = chronicState === 0 ? null : acuteState / chronicState;
 
-  // Recent average load (last 7 days) for floor calculation
-  const recentWindow = historicalLoads.slice(-7);
-  const recentAvg = recentWindow.reduce((a, b) => a + b, 0) / recentWindow.length;
-  const loadFloor = recentAvg * floorPct;
-  const absMax = maxCap ?? recentAvg * 2.0;
+  // Use the chronic EWMA state as the base load for floor/cap calculation.
+  // This represents the long-term average load and is robust to short-term
+  // spikes (e.g. a red-zone tournament week) or drops (e.g. a rest week).
+  let baseAvg = chronicState;
+
+  // Fix zero-load trap: when chronic state is zero or near-zero (e.g.
+  // after a full rest week), fall back to the broader historical average
+  // so the rebuild starts from a sensible non-zero base load.
+  if (baseAvg < 1) {
+    const nonZeroLoads = historicalLoads.filter((l) => l > 0);
+    baseAvg = nonZeroLoads.length > 0
+      ? nonZeroLoads.reduce((a, b) => a + b, 0) / nonZeroLoads.length
+      : 100;
+  }
+
+  const loadFloor = Math.max(baseAvg * floorPct, 1);
+  const absMax = maxCap ?? baseAvg * 2.0;
+
+  // Last historical load for smoothness anchoring. If the last load is
+  // an extreme outlier (> 3x chronic base), use the chronic base instead
+  // to avoid anchoring the smoothness cap to a spike.
+  const rawLastLoad = historicalLoads[hLen - 1];
+  const lastLoad = rawLastLoad > 0 && rawLastLoad <= baseAvg * 3
+    ? rawLastLoad
+    : baseAvg;
 
   // Current fitness for preservation check
   const histBanister = banister(historicalLoads);
@@ -133,6 +155,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
   const plan = [];
   let projectedAcute = acuteState;
   let projectedChronic = chronicState;
+  let prevLoad = lastLoad;
 
   for (let d = 0; d < days; d++) {
     // Binary search for the load that steers ACWR toward targetACWR.
@@ -141,8 +164,6 @@ export function suggestTaper(historicalLoads, opts = {}) {
     let hi = absMax;
     let bestLoad = loadFloor;
 
-    // If even the floor load pushes ACWR above target, use the floor.
-    // If even the max load keeps ACWR below target, use the max.
     for (let iter = 0; iter < 50; iter++) {
       const mid = (lo + hi) / 2;
       const nextAcute = LAMBDA_ACUTE * mid + (1 - LAMBDA_ACUTE) * projectedAcute;
@@ -156,8 +177,24 @@ export function suggestTaper(historicalLoads, opts = {}) {
       }
     }
 
+    // Enforce smooth daily ramp/taper: limit day-over-day change to
+    // maxDailyChangePct of the previous day's load. This prevents jarring
+    // jumps (e.g. 427 -> 804 on Day 1) and ensures danger-zone tapers
+    // monotonically reduce load rather than climb.
+    const maxChange = prevLoad * maxDailyChangePct;
+    const smoothMin = Math.max(loadFloor, prevLoad - maxChange);
+    const smoothMax = Math.min(absMax, prevLoad + maxChange);
+
+    let suggestedLoad = Math.max(smoothMin, Math.min(smoothMax, bestLoad));
+
+    // When in danger zone (ACWR > DANGER_ZONE), enforce monotonic reduction:
+    // each day's load must not exceed the previous day's load.
+    if (currentACWR !== null && currentACWR > DANGER_ZONE) {
+      suggestedLoad = Math.min(suggestedLoad, prevLoad);
+    }
+
     // Round to 1 decimal for practicality
-    const suggestedLoad = Math.max(loadFloor, Math.min(absMax, Math.round(bestLoad * 10) / 10));
+    suggestedLoad = Math.max(loadFloor, Math.min(absMax, Math.round(suggestedLoad * 10) / 10));
 
     // Update projected states
     projectedAcute = LAMBDA_ACUTE * suggestedLoad + (1 - LAMBDA_ACUTE) * projectedAcute;
@@ -174,6 +211,8 @@ export function suggestTaper(historicalLoads, opts = {}) {
         : projectedDayACWR <= DANGER_ZONE ? 'caution'
         : 'danger',
     });
+
+    prevLoad = suggestedLoad;
   }
 
   const finalACWR = plan.length > 0 ? plan[plan.length - 1].projectedACWR : currentACWR;

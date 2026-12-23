@@ -40,6 +40,9 @@ export function mulberry32(seed) {
  * @param {number} profile.weeklyVariation - 0..1 amplitude of weekly cycle
  * @param {number[]} profile.gameDays - days of week (0=Mon) with games
  * @param {number} profile.injuryPropensity - multiplier on injury probability
+ * @param {string} [profile.endingPattern='steady'] - how the season ends:
+ *   'red-zone' (final spike ACWR > 1.5), 'sweet-spot' (0.8-1.3),
+ *   'undertrained' (< 0.8), 'caution' (1.3-1.5), or 'steady'
  * @param {number} [days=112]
  * @returns {object} dataset
  */
@@ -47,6 +50,8 @@ export function generateSeason(profile, days = 112) {
   const rng = mulberry32(profile.seed);
   const loads = [];
   const dates = [];
+  const endingPattern = profile.endingPattern || 'steady';
+  const totalWeeks = Math.ceil(days / 7);
 
   const startDate = new Date('2026-01-05T00:00:00Z');
 
@@ -82,9 +87,27 @@ export function generateSeason(profile, days = 112) {
       load *= 1.5 + rng() * 0.5;
     }
 
-    // Deload week every 4th week
-    if (week % 4 === 3) {
+    // Deload week every 4th week, EXCEPT the final week when an
+    // ending pattern needs to control the closing ACWR zone.
+    const isFinalWeek = week === totalWeeks - 1;
+    const isPenultimateWeek = week === totalWeeks - 2;
+    if (week % 4 === 3 && !(isFinalWeek && endingPattern !== 'steady')) {
       load *= 0.6;
+    }
+
+    // Ending pattern overrides for the final two weeks
+    if (endingPattern === 'red-zone' && (isFinalWeek || isPenultimateWeek)) {
+      // Tournament crunch: massive load spike to push ACWR above 1.5
+      load *= isFinalWeek ? 7.5 : 5.0;
+    } else if (endingPattern === 'undertrained' && (isFinalWeek || isPenultimateWeek)) {
+      // Post-season shutdown: drastically reduced load
+      load *= isFinalWeek ? 0.10 : 0.25;
+    } else if (endingPattern === 'caution' && isFinalWeek) {
+      // Moderate ramp into playoffs
+      load *= 1.8;
+    } else if (endingPattern === 'sweet-spot' && isFinalWeek) {
+      // Controlled taper into championship week
+      load *= 0.85;
     }
 
     loads.push(Math.round(load * 10) / 10);
@@ -93,16 +116,21 @@ export function generateSeason(profile, days = 112) {
   // Compute EWMA ACWR for injury label generation
   const acwrSeries = ewmaACWR(loads);
 
-  // Generate injury labels: probabilistic based on ACWR risk
+  // Generate injury labels: probabilistic based on ACWR risk.
+  // Uses a steep U-shaped risk curve so the logistic regression has a
+  // clear signal to learn from. Extreme ACWR values (very high or very
+  // low) produce high injury probability; mid-range ACWR is protective.
+  // risk = sigmoid(-3.0 + 10.0 * (acwr - 1.0)^2) * injuryPropensity
   const injuries = [];
   const injuryRng = mulberry32(profile.seed + 999);
+  const labelCoef = { b0: -3.0, b1: 0, b2: 10.0 };
   for (let d = 0; d < days; d++) {
     const acwr = acwrSeries[d];
     if (acwr === null || d < 28) {
       injuries.push(0);
       continue;
     }
-    const risk = injuryRisk(acwr) * profile.injuryPropensity;
+    const risk = Math.min(0.95, injuryRisk(acwr, labelCoef) * profile.injuryPropensity);
     injuries.push(injuryRng() < risk ? 1 : 0);
   }
 
@@ -131,8 +159,9 @@ export const SPORT_PROFILES = [
     weeklyVariation: 0.7,
     gameDays: [4, 5], // Fri, Sat
     injuryPropensity: 1.1,
+    endingPattern: 'red-zone',
     description:
-      'High-intensity guard with frequent game days, sharp weekly spikes, and minimal recovery windows.',
+      'High-intensity guard with frequent game days, sharp weekly spikes, and minimal recovery windows. Ends season in a tournament crunch with ACWR in the danger zone.',
   },
   {
     id: 'soccer-mid',
@@ -144,8 +173,9 @@ export const SPORT_PROFILES = [
     weeklyVariation: 0.6,
     gameDays: [5], // Sat
     injuryPropensity: 1.0,
+    endingPattern: 'sweet-spot',
     description:
-      'High-volume midfielder covering 10-12km per match. Sustained aerobic load with weekly match spikes.',
+      'High-volume midfielder covering 10-12km per match. Sustained aerobic load with weekly match spikes. Ends season in the sweet spot with a controlled taper.',
   },
   {
     id: 'track-800m',
@@ -157,8 +187,9 @@ export const SPORT_PROFILES = [
     weeklyVariation: 0.8,
     gameDays: [2, 5], // Wed, Sat (dual meets)
     injuryPropensity: 1.3,
+    endingPattern: 'undertrained',
     description:
-      'Middle-distance runner with high-intensity interval sessions. Elevated injury propensity from sprint work.',
+      'Middle-distance runner with high-intensity interval sessions. Elevated injury propensity from sprint work. Ends season undertrained after a post-season shutdown.',
   },
   {
     id: 'baseball-pitcher',
@@ -170,8 +201,9 @@ export const SPORT_PROFILES = [
     weeklyVariation: 0.9,
     gameDays: [4], // Fri (rotation start)
     injuryPropensity: 1.5,
+    endingPattern: 'caution',
     description:
-      'Starting pitcher on a 5-day rotation. Extreme game-day spikes with structured recovery between starts.',
+      'Starting pitcher on a 5-day rotation. Extreme game-day spikes with structured recovery between starts. Ends season in the caution zone ramping into playoffs.',
   },
 ];
 

@@ -3,7 +3,8 @@
  *
  * Fits/evaluates a logistic risk model on (ACWR, injury) pairs and
  * computes Brier score, ROC-AUC, and precision/recall at configurable
- * alert thresholds.
+ * alert thresholds. Supports deterministic gradient-descent fitting
+ * with L2 regularization and held-out (out-of-sample) evaluation.
  *
  * Pure deterministic JS. Zero external dependencies.
  */
@@ -34,6 +35,122 @@ export function injuryRisk(acwr, coef = {}) {
   const { b0 = -2.5, b1 = 0, b2 = 3.0 } = coef;
   const x = acwr - 1.0;
   return sigmoid(b0 + b1 * x + b2 * x * x);
+}
+
+/**
+ * Build the feature vector for a single ACWR value.
+ * Features: [1, x, x^2] where x = acwr - 1.0 (centered).
+ * @param {number} acwr
+ * @returns {number[]}
+ */
+export function acwrFeatures(acwr) {
+  const x = acwr - 1.0;
+  return [1, x, x * x];
+}
+
+/**
+ * Deterministic logistic regression fitting via batch gradient descent
+ * with L2 regularization. Features are [1, x, x^2] where x = acwr - 1.0.
+ *
+ * @param {number[]} acwrValues - training ACWR values
+ * @param {number[]} labels - binary injury labels (0/1)
+ * @param {object} [opts]
+ * @param {number} [opts.learningRate=0.1] - gradient descent step size
+ * @param {number} [opts.iterations=2000] - number of GD iterations
+ * @param {number} [opts.l2=0.01] - L2 regularization strength (lambda)
+ * @returns {{b0: number, b1: number, b2: number}} fitted coefficients
+ */
+export function fitLogisticRegression(acwrValues, labels, opts = {}) {
+  const { learningRate = 0.1, iterations = 2000, l2 = 0.01 } = opts;
+  const n = acwrValues.length;
+  if (n === 0 || n !== labels.length) {
+    return { b0: -2.5, b1: 0, b2: 3.0 };
+  }
+
+  // Build feature matrix
+  const X = acwrValues.map((a) => acwrFeatures(a));
+
+  // Initialize coefficients to zero
+  let w = [0, 0, 0];
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const grad = [0, 0, 0];
+    for (let i = 0; i < n; i++) {
+      const z = w[0] * X[i][0] + w[1] * X[i][1] + w[2] * X[i][2];
+      const p = sigmoid(z);
+      const err = p - labels[i];
+      grad[0] += err * X[i][0];
+      grad[1] += err * X[i][1];
+      grad[2] += err * X[i][2];
+    }
+    // Average gradient + L2 regularization (skip bias term w[0])
+    w[0] -= learningRate * (grad[0] / n);
+    w[1] -= learningRate * (grad[1] / n + l2 * w[1]);
+    w[2] -= learningRate * (grad[2] / n + l2 * w[2]);
+  }
+
+  return { b0: w[0], b1: w[1], b2: w[2] };
+}
+
+/**
+ * Deterministic train/test split using interleaved assignment.
+ * Every sample where `i % 5 < 3` goes to training (~60%), the rest to
+ * testing (~40%). This ensures both sets cover the full ACWR range
+ * (early, mid, and late season) while remaining fully deterministic
+ * and held-out: the model never sees test samples during fitting.
+ *
+ * @param {number[]} acwrValues
+ * @param {number[]} labels
+ * @param {number} [trainFraction=0.6] - approximate fraction for training
+ * @returns {{trainX: number[], trainY: number[], testX: number[], testY: number[]}}
+ */
+export function trainTestSplit(acwrValues, labels, trainFraction = 0.6) {
+  const n = acwrValues.length;
+  // Use a 5-fold interleaved split: 3 folds train, 2 folds test (60/40)
+  const trainX = [];
+  const trainY = [];
+  const testX = [];
+  const testY = [];
+  for (let i = 0; i < n; i++) {
+    if (i % 5 < 3) {
+      trainX.push(acwrValues[i]);
+      trainY.push(labels[i]);
+    } else {
+      testX.push(acwrValues[i]);
+      testY.push(labels[i]);
+    }
+  }
+  return { trainX, trainY, testX, testY };
+}
+
+/**
+ * Base-rate baseline Brier score: the Brier score achieved by always
+ * predicting the observed injury base rate. A model is only useful if
+ * its Brier score beats this baseline.
+ *
+ * @param {number[]} labels - binary outcomes (0/1)
+ * @returns {number} baseline Brier score
+ */
+export function baseRateBrier(labels) {
+  if (labels.length === 0) return 0;
+  const baseRate = labels.reduce((a, b) => a + b, 0) / labels.length;
+  let sum = 0;
+  for (const l of labels) {
+    const diff = baseRate - l;
+    sum += diff * diff;
+  }
+  return sum / labels.length;
+}
+
+/**
+ * Predict injury probabilities for an array of ACWR values using
+ * fitted coefficients.
+ * @param {number[]} acwrValues
+ * @param {{b0: number, b1: number, b2: number}} coef
+ * @returns {number[]}
+ */
+export function predictRisks(acwrValues, coef) {
+  return acwrValues.map((a) => injuryRisk(a, coef));
 }
 
 /**
@@ -200,7 +317,7 @@ export function calibrationBins(predicted, actual, numBins = 10) {
  * @param {object} [coef] - logistic model coefficients
  * @returns {object} evaluation metrics
  */
-export function evaluateModel(acwrValues, injuryLabels, thresholds = [0.3, 0.5, 0.7], coef = {}) {
+export function evaluateModel(acwrValues, injuryLabels, thresholds = [0.1, 0.2, 0.3], coef = {}) {
   const predicted = acwrValues.map((a) => injuryRisk(a, coef));
   const brier = brierScore(predicted, injuryLabels);
   const auc = rocAUC(predicted, injuryLabels);
@@ -211,4 +328,55 @@ export function evaluateModel(acwrValues, injuryLabels, thresholds = [0.3, 0.5, 
     ...precisionRecallAtThreshold(predicted, injuryLabels, t),
   }));
   return { predicted, brier, auc, curve, bins, prAtThresholds };
+}
+
+/**
+ * Held-out evaluation: fit logistic regression on the first
+ * `trainFraction` of the data, then evaluate all metrics out-of-sample
+ * on the remaining held-out portion. Also computes the base-rate
+ * baseline Brier score for comparison.
+ *
+ * @param {number[]} acwrValues
+ * @param {number[]} injuryLabels
+ * @param {object} [opts]
+ * @param {number[]} [opts.thresholds=[0.1, 0.2, 0.3]]
+ * @param {number} [opts.trainFraction=0.6]
+ * @param {object} [opts.fitOpts] - options passed to fitLogisticRegression
+ * @returns {object} evaluation metrics including fitted coefficients,
+ *   held-out metrics, and base-rate baseline Brier
+ */
+export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
+  const { thresholds = [0.1, 0.2, 0.3], trainFraction = 0.6, fitOpts = {} } = opts;
+
+  const { trainX, trainY, testX, testY } = trainTestSplit(acwrValues, injuryLabels, trainFraction);
+
+  // Fit on training data only
+  const coef = fitLogisticRegression(trainX, trainY, fitOpts);
+
+  // Evaluate out-of-sample on held-out test data
+  const predicted = predictRisks(testX, coef);
+  const brier = brierScore(predicted, testY);
+  const baselineBrier = baseRateBrier(testY);
+  const auc = rocAUC(predicted, testY);
+  const curve = rocCurve(predicted, testY);
+  const bins = calibrationBins(predicted, testY, 10);
+  const prAtThresholds = thresholds.map((t) => ({
+    threshold: t,
+    ...precisionRecallAtThreshold(predicted, testY, t),
+  }));
+
+  return {
+    coef,
+    predicted,
+    actual: testY,
+    brier,
+    baselineBrier,
+    beatsBaseline: brier < baselineBrier,
+    auc,
+    curve,
+    bins,
+    prAtThresholds,
+    trainSize: trainX.length,
+    testSize: testX.length,
+  };
 }

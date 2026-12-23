@@ -45,7 +45,7 @@ export function buildReport(dataset, analysis) {
     fitness: ban.fitness[i].toFixed(2),
     fatigue: ban.fatigue[i].toFixed(2),
     readiness: ban.readiness[i].toFixed(2),
-    injury_risk: riskEval ? riskEval.predicted[i].toFixed(4) : '',
+    injury_risk: riskEval ? (riskEval.fullPredicted ? riskEval.fullPredicted[i].toFixed(4) : riskEval.predicted[i]?.toFixed(4) ?? '') : '',
   }));
 
   return {

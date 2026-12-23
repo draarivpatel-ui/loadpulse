@@ -7,7 +7,12 @@ import {
   ewmaACWR, coupledACWR, uncoupledACWR, acwrZone, couplingBias,
 } from './engine/ewma.js';
 import { banister, normalizeReadiness } from './engine/banister.js';
-import { evaluateModel, injuryRisk } from './engine/injury-risk.js';
+import {
+  evaluateModel, evaluateModelHeldOut, injuryRisk,
+  fitLogisticRegression, trainTestSplit, predictRisks,
+  brierScore, rocAUC, rocCurve, calibrationBins, precisionRecallAtThreshold,
+  baseRateBrier,
+} from './engine/injury-risk.js';
 import { getAllDatasets, getDataset, SPORT_PROFILES } from './engine/datasets.js';
 import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
 import { suggestTaper, validatePlan, projectACWR, SWEET_SPOT_MIN, SWEET_SPOT_MAX } from './engine/optimizer.js';
@@ -31,6 +36,7 @@ const state = {
   analyses: {},
   optimizerLoads: [],
   currentTab: 'overview',
+  pooledCoef: null,
 };
 
 /* ============================================================
@@ -60,18 +66,75 @@ function statCard(label, value, detail = '', valueClass = '') {
    Analysis computation
    ============================================================ */
 
-function computeAnalysis(dataset) {
+/**
+ * Fit a pooled logistic regression on the first 60% of ALL datasets'
+ * seasonal history (multi-athlete training pool). Returns fitted coefficients.
+ */
+function fitPooledModel(datasets) {
+  const allTrainX = [];
+  const allTrainY = [];
+  for (const ds of datasets) {
+    const ewma = ewmaACWR(ds.loads);
+    const acwrFilled = ewma.map((v) => (v === null ? 1.0 : v));
+    const { trainX, trainY } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
+    allTrainX.push(...trainX);
+    allTrainY.push(...trainY);
+  }
+  return fitLogisticRegression(allTrainX, allTrainY, {
+    learningRate: 0.5,
+    iterations: 3000,
+    l2: 0.001,
+  });
+}
+
+/**
+ * Evaluate the pooled model on a single dataset's held-out final 40%.
+ */
+function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
+  const acwrFilled = ewma.map((v) => (v === null ? 1.0 : v));
+  const { testX, testY } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
+  const predicted = predictRisks(testX, coef);
+  const brier = brierScore(predicted, testY);
+  const baselineBrier = baseRateBrier(testY);
+  const auc = rocAUC(predicted, testY);
+  const curve = rocCurve(predicted, testY);
+  const bins = calibrationBins(predicted, testY, 10);
+  const prAtThresholds = thresholds.map((t) => ({
+    threshold: t,
+    ...precisionRecallAtThreshold(predicted, testY, t),
+  }));
+  const fullPredicted = acwrFilled.map((a) => injuryRisk(a, coef));
+  return {
+    coef,
+    predicted,
+    actual: testY,
+    fullPredicted,
+    brier,
+    baselineBrier,
+    beatsBaseline: brier < baselineBrier,
+    auc,
+    curve,
+    bins,
+    prAtThresholds,
+    trainSize: Math.floor(acwrFilled.length * 0.6),
+    testSize: testX.length,
+  };
+}
+
+function computeAnalysis(dataset, pooledCoef) {
   const { loads, injuries, dates } = dataset;
   const ewma = ewmaACWR(loads);
   const coupled = coupledACWR(loads);
   const uncoupled = uncoupledACWR(loads);
   const bias = couplingBias(loads);
   const ban = banister(loads);
-  const riskEval = evaluateModel(
-    ewma.map((v) => (v === null ? 1.0 : v)),
-    injuries,
-    [0.3, 0.5, 0.7]
-  );
+  const riskEval = pooledCoef
+    ? evaluateHeldOut(dataset, ewma, pooledCoef)
+    : evaluateModelHeldOut(
+        ewma.map((v) => (v === null ? 1.0 : v)),
+        injuries,
+        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6 }
+      );
   return { ewma, coupled, uncoupled, bias, banister: ban, riskEval, dates, loads, injuries };
 }
 
@@ -79,7 +142,7 @@ function getActiveAnalysis() {
   const ds = state.activeDataset;
   if (!ds) return null;
   if (!state.analyses[ds.id]) {
-    state.analyses[ds.id] = computeAnalysis(ds);
+    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef);
   }
   return state.analyses[ds.id];
 }
@@ -123,7 +186,7 @@ function renderOverview() {
   if (!statsEl) return;
 
   const athletes = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds));
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef));
     const lastIdx = ds.loads.length - 1;
     const acwr = a.ewma[lastIdx];
     const zone = acwrZone(acwr);
@@ -197,6 +260,7 @@ function renderACWRPanel() {
       dates,
       series: [{ name: 'Coupled - Uncoupled', values: bias, color: danger }],
       height: 220,
+      zeroCentered: true,
     });
   } else {
     couplingCard.hidden = true;
@@ -303,14 +367,16 @@ function renderRiskPanel() {
   // Stats
   const pr = riskEval.prAtThresholds.find((p) => p.threshold === threshold) || riskEval.prAtThresholds[1];
   const totalInjuries = injuries.reduce((a, b) => a + b, 0);
+  const baselineBrier = riskEval.baselineBrier ?? 0;
+  const beatsBaseline = riskEval.beatsBaseline ?? (riskEval.brier < baselineBrier);
 
   $('risk-stats').innerHTML = [
-    statCard('Brier Score', fmt(riskEval.brier, 4), 'lower is better, 0 = perfect', riskEval.brier < 0.1 ? 'sweet' : riskEval.brier < 0.25 ? 'caution' : 'danger'),
-    statCard('ROC-AUC', fmt(riskEval.auc, 4), '0.5 = random, 1.0 = perfect', riskEval.auc > 0.8 ? 'sweet' : riskEval.auc > 0.6 ? 'caution' : 'danger'),
-    statCard('Precision @ ' + threshold.toFixed(2), fmt(pr.precision, 3), `${pr.tp} TP / ${pr.fp} FP`, pr.precision > 0.5 ? 'sweet' : 'caution'),
-    statCard('Recall @ ' + threshold.toFixed(2), fmt(pr.recall, 3), `${pr.tp} TP / ${pr.fn} FN`, pr.recall > 0.5 ? 'sweet' : 'caution'),
-    statCard('F1 @ ' + threshold.toFixed(2), fmt(pr.f1, 3), 'harmonic mean', pr.f1 > 0.5 ? 'sweet' : 'caution'),
-    statCard('Total Injuries', String(totalInjuries), `across ${dates.length} days`, totalInjuries > 0 ? 'danger' : 'sweet'),
+    statCard('Brier Score', fmt(riskEval.brier, 4), `baseline: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
+    statCard('Baseline Brier', fmt(baselineBrier, 4), 'base-rate reference', ''),
+    statCard('ROC-AUC', fmt(riskEval.auc, 4), '0.5 = random, 1.0 = perfect', riskEval.auc > 0.8 ? 'sweet' : riskEval.auc > 0.7 ? 'caution' : 'danger'),
+    statCard('Precision @ ' + threshold.toFixed(2), fmt(pr.precision, 3), `${pr.tp} TP / ${pr.fp} FP`, pr.precision > 0.3 ? 'sweet' : 'caution'),
+    statCard('Recall @ ' + threshold.toFixed(2), fmt(pr.recall, 3), `${pr.tp} TP / ${pr.fn} FN`, pr.recall > 0.3 ? 'sweet' : 'caution'),
+    statCard('F1 @ ' + threshold.toFixed(2), fmt(pr.f1, 3), 'harmonic mean', pr.f1 > 0.3 ? 'sweet' : 'caution'),
   ].join('');
 }
 
@@ -564,9 +630,12 @@ function init() {
   state.datasets = getAllDatasets();
   state.activeDataset = state.datasets[0];
 
-  // Pre-compute analyses
+  // Fit pooled logistic regression on first 60% of all athletes' data
+  state.pooledCoef = fitPooledModel(state.datasets);
+
+  // Pre-compute analyses using the pooled model
   for (const ds of state.datasets) {
-    state.analyses[ds.id] = computeAnalysis(ds);
+    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef);
   }
 
   // Theme
