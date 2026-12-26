@@ -1,7 +1,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  banister, impulseResponse, normalizeReadiness,
+  banister, impulseResponse, normalizeReadiness, readinessPercentile,
   TAU_FITNESS, TAU_FATIGUE, DEFAULT_K1, DEFAULT_K2, DEFAULT_BASE,
 } from '../js/engine/banister.js';
 
@@ -227,5 +227,69 @@ describe('normalizeReadiness()', () => {
         }
       }
     }
+  });
+});
+
+// ============================================================
+// P2-3: Consistent Readiness scale (trailing 42-day percentile)
+// ============================================================
+describe('P2-3: readinessPercentile()', () => {
+  test('empty input returns empty array', () => {
+    assert.deepEqual(readinessPercentile([]), []);
+  });
+
+  test('single value returns 50 (midpoint)', () => {
+    assert.deepEqual(readinessPercentile([100]), [50]);
+  });
+
+  test('all equal values return 50', () => {
+    const result = readinessPercentile([50, 50, 50, 50]);
+    for (const v of result) assert.equal(v, 50);
+  });
+
+  test('scores are bounded in [0, 100]', () => {
+    const input = [10, 50, 30, 80, 20, 90, 40, 60, 70, 0, 100];
+    const result = readinessPercentile(input);
+    for (const v of result) {
+      assert.ok(v >= 0 && v <= 100, `score ${v} out of [0,100]`);
+    }
+  });
+
+  test('highest value in window scores near 100, lowest near 0', () => {
+    // Strictly increasing: each day is the highest so far
+    const result = readinessPercentile([1, 2, 3, 4, 5]);
+    // Last value (5) is the max of the whole window, should be 100
+    assert.equal(result[4], 100);
+    // First value (1) is the only value in its window, should be 50
+    assert.equal(result[0], 50);
+  });
+
+  test('strictly decreasing: last value is the minimum, scores near 0', () => {
+    const result = readinessPercentile([5, 4, 3, 2, 1]);
+    // Last value (1) is the min of the whole window
+    assert.equal(result[4], 0);
+  });
+
+  test('trailing window of 42 days is respected', () => {
+    // 50 days: day 0 has value 1000 (very high), days 1-49 have value 0
+    // On day 49, the trailing 42-day window is days 8-49, which are all 0
+    // So day 49 should score 50 (all equal in window)
+    const input = [1000, ...new Array(49).fill(0)];
+    const result = readinessPercentile(input, 42);
+    // Day 49's window is days 8-49 (42 days), all zeros -> 50
+    assert.equal(result[49], 50);
+  });
+
+  test('output length matches input length', () => {
+    const input = Array.from({ length: 112 }, (_, i) => Math.sin(i / 10) * 100);
+    const result = readinessPercentile(input);
+    assert.equal(result.length, 112);
+  });
+
+  test('consistent scale: same input always produces same output', () => {
+    const input = [30, 50, 20, 80, 40];
+    const r1 = readinessPercentile(input);
+    const r2 = readinessPercentile(input);
+    assert.deepEqual(r1, r2);
   });
 });

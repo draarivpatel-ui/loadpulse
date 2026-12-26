@@ -85,3 +85,41 @@ export function normalizeReadiness(readiness) {
   if (max === min) return readiness.map(() => 50);
   return readiness.map((r) => ((r - min) / (max - min)) * 100);
 }
+
+/**
+ * Compute the trailing 42-day percentile readiness score (0-100) for each day.
+ * P2-3: This is the ONE consistent Readiness scale used everywhere in the app
+ * (Overview board, Fitness-Fatigue tab, Compare tab, exports). For day i, the
+ * score is the percentile rank of readiness[i] within the trailing window of
+ * up to 42 days ending at day i (inclusive). A score of 100 means the current
+ * readiness is the highest in the trailing 42-day window; 0 means the lowest.
+ *
+ * @param {number[]} readiness - raw Banister readiness series (base 50 + fit - fat)
+ * @param {number} [windowDays=42] - trailing window size in days
+ * @returns {number[]} percentile scores in [0, 100] for each day
+ */
+export function readinessPercentile(readiness, windowDays = 42) {
+  if (!Array.isArray(readiness) || readiness.length === 0) return [];
+  const result = new Array(readiness.length);
+  for (let i = 0; i < readiness.length; i++) {
+    const start = Math.max(0, i - windowDays + 1);
+    const window = readiness.slice(start, i + 1);
+    const current = readiness[i];
+    const n = window.length;
+    if (n <= 1) {
+      result[i] = 50;
+      continue;
+    }
+    // Mid-rank percentile: (below + (equal - 1) / 2) / (n - 1) * 100
+    // Unique max -> 100, unique min -> 0, all equal -> 50.
+    let below = 0;
+    let equal = 0;
+    for (const v of window) {
+      if (v < current) below++;
+      else if (v === current) equal++;
+    }
+    const pct = ((below + (equal - 1) / 2) / (n - 1)) * 100;
+    result[i] = Math.max(0, Math.min(100, pct));
+  }
+  return result;
+}

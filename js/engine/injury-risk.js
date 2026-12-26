@@ -67,13 +67,15 @@ export function acwrFeatures(acwr) {
  */
 export function fitLogisticRegression(acwrValues, labels, opts = {}) {
   const { learningRate = 0.1, iterations = 2000, l2 = 0.01 } = opts;
-  const n = acwrValues.length;
-  if (n === 0 || n !== labels.length) {
+  // P1-4: Exclude null labels before fitting
+  const [x, y] = dropNullLabels(acwrValues, labels);
+  const n = x.length;
+  if (n === 0) {
     return { b0: -2.5, b1: 0, b2: 3.0 };
   }
 
   // Build feature matrix
-  const X = acwrValues.map((a) => acwrFeatures(a));
+  const X = x.map((a) => acwrFeatures(a));
 
   // Initialize coefficients to zero
   let w = [0, 0, 0];
@@ -83,7 +85,7 @@ export function fitLogisticRegression(acwrValues, labels, opts = {}) {
     for (let i = 0; i < n; i++) {
       const z = w[0] * X[i][0] + w[1] * X[i][1] + w[2] * X[i][2];
       const p = sigmoid(z);
-      const err = p - labels[i];
+      const err = p - y[i];
       grad[0] += err * X[i][0];
       grad[1] += err * X[i][1];
       grad[2] += err * X[i][2];
@@ -141,34 +143,57 @@ export function trainTestSplit(acwrValues, labels, trainFraction = 0.6) {
 }
 
 /**
- * Deterministic seeded bootstrap confidence intervals for AUC and Brier.
- * Resamples (predictions, labels) pairs with replacement `iterations`
- * times using a seeded mulberry32 PRNG, recomputes both metrics on each
- * resample, and returns percentile-based confidence bounds.
+ * Deterministic seeded block bootstrap confidence intervals for AUC and Brier.
+ *
+ * P2-2: Resamples contiguous 7-day blocks (not i.i.d. single-day pairs) to
+ * respect daily autocorrelation in athlete workload data. Each bootstrap
+ * replicate concatenates ceil(n/7) randomly-selected 7-day blocks drawn with
+ * replacement from the observed sequence.
+ *
+ * P1-4: Rows with null labels are excluded before resampling. When 0 injury
+ * events remain, AUC and BSS are null (never a fake 0.5), since they are
+ * undefined for a single-class split.
  *
  * @param {number[]} predictions - predicted probabilities
- * @param {number[]} labels - binary outcomes (0/1)
+ * @param {number[]} labels - binary outcomes (0/1), may contain nulls
  * @param {object} [opts]
  * @param {number} [opts.iterations=1000] - bootstrap resample count
  * @param {number} [opts.seed=42] - PRNG seed for determinism
  * @param {number} [opts.level=0.95] - confidence level (e.g. 0.95 for 95% CI)
- * @returns {{auc: {point: number, low: number, high: number}, brier: {point: number, low: number, high: number}, nEvents: number, nSamples: number, lowConfidence: boolean}}
+ * @param {number} [opts.blockLength=7] - contiguous block length in days
+ * @returns {{auc: {point: number|null, low: number|null, high: number|null}, brier: {point: number, low: number, high: number}, nEvents: number, nSamples: number, lowConfidence: boolean, method: string}}
  */
 export function bootstrapCI(predictions, labels, opts = {}) {
-  const { iterations = 1000, seed = 42, level = 0.95 } = opts;
-  const n = predictions.length;
-  const nEvents = labels.reduce((a, b) => a + b, 0);
+  const { iterations = 1000, seed = 42, level = 0.95, blockLength = 7 } = opts;
 
-  const pointAuc = rocAUC(predictions, labels);
-  const pointBrier = brierScore(predictions, labels);
+  // P1-4: Exclude null labels before any computation
+  const [preds, labs] = dropNullLabels(predictions, labels);
+  const n = preds.length;
+  const nEvents = labs.reduce((a, b) => a + b, 0);
+
+  const pointAuc = rocAUC(preds, labs);
+  const pointBrier = n > 0 ? brierScore(preds, labs) : 0;
 
   if (n === 0) {
     return {
-      auc: { point: pointAuc, low: pointAuc, high: pointAuc },
-      brier: { point: pointBrier, low: pointBrier, high: pointBrier },
+      auc: { point: null, low: null, high: null },
+      brier: { point: 0, low: 0, high: 0 },
       nEvents: 0,
       nSamples: 0,
       lowConfidence: true,
+      method: `${blockLength}-day block bootstrap`,
+    };
+  }
+
+  // P1-4: When 0 events, AUC and BSS are undefined. Return null, never 0.5.
+  if (nEvents === 0) {
+    return {
+      auc: { point: null, low: null, high: null },
+      brier: { point: pointBrier, low: pointBrier, high: pointBrier },
+      nEvents: 0,
+      nSamples: n,
+      lowConfidence: true,
+      method: `${blockLength}-day block bootstrap`,
     };
   }
 
@@ -176,23 +201,35 @@ export function bootstrapCI(predictions, labels, opts = {}) {
   const aucSamples = [];
   const brierSamples = [];
 
+  // P2-2: 7-day block bootstrap. Number of blocks needed to cover n days.
+  const numBlocks = Math.ceil(n / blockLength);
+  // Pre-compute all possible contiguous block start indices
+  const maxStart = Math.max(0, n - blockLength);
+
   for (let it = 0; it < iterations; it++) {
-    const bootPred = new Array(n);
-    const bootLabels = new Array(n);
-    let posCount = 0;
-    for (let i = 0; i < n; i++) {
-      const k = Math.floor(rng() * n);
-      bootPred[i] = predictions[k];
-      const lbl = labels[k];
-      bootLabels[i] = lbl;
-      if (lbl === 1) posCount++;
+    const bootPred = [];
+    const bootLabels = [];
+    for (let b = 0; b < numBlocks; b++) {
+      const start = Math.floor(rng() * (maxStart + 1));
+      const end = Math.min(start + blockLength, n);
+      for (let i = start; i < end; i++) {
+        bootPred.push(preds[i]);
+        bootLabels.push(labs[i]);
+      }
     }
+    // Trim to original length for comparability
+    const len = Math.min(bootPred.length, n);
+    const bp = bootPred.slice(0, len);
+    const bl = bootLabels.slice(0, len);
+    let posCount = 0;
+    for (const l of bl) { if (l === 1) posCount++; }
     // Skip single-class resamples for AUC (ROC-AUC is undefined when a resample
     // contains only positives or only negatives; pushing 0.5 biases the CI).
-    if (posCount > 0 && posCount < n) {
-      aucSamples.push(rocAUC(bootPred, bootLabels));
+    if (posCount > 0 && posCount < len) {
+      const a = rocAUC(bp, bl);
+      if (a !== null) aucSamples.push(a);
     }
-    brierSamples.push(brierScore(bootPred, bootLabels));
+    brierSamples.push(brierScore(bp, bl));
   }
 
   aucSamples.sort((a, b) => a - b);
@@ -215,7 +252,7 @@ export function bootstrapCI(predictions, labels, opts = {}) {
   const brierHigh = brierSamples[brierHiIdx];
 
   // Low-confidence flag: fewer than 10 positive events OR AUC CI width > 0.25
-  const lowConfidence = nEvents < 10 || (aucHigh - aucLow) > 0.25;
+  const lowConfidence = nEvents < 10 || (aucHigh !== null && aucLow !== null && (aucHigh - aucLow) > 0.25);
 
   return {
     auc: { point: pointAuc, low: aucLow, high: aucHigh },
@@ -223,6 +260,7 @@ export function bootstrapCI(predictions, labels, opts = {}) {
     nEvents,
     nSamples: n,
     lowConfidence,
+    method: `${blockLength}-day block bootstrap`,
   };
 }
 
@@ -283,10 +321,10 @@ export function loaoCrossValidate(athleteData, opts = {}) {
       brierCI: ci.brier,
       baselineBrier,
       trainPrevalence,
-      bss: brierSkillScore(ci.brier.point, baselineBrier),
+      bss: ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier),
       ece: calCurve.ece,
       calibrationCurve: calCurve.bins,
-      beatsBaseline: ci.brier.point < baselineBrier,
+      beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
       nEvents: ci.nEvents,
       nSamples: ci.nSamples,
       lowConfidence: ci.lowConfidence,
@@ -325,15 +363,19 @@ export function baseRateBrier(labels) {
  */
 export function causalReferenceBrier(trainLabels, testLabels) {
   if (!Array.isArray(testLabels) || testLabels.length === 0) return 0;
-  const pTrain = Array.isArray(trainLabels) && trainLabels.length > 0
-    ? trainLabels.reduce((a, b) => a + b, 0) / trainLabels.length
+  // P1-4: Exclude null labels from each array independently (different lengths)
+  const tr = Array.isArray(trainLabels) ? trainLabels.filter((v) => v !== null && v !== undefined) : [];
+  const te = testLabels.filter((v) => v !== null && v !== undefined);
+  if (te.length === 0) return 0;
+  const pTrain = tr.length > 0
+    ? tr.reduce((a, b) => a + b, 0) / tr.length
     : 0;
   let sum = 0;
-  for (const l of testLabels) {
+  for (const l of te) {
     const diff = pTrain - l;
     sum += diff * diff;
   }
-  return sum / testLabels.length;
+  return sum / te.length;
 }
 
 /**
@@ -369,19 +411,39 @@ export function brierScore(predicted, actual) {
 }
 
 /**
+ * Drop entries where the label is null from parallel arrays.
+ * P1-4: null injury labels are excluded from training and evaluation,
+ * never coerced to 0.
+ *
+ * @param {Array[]} arrays - parallel arrays (last one is labels)
+ * @returns {Array[]} filtered parallel arrays
+ */
+export function dropNullLabels(...arrays) {
+  const labels = arrays[arrays.length - 1];
+  const keep = [];
+  for (let i = 0; i < labels.length; i++) {
+    if (labels[i] !== null && labels[i] !== undefined) keep.push(i);
+  }
+  return arrays.map((arr) => keep.map((i) => arr[i]));
+}
+
+/**
  * Compute ROC-AUC using the trapezoidal rule.
  * AUC = probability that a random positive ranks above a random negative.
  *
+ * P1-4: Returns null (not a fake 0.5) when there are 0 positives or 0
+ * negatives, since AUC is undefined in that case.
+ *
  * @param {number[]} scores - predicted scores/probabilities
  * @param {number[]} labels - binary labels (0 or 1)
- * @returns {number} AUC in [0, 1]
+ * @returns {number|null} AUC in [0, 1], or null when undefined
  */
 export function rocAUC(scores, labels) {
   if (scores.length !== labels.length) {
     throw new Error('scores and labels must have same length');
   }
   const n = scores.length;
-  if (n === 0) return 0;
+  if (n === 0) return null;
 
   // Count positives and negatives
   let pos = 0;
@@ -390,7 +452,7 @@ export function rocAUC(scores, labels) {
     if (l === 1) pos++;
     else neg++;
   }
-  if (pos === 0 || neg === 0) return 0.5; // undefined; return neutral
+  if (pos === 0 || neg === 0) return null; // P1-4: undefined, return null not 0.5
 
   // Sort by score descending, track TPR/FPR
   const pairs = scores.map((s, i) => ({ s, l: labels[i] }));
@@ -452,7 +514,7 @@ export function rocCurve(scores, labels) {
 
   let pos = 0, neg = 0;
   for (const l of labels) { if (l === 1) pos++; else neg++; }
-  if (pos === 0 || neg === 0) return { fpr: [0, 1], tpr: [0, 1], thresholds: [1, 0] };
+  if (pos === 0 || neg === 0) return { fpr: [], tpr: [], thresholds: [] };
 
   const fpr = [0];
   const tpr = [0];
@@ -532,11 +594,15 @@ export function computeCalibrationCurve(predicted, actual, numBins = 10) {
  * BSS = 1 - (modelBrier / climatologyBrier).
  * BSS > 0 means the model beats climatology; BSS = 1 is perfect.
  *
- * @param {number} modelBrier - model Brier score
- * @param {number} climatologyBrier - climatology (base-rate) Brier score
- * @returns {number} Brier Skill Score (can be negative)
+ * P1-4: Returns null when either input is null (e.g. 0 events in split).
+ *
+ * @param {number|null} modelBrier - model Brier score
+ * @param {number|null} climatologyBrier - climatology (base-rate) Brier score
+ * @returns {number|null} Brier Skill Score (can be negative), or null
  */
 export function brierSkillScore(modelBrier, climatologyBrier) {
+  if (modelBrier === null || modelBrier === undefined) return null;
+  if (climatologyBrier === null || climatologyBrier === undefined) return null;
   if (climatologyBrier <= 0) return 0;
   return 1 - modelBrier / climatologyBrier;
 }
@@ -636,7 +702,9 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     warmupDays = 0,
   } = opts;
 
-  const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(acwrValues, injuryLabels, trainFraction);
+  // P1-4: Exclude null labels before splitting
+  const [x, y] = dropNullLabels(acwrValues, injuryLabels);
+  const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(x, y, trainFraction);
   const start = warmupDays > 0 && trainSize > warmupDays ? warmupDays : 0;
   const fitTrainX = trainX.slice(start);
   const fitTrainY = trainY.slice(start);
@@ -655,7 +723,8 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
-  const bss = brierSkillScore(ci.brier.point, baselineBrier);
+  // P1-4: When 0 events in the evaluation split, BSS is null (not a fake number)
+  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -672,7 +741,7 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.brier.point < baselineBrier,
+    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -768,22 +837,24 @@ export function predictMultiFeatureRisks(featureMatrix, weights) {
  */
 export function fitMultiFeatureLogistic(featureMatrix, labels, opts = {}) {
   const { learningRate = 0.1, iterations = 2000, l2 = 0.01 } = opts;
-  const n = featureMatrix.length;
-  if (n === 0 || n !== labels.length) {
+  // P1-4: Exclude null labels before fitting
+  const [X, y] = dropNullLabels(featureMatrix, labels);
+  const n = X.length;
+  if (n === 0) {
     return [0, 0, 0, 0, 0];
   }
-  const p = featureMatrix[0].length;
+  const p = X[0].length;
   const w = new Array(p).fill(0);
 
   for (let iter = 0; iter < iterations; iter++) {
     const grad = new Array(p).fill(0);
     for (let i = 0; i < n; i++) {
-      const row = featureMatrix[i];
+      const row = X[i];
       let z = 0;
       for (let j = 0; j < p; j++) {
         z += w[j] * row[j];
       }
-      const err = sigmoid(z) - labels[i];
+      const err = sigmoid(z) - y[i];
       for (let j = 0; j < p; j++) {
         grad[j] += err * row[j];
       }
@@ -824,9 +895,11 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     warmupDays = 0,
   } = opts;
 
+  // P1-4: Exclude null labels before splitting
+  const [fm, yl] = dropNullLabels(featureMatrix, injuryLabels);
   const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(
-    featureMatrix,
-    injuryLabels,
+    fm,
+    yl,
     trainFraction
   );
   const start = warmupDays > 0 && trainSize > warmupDays ? warmupDays : 0;
@@ -844,7 +917,8 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
-  const bss = brierSkillScore(ci.brier.point, baselineBrier);
+  // P1-4: When 0 events in the evaluation split, BSS is null
+  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -861,7 +935,7 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.brier.point < baselineBrier,
+    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -935,10 +1009,10 @@ export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
       brierCI: ci.brier,
       baselineBrier,
       trainPrevalence,
-      bss: brierSkillScore(ci.brier.point, baselineBrier),
+      bss: ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier),
       ece: calCurve.ece,
       calibrationCurve: calCurve.bins,
-      beatsBaseline: ci.brier.point < baselineBrier,
+      beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
       nEvents: ci.nEvents,
       nSamples: ci.nSamples,
       lowConfidence: ci.lowConfidence,

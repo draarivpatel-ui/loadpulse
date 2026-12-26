@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCSV, rowsToLoadSeries, toCSV, csvTemplate, escapeHtml } from '../js/engine/csv.js';
+import { parseCSV, rowsToLoadSeries, toCSV, csvTemplate, escapeHtml, isISODate } from '../js/engine/csv.js';
 
 describe('parseCSV()', () => {
   test('parses simple CSV with header', () => {
@@ -687,5 +687,109 @@ describe('escapeHtml()', () => {
     assert.equal(once, '&lt;b&gt;');
     const twice = escapeHtml(once);
     assert.equal(twice, '&amp;lt;b&amp;gt;');
+  });
+});
+
+// ============================================================
+// P1-3: Full CSV date & multi-line handling
+// ============================================================
+describe('P1-3: character-by-character parsing and date handling', () => {
+  test('quoted multi-line notes never split rows', () => {
+    const text = 'date,load,notes\n2026-01-01,500,"line1\nline2\nline3"\n2026-01-02,600,ok';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].notes, 'line1\nline2\nline3');
+    assert.equal(rows[0].load, 500);
+    assert.equal(rows[1].load, 600);
+  });
+
+  test('quoted multi-line notes with commas and quotes', () => {
+    const text = 'date,load,notes\n2026-01-01,500,"hard, said ""go""\nthen rest"\n2026-01-02,600,fine';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].notes, 'hard, said "go"\nthen rest');
+  });
+
+  test('newest-first CSV is reordered ascending', () => {
+    const rows = [
+      { date: '2026-01-03', load: 300 },
+      { date: '2026-01-01', load: 100 },
+      { date: '2026-01-02', load: 200 },
+    ];
+    const { loads, dates, reordered, notice } = rowsToLoadSeries(rows);
+    assert.deepEqual(dates, ['2026-01-01', '2026-01-02', '2026-01-03']);
+    assert.deepEqual(loads, [100, 200, 300]);
+    assert.equal(reordered, true);
+    assert.ok(notice.includes('reordered'));
+  });
+
+  test('omitted rest days are filled with 0 load', () => {
+    const rows = [
+      { date: '2026-01-01', load: 500 },
+      { date: '2026-01-04', load: 600 },
+    ];
+    const { loads, dates, filledGapDays, notice } = rowsToLoadSeries(rows);
+    assert.deepEqual(dates, ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']);
+    assert.deepEqual(loads, [500, 0, 0, 600]);
+    assert.equal(filledGapDays, 2);
+    assert.ok(notice.includes('filled with 0 load'));
+  });
+
+  test('same-day double sessions are summed into one daily total', () => {
+    const rows = [
+      { date: '2026-01-01', load: 300, injury: '0' },
+      { date: '2026-01-01', load: 200, injury: '0' },
+      { date: '2026-01-02', load: 500, injury: '0' },
+    ];
+    const { loads, dates, mergedSameDayCount, notice } = rowsToLoadSeries(rows);
+    assert.deepEqual(dates, ['2026-01-01', '2026-01-02']);
+    assert.deepEqual(loads, [500, 500]);
+    assert.equal(mergedSameDayCount, 1);
+    assert.ok(notice.includes('merged'));
+  });
+
+  test('same-day merge: injury=1 wins over injury=0', () => {
+    const rows = [
+      { date: '2026-01-01', load: 300, injury: '0' },
+      { date: '2026-01-01', load: 200, injury: '1' },
+    ];
+    const { injuries } = rowsToLoadSeries(rows);
+    assert.deepEqual(injuries, [1]);
+  });
+
+  test('calendar days count for 28-day minimum (gap-filled)', () => {
+    // 10 logged rows spanning 35 calendar days should pass the 28-day minimum
+    const rows = [];
+    for (let i = 0; i < 10; i++) {
+      const d = new Date('2026-01-01T00:00:00Z');
+      d.setUTCDate(d.getUTCDate() + i * 4);
+      rows.push({ date: d.toISOString().slice(0, 10), load: 500 });
+    }
+    const { loads, filledGapDays } = rowsToLoadSeries(rows);
+    assert.ok(loads.length >= 28, `expected >= 28 calendar days, got ${loads.length}`);
+    assert.ok(filledGapDays > 0);
+  });
+
+  test('non-ISO dates fall back to legacy sequential order', () => {
+    const rows = [
+      { date: 'day1', load: 100 },
+      { date: 'day2', load: 200 },
+    ];
+    const { loads, dates, reordered, filledGapDays } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [100, 200]);
+    assert.deepEqual(dates, ['day1', 'day2']);
+    assert.equal(reordered, false);
+    assert.equal(filledGapDays, 0);
+  });
+
+  test('isISODate validates format and real calendar dates', () => {
+    assert.equal(isISODate('2026-01-15'), true);
+    assert.equal(isISODate('2026-02-30'), false); // not a real date
+    assert.equal(isISODate('01-15-2026'), false);
+    assert.equal(isISODate('2026-1-5'), false);
+    assert.equal(isISODate(''), false);
+    assert.equal(isISODate(null), false);
   });
 });

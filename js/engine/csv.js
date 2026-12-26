@@ -50,8 +50,21 @@ export function escapeHtml(s) {
 }
 
 /**
+ * Check if a string is a valid ISO date (YYYY-MM-DD).
+ * @param {string} s
+ * @returns {boolean}
+ */
+export function isISODate(s) {
+  if (typeof s !== 'string') return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const d = new Date(s + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+}
+
+/**
  * Parse a CSV string into an array of objects.
- * Handles quoted fields, embedded commas, embedded newlines, and escaped quotes.
+ * Parses character-by-character per RFC 4180 so quoted fields with embedded
+ * newlines, commas, and escaped quotes never split rows incorrectly.
  *
  * Expected columns (two modes):
  *   Raw load mode:  date, load, (optional) injury, (optional) notes
@@ -69,60 +82,86 @@ export function parseCSV(text) {
 
   // Normalize line endings
   const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const lines = normalized.split('\n');
 
-  // Parse a single line into fields, handling quotes
-  function parseLine(line) {
-    const fields = [];
-    let cur = '';
+  // Character-by-character RFC 4180 parser. Returns array of records, where
+  // each record is an array of field strings. Quoted fields may contain
+  // commas, newlines, and escaped quotes ("" -> ").
+  function parseRecords(input) {
+    const records = [];
+    let field = '';
+    let record = [];
     let inQuotes = false;
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
+    let fieldWasQuoted = false;
+    let i = 0;
+    const n = input.length;
+
+    while (i < n) {
+      const ch = input[i];
       if (inQuotes) {
         if (ch === '"') {
-          if (i + 1 < line.length && line[i + 1] === '"') {
-            cur += '"';
-            i++; // skip escaped quote
-          } else {
-            inQuotes = false;
+          if (i + 1 < n && input[i + 1] === '"') {
+            field += '"';
+            i += 2;
+            continue;
           }
-        } else {
-          cur += ch;
+          inQuotes = false;
+          i++;
+          continue;
         }
-      } else {
-        if (ch === '"') {
-          inQuotes = true;
-        } else if (ch === ',') {
-          fields.push(cur);
-          cur = '';
-        } else {
-          cur += ch;
-        }
+        field += ch;
+        i++;
+        continue;
       }
+      if (ch === '"') {
+        inQuotes = true;
+        fieldWasQuoted = true;
+        i++;
+        continue;
+      }
+      if (ch === ',') {
+        record.push(field);
+        field = '';
+        fieldWasQuoted = false;
+        i++;
+        continue;
+      }
+      if (ch === '\n') {
+        record.push(field);
+        const isEmpty = record.length === 1 && record[0].trim() === '' && !fieldWasQuoted;
+        if (!isEmpty) records.push(record);
+        record = [];
+        field = '';
+        fieldWasQuoted = false;
+        i++;
+        continue;
+      }
+      field += ch;
+      i++;
     }
-    fields.push(cur);
-    return fields;
+    // Flush trailing field/record
+    if (field.length > 0 || record.length > 0 || fieldWasQuoted) {
+      record.push(field);
+      const isEmpty = record.length === 1 && record[0].trim() === '' && !fieldWasQuoted;
+      if (!isEmpty) records.push(record);
+    }
+    return records;
   }
 
-  // Find header line (first non-empty line)
-  let headerIdx = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim().length > 0) {
-      headerIdx = i;
-      break;
-    }
-  }
-  if (headerIdx === -1) {
+  const records = parseRecords(normalized);
+  if (records.length === 0) {
     return { headers: [], rows: [], errors: ['No header row found'] };
   }
 
-  const headers = parseLine(lines[headerIdx]).map((h) => h.trim());
+  const headers = records[0].map((h) => h.trim());
   const rows = [];
 
-  for (let i = headerIdx + 1; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trim().length === 0) continue;
-    const fields = parseLine(line);
+  // Pre-resolve column keys once
+  const loadKey = findHeader(headers, ['load']);
+  const durationKey = findHeader(headers, ['duration_min', 'duration', 'duration_minutes', 'minutes']);
+  const rpeKey = findHeader(headers, ['rpe', 'session_rpe', 'srpe']);
+
+  for (let r = 1; r < records.length; r++) {
+    const fields = records[r];
     const row = {};
     let hasError = false;
     for (let j = 0; j < headers.length; j++) {
@@ -131,14 +170,10 @@ export function parseCSV(text) {
       row[key] = val;
     }
     // Validate: must have either a parseable load value OR valid sRPE columns
-    const loadKey = findHeader(headers, ['load']);
-    const durationKey = findHeader(headers, ['duration_min', 'duration', 'duration_minutes', 'minutes']);
-    const rpeKey = findHeader(headers, ['rpe', 'session_rpe', 'srpe']);
-
     if (loadKey) {
       const lv = parseQuantity(row[loadKey]);
       if (lv === null) {
-        errors.push(`Row ${i + 1}: invalid load value "${row[loadKey]}" (needs a finite number, 0 or more)`);
+        errors.push(`Row ${r + 1}: invalid load value "${row[loadKey]}" (needs a finite number, 0 or more)`);
         hasError = true;
       } else {
         row[loadKey] = lv;
@@ -148,17 +183,16 @@ export function parseCSV(text) {
       const dur = parseQuantity(row[durationKey]);
       const rpe = parseQuantity(row[rpeKey]);
       if (dur === null) {
-        errors.push(`Row ${i + 1}: invalid duration value "${row[durationKey]}" (needs a finite number, 0 or more)`);
+        errors.push(`Row ${r + 1}: invalid duration value "${row[durationKey]}" (needs a finite number, 0 or more)`);
         hasError = true;
       } else if (rpe === null) {
-        errors.push(`Row ${i + 1}: invalid rpe value "${row[rpeKey]}" (needs a finite number, 0 or more)`);
+        errors.push(`Row ${r + 1}: invalid rpe value "${row[rpeKey]}" (needs a finite number, 0 or more)`);
         hasError = true;
       } else if (rpe > 10) {
-        // P1-1: Reject RPE > 10 (Borg CR10 scale maxes at 10)
-        errors.push(`Row ${i + 1}: rpe value ${rpe} exceeds maximum 10 (Borg CR10 scale)`);
+        errors.push(`Row ${r + 1}: rpe value ${rpe} exceeds maximum 10 (Borg CR10 scale)`);
         hasError = true;
       } else if (!Number.isFinite(dur * rpe)) {
-        errors.push(`Row ${i + 1}: duration x rpe is too large`);
+        errors.push(`Row ${r + 1}: duration x rpe is too large`);
         hasError = true;
       } else {
         row._computedLoad = dur * rpe;
@@ -188,22 +222,30 @@ export function parseInjuryLabel(raw) {
 }
 
 /**
- * Convert parsed CSV rows into a load array and optional injury labels.
- * Expects rows with 'date' and either 'load' or sRPE columns
- * (duration_min/duration + rpe). When sRPE columns are present,
- * load = duration_min * rpe (Foster session RPE method).
+ * Convert parsed CSV rows into a daily load series with full date handling.
  *
- * P1-2: Missing injury labels are stored as null (not coerced to 0).
- * Null labels are excluded from model fitting.
+ * P1-3 date handling:
+ *   - Requires ISO dates (YYYY-MM-DD) when a date column is present
+ *   - Sorts rows ascending by date
+ *   - Sums same-day sessions into one daily total
+ *   - Fills missing calendar dates with 0 load (rest days)
+ *   - Returns notice fields: filledGapDays, mergedSameDayCount, reordered, notice
+ *
+ * P1-4 null handling:
+ *   - Missing injury labels are stored as null (not coerced to 0).
+ *   - Null labels are excluded from model fitting by the caller.
  *
  * @param {object[]} rows - parsed rows from parseCSV
- * @returns {{loads: number[], injuries: (number|null)[], dates: string[], unknownLabels: string[]}}
+ * @returns {{loads: number[], injuries: (number|null)[], dates: string[], unknownLabels: string[],
+ *   filledGapDays: number, mergedSameDayCount: number, reordered: boolean,
+ *   invalidDateCount: number, notice: string}}
  */
 export function rowsToLoadSeries(rows) {
-  const loads = [];
-  const injuries = [];
-  const dates = [];
+  // First pass: extract raw entries with dates
+  const entries = [];
   const unknownLabels = [];
+  let invalidDateCount = 0;
+
   for (const row of rows) {
     const loadKey = Object.keys(row).find((k) => k.toLowerCase() === 'load');
     const injuryKey = Object.keys(row).find((k) => k.toLowerCase() === 'injury');
@@ -213,27 +255,114 @@ export function rowsToLoadSeries(rows) {
     if (loadKey) {
       loadValue = parseQuantity(row[loadKey]);
     } else if (row._computedLoad !== undefined) {
-      // sRPE mode: load was computed during parse as duration * rpe
       loadValue = row._computedLoad;
     } else {
       continue;
     }
     if (!Number.isFinite(loadValue) || loadValue < 0) continue;
 
-    loads.push(loadValue);
+    const rawDate = dateKey ? String(row[dateKey]).trim() : '';
+    const date = isISODate(rawDate) ? rawDate : null;
+    if (dateKey && rawDate && !date) invalidDateCount++;
+
+    let injury = null;
     if (injuryKey) {
       const rawLabel = row[injuryKey];
       const parsed = parseInjuryLabel(rawLabel);
       if (parsed === null && String(rawLabel).trim() !== '') {
         unknownLabels.push(String(rawLabel));
       }
-      injuries.push(parsed);
-    } else {
-      injuries.push(null); // P1-2: missing injury column = null, not 0
+      injury = parsed;
     }
-    dates.push(dateKey ? String(row[dateKey]) : '');
+
+    entries.push({ date, rawDate, load: loadValue, injury });
   }
-  return { loads, injuries, dates, unknownLabels };
+
+  // P1-3: Only do full calendar date processing when EVERY entry has a valid
+  // ISO date. Otherwise fall back to legacy sequential order (preserves
+  // backward compatibility for callers passing non-ISO or missing dates).
+  const allISO = entries.length > 0 && entries.every((e) => e.date !== null);
+
+  if (!allISO) {
+    // Legacy path: original order, original date strings, no gap filling
+    const loads = entries.map((e) => e.load);
+    const injuries = entries.map((e) => e.injury);
+    const dates = entries.map((e) => e.rawDate);
+    const notice = invalidDateCount > 0
+      ? `${invalidDateCount} ${invalidDateCount === 1 ? 'row' : 'rows'} with non-ISO dates kept in original order.`
+      : '';
+    return {
+      loads, injuries, dates, unknownLabels,
+      filledGapDays: 0, mergedSameDayCount: 0, reordered: false,
+      invalidDateCount, notice,
+    };
+  }
+
+  // Full ISO date processing: sort, merge same-day, fill calendar gaps
+  const dated = entries;
+
+  // Sort ascending by date
+  const originalOrder = dated.map((e) => e.date);
+  dated.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const reordered = dated.some((e, i) => e.date !== originalOrder[i]);
+
+  // Merge same-day sessions: sum loads, OR injuries (1 wins)
+  const byDate = new Map();
+  let mergedSameDayCount = 0;
+  for (const e of dated) {
+    const existing = byDate.get(e.date);
+    if (existing) {
+      existing.load += e.load;
+      if (e.injury === 1) existing.injury = 1;
+      else if (existing.injury === null && e.injury !== null) existing.injury = e.injury;
+      mergedSameDayCount++;
+    } else {
+      byDate.set(e.date, { date: e.date, load: e.load, injury: e.injury });
+    }
+  }
+
+  const sortedDates = [...byDate.keys()].sort();
+
+  // Fill calendar gaps with 0-load rest days
+  const loads = [];
+  const injuries = [];
+  const dates = [];
+  let filledGapDays = 0;
+
+  if (sortedDates.length > 0) {
+    const start = new Date(sortedDates[0] + 'T00:00:00Z');
+    const end = new Date(sortedDates[sortedDates.length - 1] + 'T00:00:00Z');
+    const dayMs = 86400000;
+    const totalDays = Math.round((end - start) / dayMs) + 1;
+
+    for (let d = 0; d < totalDays; d++) {
+      const cur = new Date(start.getTime() + d * dayMs);
+      const dateStr = cur.toISOString().slice(0, 10);
+      const entry = byDate.get(dateStr);
+      if (entry) {
+        loads.push(entry.load);
+        injuries.push(entry.injury);
+        dates.push(dateStr);
+      } else {
+        loads.push(0);
+        injuries.push(null);
+        dates.push(dateStr);
+        filledGapDays++;
+      }
+    }
+  }
+
+  // Build notice string
+  const notices = [];
+  if (reordered) notices.push('rows reordered into date order');
+  if (mergedSameDayCount > 0) notices.push(`${mergedSameDayCount} same-day ${mergedSameDayCount === 1 ? 'session' : 'sessions'} merged into daily totals`);
+  if (filledGapDays > 0) notices.push(`${filledGapDays} missing ${filledGapDays === 1 ? 'day' : 'days'} filled with 0 load`);
+  const notice = notices.length > 0 ? notices.join('; ') + '.' : '';
+
+  return {
+    loads, injuries, dates, unknownLabels,
+    filledGapDays, mergedSameDayCount, reordered, invalidDateCount, notice,
+  };
 }
 
 /**

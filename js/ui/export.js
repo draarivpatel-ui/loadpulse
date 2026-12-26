@@ -6,6 +6,7 @@
 
 import { toCSV } from '../engine/csv.js';
 import { computeSafeDailyLoadCeiling, describeGaps, TARGET_RISK } from '../engine/optimizer.js';
+import { readinessPercentile } from '../engine/banister.js';
 import { VERSION, VERSION_LABEL } from '../version.js';
 
 /**
@@ -37,6 +38,9 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
   const { dates, loads, injuries } = dataset;
   const { ewma: ewmaArr, coupled, uncoupled, banister: ban, riskEval, multiRiskEval } = analysis;
 
+  // P2-3: Use the consistent trailing 42-day percentile Readiness scale (0-100)
+  const readyPct = readinessPercentile(ban.readiness);
+
   const rows = dates.map((date, i) => ({
     date,
     load: loads[i],
@@ -46,7 +50,8 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
     uncoupled_acwr: uncoupled[i] !== null ? uncoupled[i].toFixed(4) : '',
     fitness: ban.fitness[i].toFixed(2),
     fatigue: ban.fatigue[i].toFixed(2),
-    readiness: ban.readiness[i].toFixed(2),
+    readiness: readyPct[i].toFixed(1),
+    readiness_raw: ban.readiness[i].toFixed(2),
     injury_risk: riskEval ? (riskEval.fullPredicted ? riskEval.fullPredicted[i].toFixed(4) : riskEval.predicted[i]?.toFixed(4) ?? '') : '',
     multi_feature_risk: multiRiskEval ? (multiRiskEval.fullPredicted ? multiRiskEval.fullPredicted[i].toFixed(4) : multiRiskEval.predicted[i]?.toFixed(4) ?? '') : '',
   }));

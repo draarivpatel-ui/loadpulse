@@ -825,6 +825,7 @@ strong, b { font-weight: 700; }
   }
   .btn, .select, .tab { min-height: 44px; }
   .btn-icon { width: 44px; }
+  .plan-day-input { min-height: 44px; }
   .chart-row { grid-template-columns: 1fr; gap: 0; }
   .panel-header { flex-direction: column; align-items: stretch; }
   .controls-row { display: grid; grid-template-columns: auto minmax(0, 1fr); }

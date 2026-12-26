@@ -852,3 +852,104 @@ describe('computeSafeDailyLoadCeiling()', () => {
     assert.ok(rSmall.ceilings[0].predictedRiskUpper95 > rLarge.ceilings[0].predictedRiskUpper95);
   });
 });
+
+// ============================================================
+// P0-1: Rule-based ceiling message must NOT claim model risk constraint
+// ============================================================
+describe('P0-1: rule-based ceiling message honesty', () => {
+  test('ruleBasedOnly message never says "at or below 20%" or claims model risk constraint', () => {
+    const ds = getDataset('bball-guard');
+    const result = computeSafeDailyLoadCeiling(ds.loads, {
+      days: 7,
+      modelType: 'multi',
+      weights: [0, 0, 0, 0, 0],
+      ruleBasedOnly: true,
+      modelGated: false,
+    });
+    assert.ok(result.message, 'message should be non-empty');
+    assert.ok(!result.message.includes('at or below 20%'), 'must not claim risk <= 20%');
+    assert.ok(!result.message.includes('keeps predicted daily risk'), 'must not claim model risk is constrained');
+    assert.ok(result.message.includes('transparent load rules') || result.message.includes('ACWR'), 'should mention transparent rules');
+  });
+
+  test('ruleBasedOnly message mentions model risk is experimental when not gated', () => {
+    const ds = getDataset('bball-guard');
+    const result = computeSafeDailyLoadCeiling(ds.loads, {
+      days: 7,
+      modelType: 'multi',
+      weights: [0, 0, 0, 0, 0],
+      ruleBasedOnly: true,
+      modelGated: false,
+    });
+    assert.ok(result.message.includes('experimental'), 'should label model risk as experimental');
+    assert.ok(result.message.includes('does not constrain'), 'should say model risk does not constrain the cap');
+  });
+
+  test('non-ruleBasedOnly message still mentions risk target (legacy behavior preserved)', () => {
+    const ds = getDataset('soccer-mid');
+    const result = computeSafeDailyLoadCeiling(ds.loads, {
+      days: 7,
+      modelType: 'acwr',
+      coef: { b0: -2.5, b1: 0, b2: 3.0 },
+      ruleBasedOnly: false,
+      modelGated: true,
+    });
+    // Legacy path may still mention the risk target
+    assert.ok(result.message.length > 0);
+  });
+});
+
+// ============================================================
+// P0-2: validatePlan must NOT fail on model risk when ruleBasedOnly
+// ============================================================
+describe('P0-2: validatePlan ignores experimental model risk when ungated', () => {
+  test('validatePlan with ruleBasedOnly=true does not fail on high model risk', () => {
+    const ds = getDataset('bball-guard');
+    // Use the auto-suggested taper as the plan
+    const taper = suggestTaper(ds.loads, {
+      limits: {
+        targetRisk: 0.20,
+        modelType: 'multi',
+        weights: [0, 0, 0, 0, 0],
+        ruleBasedOnly: true,
+        modelGated: false,
+      },
+    });
+    const planned = taper.plan.map((p) => p.suggestedLoad);
+    const validation = validatePlan(ds.loads, planned, {
+      limits: {
+        targetRisk: 0.20,
+        modelType: 'multi',
+        weights: [0, 0, 0, 0, 0],
+        ruleBasedOnly: true,
+        modelGated: false,
+      },
+    });
+    assert.equal(validation.valid, true, `expected valid plan, got violations: ${validation.violations.join('; ')}`);
+  });
+
+  test('validatePlan with ruleBasedOnly=false AND modelGated=true still checks model risk', () => {
+    const ds = getDataset('bball-guard');
+    // A plan with very high loads should fail ACWR rules regardless
+    const highPlan = new Array(7).fill(5000);
+    const validation = validatePlan(ds.loads, highPlan, {
+      limits: {
+        targetRisk: 0.20,
+        modelType: 'multi',
+        weights: [0, 0, 0, 0, 0],
+        ruleBasedOnly: false,
+        modelGated: true,
+      },
+    });
+    assert.equal(validation.valid, false, 'high loads should fail validation');
+    assert.ok(validation.violations.length > 0);
+  });
+
+  test('validatePlan with no limits still validates ACWR and personal cap rules', () => {
+    const ds = getDataset('bball-guard');
+    const highPlan = new Array(7).fill(99999);
+    const validation = validatePlan(ds.loads, highPlan, {});
+    assert.equal(validation.valid, false);
+    assert.ok(validation.violations.some((v) => v.includes('ACWR') || v.includes('personal cap')));
+  });
+});

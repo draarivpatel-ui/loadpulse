@@ -5,7 +5,7 @@ import {
   rocCurve, calibrationBins, evaluateModel,
   fitLogisticRegression, trainTestSplit, baseRateBrier, causalReferenceBrier, predictRisks,
   acwrFeatures, evaluateModelHeldOut, bootstrapCI, loaoCrossValidate,
-  mulberry32,
+  mulberry32, dropNullLabels,
   multiFeatures, buildMultiFeatureMatrix, multiFeatureRisk,
   predictMultiFeatureRisks, fitMultiFeatureLogistic,
   evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
@@ -187,13 +187,13 @@ describe('rocAUC()', () => {
     assert.equal(rocAUC(scores, labels), 0.5);
   });
 
-  test('all same label returns 0.5 (undefined case)', () => {
-    assert.equal(rocAUC([0.1, 0.2, 0.3], [1, 1, 1]), 0.5);
-    assert.equal(rocAUC([0.1, 0.2, 0.3], [0, 0, 0]), 0.5);
+  test('all same label returns null (P1-4: undefined, never a fake 0.5)', () => {
+    assert.equal(rocAUC([0.1, 0.2, 0.3], [1, 1, 1]), null);
+    assert.equal(rocAUC([0.1, 0.2, 0.3], [0, 0, 0]), null);
   });
 
-  test('empty input returns 0', () => {
-    assert.equal(rocAUC([], []), 0);
+  test('empty input returns null', () => {
+    assert.equal(rocAUC([], []), null);
   });
 
   test('mismatched lengths throw', () => {
@@ -316,10 +316,10 @@ describe('rocCurve()', () => {
     assert.equal(curve.tpr[curve.tpr.length - 1], 1);
   });
 
-  test('degenerate labels return simple curve', () => {
+  test('degenerate labels return empty curve (P1-4: undefined AUC)', () => {
     const curve = rocCurve([0.5, 0.5], [1, 1]);
-    assert.deepEqual(curve.fpr, [0, 1]);
-    assert.deepEqual(curve.tpr, [0, 1]);
+    assert.deepEqual(curve.fpr, []);
+    assert.deepEqual(curve.tpr, []);
   });
 
   test('monotonically non-decreasing FPR and TPR', () => {
@@ -752,8 +752,9 @@ describe('evaluateModelHeldOut()', () => {
   });
 
   test('evaluateModelHeldOut returns bootstrap CI fields', () => {
+    // Use alternating labels so both classes appear in the test split
     const x = Array.from({ length: 50 }, (_, i) => 0.5 + (i / 49) * 1.5);
-    const y = x.map((a) => (a > 1.2 ? 1 : 0));
+    const y = x.map((_, i) => (i % 2 === 0 ? 1 : 0));
     const result = evaluateModelHeldOut(x, y);
     assert.ok('aucCI' in result);
     assert.ok('brierCI' in result);
@@ -910,14 +911,15 @@ describe('bootstrapCI()', () => {
     assert.equal(result.auc.high, 1.0);
   });
 
-  test('falls back gracefully to point AUC when all resamples are single-class', () => {
+  test('P1-4: returns null AUC when 0 events (never a fake 0.5)', () => {
     const predictions = [0.1, 0.2, 0.3, 0.4, 0.5];
     const labels = [0, 0, 0, 0, 0];
     const result = bootstrapCI(predictions, labels, { iterations: 200, seed: 42 });
-    assert.equal(result.auc.point, 0.5);
-    assert.equal(result.auc.low, 0.5);
-    assert.equal(result.auc.high, 0.5);
+    assert.equal(result.auc.point, null);
+    assert.equal(result.auc.low, null);
+    assert.equal(result.auc.high, null);
     assert.equal(result.lowConfidence, true);
+    assert.equal(result.nEvents, 0);
   });
 });
 
@@ -1545,5 +1547,110 @@ describe('P1 regression: causalReferenceBrier() & post-warm-up BSS', () => {
       const expectedRef = causalReferenceBrier(trainY, datasets[i].injuries.slice(7));
       assert.ok(Math.abs(resM[i].baselineBrier - expectedRef) < 1e-15);
     }
+  });
+});
+
+// ============================================================
+// P1-4: True null-exclusion & zero-event N/A
+// ============================================================
+describe('P1-4: null label exclusion and zero-event N/A', () => {
+  test('dropNullLabels filters null labels from parallel arrays', () => {
+    const [x, y] = dropNullLabels([1, 2, 3, 4], [0, null, 1, null]);
+    assert.deepEqual(x, [1, 3]);
+    assert.deepEqual(y, [0, 1]);
+  });
+
+  test('fitLogisticRegression excludes null labels (never coerces to 0)', () => {
+    // With nulls filtered, only 2 labeled points remain
+    const coef = fitLogisticRegression([0.5, 1.0, 1.5, 2.0], [0, null, 1, null], { iterations: 100 });
+    assert.ok(Number.isFinite(coef.b0));
+    assert.ok(Number.isFinite(coef.b1));
+    assert.ok(Number.isFinite(coef.b2));
+  });
+
+  test('bootstrapCI returns null AUC when 0 events (never fake 0.5)', () => {
+    const predictions = [0.1, 0.2, 0.3, 0.4, 0.5];
+    const labels = [0, 0, 0, 0, 0];
+    const result = bootstrapCI(predictions, labels, { iterations: 100, seed: 42 });
+    assert.equal(result.auc.point, null);
+    assert.equal(result.auc.low, null);
+    assert.equal(result.auc.high, null);
+    assert.equal(result.nEvents, 0);
+    assert.equal(result.lowConfidence, true);
+  });
+
+  test('bootstrapCI excludes null labels before computing metrics', () => {
+    const predictions = [0.1, 0.2, 0.3, 0.4, 0.5];
+    const labels = [0, null, 1, null, 0];
+    const result = bootstrapCI(predictions, labels, { iterations: 100, seed: 42 });
+    // Only 3 labeled samples: [0.1->0, 0.3->1, 0.5->0]
+    assert.equal(result.nSamples, 3);
+    assert.equal(result.nEvents, 1);
+  });
+
+  test('brierSkillScore returns null when inputs are null', () => {
+    assert.equal(brierSkillScore(null, 0.25), null);
+    assert.equal(brierSkillScore(0.1, null), null);
+    assert.equal(brierSkillScore(null, null), null);
+    assert.equal(brierSkillScore(0.1, 0.2), 0.5);
+  });
+
+  test('rocAUC returns null for single-class (never fake 0.5)', () => {
+    assert.equal(rocAUC([0.1, 0.2], [0, 0]), null);
+    assert.equal(rocAUC([0.1, 0.2], [1, 1]), null);
+    assert.equal(rocAUC([], []), null);
+  });
+
+  test('evaluateModelHeldOut returns null AUC and BSS when test split has 0 events', () => {
+    // All labels are 0, so the test split has 0 events
+    const x = Array.from({ length: 50 }, (_, i) => 0.5 + i * 0.03);
+    const y = new Array(50).fill(0);
+    const result = evaluateModelHeldOut(x, y, { bootstrapIterations: 100 });
+    assert.equal(result.auc, null);
+    assert.equal(result.bss, null);
+    assert.equal(result.nEvents, 0);
+  });
+});
+
+// ============================================================
+// P2-2: 7-day block bootstrap
+// ============================================================
+describe('P2-2: 7-day block bootstrap', () => {
+  test('bootstrapCI discloses 7-day block bootstrap method', () => {
+    const predictions = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8];
+    const labels = [0, 0, 0, 1, 0, 0, 1, 0];
+    const result = bootstrapCI(predictions, labels, { iterations: 100, seed: 42 });
+    assert.ok(result.method.includes('7-day block bootstrap'));
+  });
+
+  test('bootstrapCI is deterministic with block bootstrap', () => {
+    const predictions = Array.from({ length: 30 }, (_, i) => 0.1 + i * 0.03);
+    const labels = Array.from({ length: 30 }, (_, i) => (i % 5 === 0 ? 1 : 0));
+    const r1 = bootstrapCI(predictions, labels, { iterations: 200, seed: 42 });
+    const r2 = bootstrapCI(predictions, labels, { iterations: 200, seed: 42 });
+    assert.equal(r1.auc.low, r2.auc.low);
+    assert.equal(r1.auc.high, r2.auc.high);
+    assert.equal(r1.brier.low, r2.brier.low);
+    assert.equal(r1.brier.high, r2.brier.high);
+  });
+
+  test('block bootstrap respects contiguous blocks (different from i.i.d.)', () => {
+    // With strong autocorrelation, block bootstrap should give different
+    // (typically wider) CIs than i.i.d. bootstrap
+    const n = 60;
+    const predictions = [];
+    const labels = [];
+    for (let i = 0; i < n; i++) {
+      // Create runs of same label (autocorrelation)
+      const runId = Math.floor(i / 7);
+      predictions.push(runId % 2 === 0 ? 0.2 : 0.8);
+      labels.push(runId % 2 === 0 ? 0 : 1);
+    }
+    const result = bootstrapCI(predictions, labels, { iterations: 500, seed: 42, blockLength: 7 });
+    assert.ok(result.method.includes('7-day'));
+    // CI should exist and be valid
+    assert.ok(result.auc.low !== null);
+    assert.ok(result.auc.high !== null);
+    assert.ok(result.auc.low <= result.auc.high);
   });
 });

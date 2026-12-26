@@ -6,7 +6,7 @@
 import {
   ewmaACWR, coupledACWR, uncoupledACWR, acwrZone, couplingBias,
 } from './engine/ewma.js';
-import { banister, normalizeReadiness } from './engine/banister.js';
+import { banister, readinessPercentile } from './engine/banister.js';
 import {
   evaluateModel, evaluateModelHeldOut, injuryRisk,
   fitLogisticRegression, trainTestSplit, predictRisks,
@@ -208,7 +208,7 @@ function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
-  const bss = brierSkillScore(ci.brier.point, baselineBrier);
+  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -226,7 +226,7 @@ function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.brier.point < baselineBrier,
+    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -261,7 +261,7 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, threshol
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
-  const bss = brierSkillScore(ci.brier.point, baselineBrier);
+  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -279,7 +279,7 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, threshol
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.brier.point < baselineBrier,
+    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -460,7 +460,7 @@ function renderOverview() {
     acwr,
     zone,
     risk7,
-    readiness: normalizeReadiness(state.analyses[id].banister.readiness).at(-1) ?? 50,
+    readiness: readinessPercentile(state.analyses[id].banister.readiness).at(-1) ?? 50,
   }));
 
   // Summary stat cards
@@ -748,22 +748,24 @@ function renderFitnessPanel() {
   const lastIdx = dates.length - 1;
   const curFit = ban.fitness[lastIdx];
   const curFat = ban.fatigue[lastIdx];
-  const curReady = ban.readiness[lastIdx];
-  const peakReady = Math.max(...ban.readiness);
-  const peakReadyIdx = ban.readiness.indexOf(peakReady);
-  const minReady = Math.min(...ban.readiness);
+  // P2-3: Use the consistent trailing 42-day percentile Readiness scale (0-100)
+  const readyPct = readinessPercentile(ban.readiness);
+  const curReady = readyPct[lastIdx];
+  const peakReady = Math.max(...readyPct);
+  const peakReadyIdx = readyPct.indexOf(peakReady);
+  const minReady = Math.min(...readyPct);
 
   // Find next peak readiness (for game day planning)
-  const recentReadiness = ban.readiness.slice(-14);
+  const recentReadiness = readyPct.slice(-14);
   const trend = recentReadiness[recentReadiness.length - 1] - recentReadiness[0];
 
   $('ff-stats').innerHTML = [
     statCard('Fitness', fmt(curFit, 1), 'tau = 42 days', 'sweet'),
     statCard('Fatigue', fmt(curFat, 1), 'tau = 7 days', curFat > curFit ? 'danger' : 'caution'),
-    statCard('Readiness', fmt(curReady, 1), 'base 50 + fit - fat', curReady > 50 ? 'sweet' : curReady > 30 ? 'caution' : 'danger'),
-    statCard('Peak Readiness', fmt(peakReady, 1), `on ${escapeHtml(dates[peakReadyIdx])}`, 'sweet'),
-    statCard('Lowest Readiness', fmt(minReady, 1), 'season minimum', 'danger'),
-    statCard('14-Day Trend', (trend >= 0 ? '+' : '') + fmt(trend, 1), trend >= 0 ? 'improving' : 'declining', trend >= 0 ? 'sweet' : 'danger'),
+    statCard('Readiness (42-day %ile)', fmt(curReady, 0), 'trailing 42-day percentile (0-100)', curReady > 66 ? 'sweet' : curReady > 33 ? 'caution' : 'danger'),
+    statCard('Peak Readiness', fmt(peakReady, 0), `on ${escapeHtml(dates[peakReadyIdx])}`, 'sweet'),
+    statCard('Lowest Readiness', fmt(minReady, 0), 'season minimum', 'danger'),
+    statCard('14-Day Trend', (trend >= 0 ? '+' : '') + fmt(trend, 0), trend >= 0 ? 'improving' : 'declining', trend >= 0 ? 'sweet' : 'danger'),
   ].join('');
 }
 
@@ -776,7 +778,8 @@ function renderFitnessPanel() {
  * Example: "0.82 (95% CI: 0.71 to 0.91)"
  */
 function fmtCI(point, ci, decimals = 2) {
-  if (!ci) return fmt(point, decimals);
+  if (point === null || point === undefined) return 'N/A';
+  if (!ci || ci.low === null || ci.high === null) return fmt(point, decimals);
   return `${fmt(point, decimals)} (95% CI: ${fmt(ci.low, decimals)} to ${fmt(ci.high, decimals)})`;
 }
 
@@ -1094,7 +1097,7 @@ function updateOptimizerProjection() {
   const valEl = $('optimizer-validation');
   if (validation.valid) {
     valEl.className = 'validation-box valid visible';
-    valEl.innerHTML = '<strong>Plan valid.</strong> All 7 days project at or below 1.30 ACWR and 20% modeled daily risk.';
+    valEl.innerHTML = '<strong>Plan valid.</strong> All 7 days satisfy the transparent load rules (ACWR planning band, personal cap, pre-spike median, 7-day load reduction). Experimental model risk is shown separately and does not constrain this plan.';
   } else {
     valEl.className = 'validation-box invalid visible';
     valEl.innerHTML = `<strong>${validation.violations.length} violation(s):</strong><ul>${validation.violations.map((v) => `<li>${v}</li>`).join('')}</ul>`;
@@ -1308,10 +1311,10 @@ function renderHeadToHeadPanel() {
             <td>${fmtDelta(h2h.deltas.strain, 0)}</td>
           </tr>
           <tr>
-            <td><strong>Banister Readiness</strong></td>
-            <td>${fmt(h2h.a.readiness, 1)}</td>
-            <td>${fmt(h2h.b.readiness, 1)}</td>
-            <td>${fmtDelta(h2h.deltas.readiness, 1)}</td>
+            <td><strong>Readiness (42-day %ile)</strong></td>
+            <td>${fmt(h2h.a.readiness, 0)}</td>
+            <td>${fmt(h2h.b.readiness, 0)}</td>
+            <td>${fmtDelta(h2h.deltas.readiness, 0)}</td>
           </tr>
           <tr>
             <td><strong>Calibrated Risk</strong></td>
@@ -1372,16 +1375,16 @@ function handleCSVUpload(file) {
         statusEl.textContent = 'Parse errors: ' + errors.slice(0, 3).join('; ');
         return;
       }
-      const { loads, injuries, dates, unknownLabels } = rowsToLoadSeries(rows);
+      const { loads, injuries, dates, unknownLabels, notice, filledGapDays, mergedSameDayCount, reordered } = rowsToLoadSeries(rows);
+      // P1-3: loads.length is now calendar days (after gap filling), so the
+      // 28-day minimum counts calendar days, not just logged rows.
       if (loads.length < 28) {
         statusEl.className = 'upload-status error';
-        statusEl.textContent = `Need at least 28 days of data, got ${loads.length}.`;
+        statusEl.textContent = `Need at least 28 calendar days of data, got ${loads.length}.`;
         return;
       }
-      // P1-2: Replace null injury labels with 0 only for display; model fitting
-      // should exclude them. For now, treat null as 0 for the demo roster but
-      // warn the user. (Full null-exclusion from fitting requires engine changes.)
-      const displayInjuries = injuries.map((v) => v ?? 0);
+      // P1-4: Keep null injury labels as null (never coerce to 0). The engine
+      // excludes them from fitting and evaluation via dropNullLabels().
       const nullCount = injuries.filter((v) => v === null).length;
       const custom = {
         id: 'custom-upload',
@@ -1391,17 +1394,17 @@ function handleCSVUpload(file) {
         days: loads.length,
         dates,
         loads,
-        injuries: displayInjuries,
+        injuries,
       };
       state.customDataset = custom;
-      // Add to datasets list if not already present
-      const existing = state.datasets.findIndex((d) => d.id === 'custom-upload');
-      if (existing >= 0) state.datasets[existing] = custom;
-      else state.datasets.push(custom);
+      // P1-4: When an upload succeeds, triage ONLY the uploaded athlete on the
+      // headline board (even if their risk is lower than a demo athlete).
+      // The "Back to demo roster" button restores the demo roster.
+      state.datasets = [custom];
       state.activeDataset = custom;
       delete state.analyses['custom-upload'];
       state.plan.clear(); // new log, so any old 7-day plan is stale
-      // Recompute pooled models and LOAO results with the new dataset included
+      // Recompute pooled models and LOAO results with only the uploaded athlete
       const pooledAcwr = fitPooledModel(state.datasets);
       state.pooledCoef = pooledAcwr.coef;
       state.pooledTrainAcwrX = pooledAcwr.trainFeatures;
@@ -1418,17 +1421,18 @@ function handleCSVUpload(file) {
       }
       populateAthleteSelects();
       setActiveDataset('custom-upload');
-      // P1-3: Show "Back to demo roster" button
+      // Show "Back to demo roster" button
       const backEl = $('back-to-demo');
       if (backEl) backEl.hidden = false;
       const warning = $('upload-warning');
       const skipped = errors.length ? `${errors.length} ${errors.length === 1 ? 'row' : 'rows'} skipped. ${errors.slice(0, 3).join('; ')}` : '';
-      const nullWarning = nullCount > 0 ? ` ${nullCount} missing injury labels treated as 0.` : '';
+      const nullWarning = nullCount > 0 ? ` ${nullCount} missing injury labels excluded from model fitting.` : '';
       const unknownWarning = unknownLabels.length > 0 ? ` Unknown injury labels: ${[...new Set(unknownLabels)].slice(0, 3).join(', ')}.` : '';
+      const dateNotice = notice ? ` ${notice}` : '';
       statusEl.className = 'upload-status success';
-      statusEl.textContent = `Loaded ${loads.length} days of data. ${skipped}${nullWarning}${unknownWarning}`.trim();
-      warning.textContent = skipped || nullCount > 0 || unknownLabels.length > 0 ? `Custom Upload. ${statusEl.textContent}` : '';
-      warning.hidden = !(skipped || nullCount > 0 || unknownLabels.length > 0);
+      statusEl.textContent = `Loaded ${loads.length} calendar days of data.${dateNotice}${skipped}${nullWarning}${unknownWarning}`.trim();
+      warning.textContent = skipped || nullCount > 0 || unknownLabels.length > 0 || notice ? `Custom Upload. ${statusEl.textContent}` : '';
+      warning.hidden = !(skipped || nullCount > 0 || unknownLabels.length > 0 || notice);
       switchTab('overview');
       window.scrollTo(0, 0);
       $('tab-overview').focus({ preventScroll: true });

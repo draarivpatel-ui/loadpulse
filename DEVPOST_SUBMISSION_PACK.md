@@ -17,7 +17,7 @@ Zero-backend athlete workload and injury-risk workbench
 
 ## Elevator Pitch (280 chars)
 
-Zero-backend athlete workload workbench: EWMA and rolling ACWR with coupling bias, Banister Fitness-Fatigue, dual injury-risk validation (causal BSS, ECE, reliability diagram), deterministic feature ablation study, 7-day taper + safe load ceiling, and head-to-head comparison. Fully offline, 563 tests.
+Zero-backend athlete workload workbench: EWMA and rolling ACWR with coupling bias, Banister Fitness-Fatigue, dual injury-risk validation (causal BSS, ECE), deterministic ablation, 7-day taper planner, head-to-head comparison. Fully offline.
 
 ---
 
@@ -54,7 +54,7 @@ LoadPulse is a static web app that runs entirely in the browser with zero backen
 - **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on post-warm-up days 7-111 of 3 athletes, tests on post-warm-up days 7-111 of the completely unseen 4th held out entirely. Tests pure cross-athlete generalization.
 - **Cross-athlete pooling disclosure**: Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111, while LOAO-CV holds out one athlete entirely. The two strategies are complementary: temporal tests within-season forecasting with cross-athlete training data; LOAO-CV tests pure cross-athlete generalization.
 - **Deterministic Feature Ablation Study**: a live-computed 4-variant ablation table in the Validation panel isolates exactly which feature helps or hurts on each split (see Validated Model Performance below for exact measured numbers).
-- **95% Bootstrap Confidence Intervals**: 1000 seeded bootstrap iterations (skipping single-class AUC resamples to avoid artificial 0.5 bias) for both AUC and Brier score, displayed alongside point estimates for both models.
+- **95% 7-Day Block Bootstrap Confidence Intervals**: 1000 seeded iterations resampling contiguous 7-day blocks (respecting daily autocorrelation, skipping single-class AUC resamples to avoid artificial 0.5 bias) for both AUC and Brier score, displayed alongside point estimates for both models. When an evaluation split has 0 injury events, AUC and BSS are N/A (never a fake 0.5).
 - **Low-Confidence Warnings**: automatic badges when positive injury events fall below 10 or CI width exceeds 0.25, honestly flagging unreliable metrics.
 - **Brier score** with causal training-prevalence reference comparison: model is only marked green when it beats the causal training-prevalence baseline `BS_ref = mean((p_train - testY)^2)`.
 - **Precision/Recall/F1** at configurable thresholds (0.10 sensitive, 0.20 balanced, 0.30 specific).
@@ -103,7 +103,7 @@ A 6-step interactive walkthrough covers: (1) who needs action first, read from t
 | Charts | Hand-rolled SVG | Interactive tooltips, responsive viewBox |
 | Styling | CSS custom properties | Light/dark theme, system preference detection |
 | Offline | Service worker (cache-first) | Cache `loadpulse-v12`, 18 cached entries (17 files plus navigation root); cleanup scoped to loadpulse- prefix |
-| Tests | node:test (built-in) | 563 deterministic unit tests |
+| Tests | node:test (built-in) | 597 deterministic unit tests |
 | Checks | Custom Node script | Syntax, zero external URLs, .nojekyll |
 | Hosting | GitHub Pages / static | .nojekyll for zero-config deployment |
 
@@ -119,7 +119,7 @@ All computation is pure deterministic JavaScript. The synthetic data generator u
 
 ## Testing
 
-**Verified test count: 563 tests, 570 passed, 0 failed, 0 skipped.**
+**Verified test count: 597 tests, 597 passed, 0 failed, 0 skipped.**
 
 ```bash
 npm test        # node --test tests/*.test.js
@@ -131,21 +131,21 @@ npm run check   # syntax + zero external URLs + .nojekyll
 | Module | Tests | What Is Verified |
 |---|---|---|
 | ewma.js | 46 | Decay constants, recurrence relation, coupled vs uncoupled math, coupling bias direction, zone classification boundaries |
-| banister.js | 33 | Impulse response decay rates, steady-state convergence, readiness formula, taper supercompensation, normalization |
-| injury-risk.js | 167 | Sigmoid properties, U-shaped risk curve, ACWR-only and multi-feature logistic regression fitting (gradient descent + L2), chronological temporal split with zero future leakage, LOAO-CV for both models, deterministic bootstrap 95% CIs (skipping single-class AUC resamples) with low-confidence flags, held-out evaluation, causal training-prevalence reference Brier (`causalReferenceBrier`) and post-warm-up filtering, exact Brier scores, exact ROC-AUC values, precision/recall at thresholds, calibration bins, publication-grade calibration curve with bin edges and ECE, Brier Skill Score exact values and edge cases, Expected Calibration Error bounded in [0,1], causal BSS/ECE integration in temporal and LOAO results for both models |
-| ablation.js | 24 | Deterministic 4-variant feature ablation: exact feature vector shapes for all 4 variants, determinism (same input produces identical output), zero-future-leakage causality (perturbing test-period loads leaves training features bit-identical), exact known AUC values matching documented results, empirical invariants (fatigue hurts temporal, monotony helps LOAO, ACWR-only beats full on temporal, full beats ACWR-only on LOAO), fit-opt constants |
-| csv.js | 90 | Quoted thousands, strict numeric cells, quoted fields, embedded commas, escaped quotes, CRLF/CR line endings, invalid rows, round-trip integrity, 35-row template validity, upload validator round-trip, sRPE mode (duration_min x rpe), rejection of negative, `NaN`, `Infinity` and overflowing loads, HTML escaping (`escapeHtml`) neutralizing XSS payloads in CSV date fields at HTML sinks with raw data arrays staying clean |
-| optimizer.js | 86 | Projection accuracy, taper constraints (floor, cap, target), smooth daily ramp caps, projected-day danger-zone monotonic reduction without undertraining overshoot, Varsity Basketball Guard sweet-spot taper, non-degenerate close-call detection, zero-load trap fix, plan validation, determinism, fitness preservation, Highest Load Within Limits (dense grid scan + local refinement on non-monotonic monotony and U-shaped ACWR curves, joint risk <= targetRisk and ACWR <= 1.30, floor quantization, Varsity Basketball Guard red-zone regression, penalized Fisher-information / delta-method upper 95% CI, short histories including exact 28-day and 7-day histories with zero NaN, determinism, both model types) |
+| banister.js | 42 | Impulse response decay rates, steady-state convergence, readiness formula, taper supercompensation, normalization, trailing 42-day percentile readiness scale (P2-3) |
+| injury-risk.js | 177 | Sigmoid properties, U-shaped risk curve, ACWR-only and multi-feature logistic regression fitting (gradient descent + L2) with null-label exclusion (P1-4), chronological temporal split with zero future leakage, LOAO-CV for both models, deterministic 7-day block bootstrap 95% CIs (P2-2) with null-label filtering and zero-event null AUC/BSS (P1-4), held-out evaluation, causal training-prevalence reference Brier (`causalReferenceBrier`) and post-warm-up filtering, exact Brier scores, exact ROC-AUC values (null for single-class, P1-4), precision/recall at thresholds, calibration bins, publication-grade calibration curve with bin edges and ECE, Brier Skill Score exact values and edge cases (null-safe, P1-4), Expected Calibration Error bounded in [0,1], causal BSS/ECE integration in temporal and LOAO results for both models |
+| ablation.js | 23 | Deterministic 4-variant feature ablation: exact feature vector shapes for all 4 variants, determinism (same input produces identical output), zero-future-leakage causality (perturbing test-period loads leaves training features bit-identical), exact known AUC values matching documented results, empirical invariants (fatigue hurts temporal, monotony helps LOAO, ACWR-only beats full on temporal, full beats ACWR-only on LOAO), fit-opt constants |
+| csv.js | 111 | Quoted thousands, strict numeric cells, quoted fields, embedded commas, escaped quotes, CRLF/CR line endings, invalid rows, round-trip integrity, 35-row template validity, upload validator round-trip, sRPE mode (duration_min x rpe), rejection of negative, `NaN`, `Infinity` and overflowing loads, HTML escaping (`escapeHtml`) neutralizing XSS payloads in CSV date fields at HTML sinks with raw data arrays staying clean, character-by-character RFC 4180 parsing with quoted multi-line notes (P1-3), ISO date validation, ascending sort, same-day session merging, calendar gap filling with 0 load, notice strings (P1-3) |
+| optimizer.js | 94 | Projection accuracy, taper constraints (floor, cap, target), smooth daily ramp caps, projected-day danger-zone monotonic reduction without undertraining overshoot, Varsity Basketball Guard sweet-spot taper, non-degenerate close-call detection, zero-load trap fix, plan validation (rule-based only when ungated, P0-2), determinism, fitness preservation, Highest Load Within Limits (dense grid scan + local refinement on non-monotonic monotony and U-shaped ACWR curves, joint risk <= targetRisk and ACWR <= 1.30, floor quantization, Varsity Basketball Guard red-zone regression, penalized Fisher-information / delta-method upper 95% CI, short histories including exact 28-day and 7-day histories with zero NaN, determinism, both model types), rule-based ceiling message honesty (P0-1) |
 | datasets.js | 62 | PRNG determinism, uniform distribution, profile integrity, season generation, date consecutiveness, injury label validity, 7-day warm-up period, Foster (1998) causal monotony (`mean / SD`), causal 14-day fatigue EWMA, zero-future-leakage causality regression across days 67-111, ending-zone differentiation (red-zone > 1.5, sweet-spot 0.8-1.3, undertrained < 0.8, caution 1.3-1.5) |
-| compare.js | 18 | Head-to-head metric deltas (ACWR, monotony, strain, readiness, calibrated risk), priority action sentence generation, identical and tied selection guards, null calibratedRisk N/A formatting, mismatched season length handling (28d vs 112d), zone classification, close-call flags, determinism, red-zone priority detection |
+| compare.js | 18 | Head-to-head metric deltas (ACWR, monotony, strain, readiness percentile, calibrated risk), priority action sentence generation, identical and tied selection guards, null calibratedRisk N/A formatting, mismatched season length handling (28d vs 112d), zone classification, close-call flags, determinism, red-zone priority detection |
 | triage.js | 13 | 7-day risk compounding, training-prevalence baseline, roster ranking, lead numbers matching the engine exactly, reactivity to roster changes, zone-specific action wording, ceiling round-down, load flag vs risk model disagreement, short-log N/A handling |
-| plan-session.js | 21 | Rest advice across redraws, sub-floor restarts, ceiling search cap, Tournament Week and Hard Week logs with no load on target (board, planner and export warnings), Day-1 plan never above the board figure, optimized taper after merely rendering the planner, coach-edit tracking and reset, preset tapers meeting both limits and ending in the sweet spot, non-monotone gaps below a ceiling |
+| plan-session.js | 11 | Rest advice across redraws, sub-floor restarts, ceiling search cap, Tournament Week and Hard Week logs with no load on target (board, planner and export warnings), Day-1 plan never above the board figure, optimized taper after merely rendering the planner, coach-edit tracking and reset, preset tapers meeting both limits and ending in the sweet spot, non-monotone gaps below a ceiling |
 
 ---
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 563 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 597 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
 
 ---
 

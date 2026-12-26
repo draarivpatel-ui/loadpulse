@@ -25,15 +25,15 @@ export const MULTISEED_ABLATION = {
       "label": "ACWR-only",
       "features": "[1, x, x^2]",
       "temporal": {
-        "meanAuc": 0.5042,
-        "sdAuc": 0.0759,
+        "meanAuc": 0.48,
+        "sdAuc": 0.0803,
         "meanDeltaAuc": 0,
         "sdDeltaAuc": 0,
         "pctSeedsImproved": 0
       },
       "loao": {
-        "meanAuc": 0.4955,
-        "sdAuc": 0.0731,
+        "meanAuc": 0.4777,
+        "sdAuc": 0.0685,
         "meanDeltaAuc": 0,
         "sdDeltaAuc": 0,
         "pctSeedsImproved": 0
@@ -43,54 +43,54 @@ export const MULTISEED_ABLATION = {
       "label": "ACWR + fatigue",
       "features": "[1, x, x^2, fatigue14 - 1]",
       "temporal": {
-        "meanAuc": 0.5044,
-        "sdAuc": 0.0729,
-        "meanDeltaAuc": 0.0002,
-        "sdDeltaAuc": 0.0416,
-        "pctSeedsImproved": 54
+        "meanAuc": 0.488,
+        "sdAuc": 0.0909,
+        "meanDeltaAuc": 0.008,
+        "sdDeltaAuc": 0.0514,
+        "pctSeedsImproved": 68
       },
       "loao": {
-        "meanAuc": 0.4742,
-        "sdAuc": 0.0806,
-        "meanDeltaAuc": -0.0213,
-        "sdDeltaAuc": 0.0503,
-        "pctSeedsImproved": 34
+        "meanAuc": 0.4788,
+        "sdAuc": 0.0692,
+        "meanDeltaAuc": 0.0011,
+        "sdDeltaAuc": 0.0454,
+        "pctSeedsImproved": 52
       }
     },
     "variant3": {
       "label": "ACWR + monotony",
       "features": "[1, x, x^2, max(0, monotony7 - 1.5)]",
       "temporal": {
-        "meanAuc": 0.5502,
-        "sdAuc": 0.063,
-        "meanDeltaAuc": 0.046,
-        "sdDeltaAuc": 0.1025,
+        "meanAuc": 0.5699,
+        "sdAuc": 0.1263,
+        "meanDeltaAuc": 0.0899,
+        "sdDeltaAuc": 0.1231,
         "pctSeedsImproved": 72
       },
       "loao": {
-        "meanAuc": 0.5401,
-        "sdAuc": 0.0478,
-        "meanDeltaAuc": 0.0446,
-        "sdDeltaAuc": 0.069,
-        "pctSeedsImproved": 74
+        "meanAuc": 0.5694,
+        "sdAuc": 0.0815,
+        "meanDeltaAuc": 0.0917,
+        "sdDeltaAuc": 0.091,
+        "pctSeedsImproved": 80
       }
     },
     "variant4": {
       "label": "Full multi-feature",
       "features": "[1, x, x^2, fatigue14 - 1, max(0, monotony7 - 1.5)]",
       "temporal": {
-        "meanAuc": 0.5527,
-        "sdAuc": 0.0621,
-        "meanDeltaAuc": 0.0485,
-        "sdDeltaAuc": 0.0936,
-        "pctSeedsImproved": 76
+        "meanAuc": 0.5689,
+        "sdAuc": 0.1279,
+        "meanDeltaAuc": 0.0888,
+        "sdDeltaAuc": 0.1208,
+        "pctSeedsImproved": 72
       },
       "loao": {
-        "meanAuc": 0.5206,
-        "sdAuc": 0.0607,
-        "meanDeltaAuc": 0.0251,
-        "sdDeltaAuc": 0.0592,
-        "pctSeedsImproved": 64
+        "meanAuc": 0.5645,
+        "sdAuc": 0.0858,
+        "meanDeltaAuc": 0.0868,
+        "sdDeltaAuc": 0.0909,
+        "pctSeedsImproved": 82
       }
     }
   }

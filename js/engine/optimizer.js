@@ -433,15 +433,19 @@ export function evaluateCloseCall(currentACWR, opts = {}) {
  *   3. When starting ACWR > 1.30: no planned day exceeds the pre-spike
  *      median, AND the planned 7-day total is strictly below the
  *      previous 7-day total
- *   4. Model-risk limits (when provided and gated)
+ *   4. Model-risk limits (only when provided AND modelGated AND NOT ruleBasedOnly).
+ *      When ruleBasedOnly / !modelGated, experimental model risk is displayed
+ *      separately as informational and never fails validation (P0-2).
  *   5. No zero-load days (unless rest is prescribed)
  *
  * @param {number[]} historicalLoads
  * @param {number[]} plannedLoads - user's proposed loads for next 7 days
  * @param {object} [opts]
  * @param {object} [opts.limits] - risk-model options (weights, targetRisk, ...). When
- *   given, days above the modeled risk target are violations too, and a zero-load day
- *   is accepted when that day's limits call for full rest.
+ *   given with modelGated=true and ruleBasedOnly=false, days above the modeled risk
+ *   target are violations too, and a zero-load day is accepted when that day's limits
+ *   call for full rest. When ruleBasedOnly=true or modelGated=false, model risk is
+ *   informational only and never fails validation.
  * @returns {{valid: boolean, violations: string[], projectedACWR: number[]}}
  */
 export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
@@ -493,8 +497,10 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
     }
   }
 
-  // Rule 4: Model-risk limits
-  if (limits && Array.isArray(limits.weights)) {
+  // Rule 4: Model-risk limits (only when the model is gated AND not rule-based-only).
+  // P0-2: When ruleBasedOnly / !modelGated, experimental model risk must NOT
+  // fail validation. Validate strictly against the transparent load rules above.
+  if (limits && Array.isArray(limits.weights) && !limits.ruleBasedOnly && limits.modelGated) {
     const { weights, targetRisk = TARGET_RISK } = limits;
     projectDailyRisk(historicalLoads, plannedLoads, weights).forEach((p, i) => {
       if (p > targetRisk) {
@@ -1114,31 +1120,50 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   const missed = ceilings.filter((c) => !c.withinTarget);
 
   let message;
-  if (allWithin) {
-    message = `Training each day at its ceiling (average ${avgCeiling.toFixed(0)} AU) keeps predicted daily risk at or below ${(targetRisk * 100).toFixed(0)}% and ACWR at or below ${maxSafeACWR.toFixed(2)} for all ${days} days.`;
-  } else {
-    message = missed.map((c) => {
-      const earlier = c.day > 1 ? ', after training earlier days at the loads below' : '';
-      return `Rest / recovery needed on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR })}`;
-    }).join(' ');
-  }
-  const gapDays = ceilings
-    .map((c) => [c.day, describeGaps(c)])
-    .filter(([, text]) => text)
-    .map(([day, text]) => `Day ${day}, ${text}`);
-  if (gapDays.length > 0) {
-    message += ` Not every load below a ceiling qualifies. These ranges break the limits: ${gapDays.join('; ')}.`;
-  }
-
-  const bound = maxCap == null ? `${CEILING_SEARCH_MULTIPLIER}x the starting chronic load average` : `${maxSearchLoad} AU`;
-  message += ` The search stops at ${bound}. Each ceiling is the highest qualifying load found within that range.`;
-
-  // v12: Add rule-based context to the message
   if (ruleBasedOnly) {
-    message = `Highest load within limits (transparent rules: ACWR <= ${maxSafeACWR.toFixed(2)}, personal cap ${formatCeiling(personalCap)} AU${isPostSpike ? `, pre-spike median ${formatCeiling(preSpikeMedian)} AU` : ''}). ` + message;
-    if (!modelGated) {
-      message += ' Model-predicted risk is experimental and not used for the cap.';
+    // P0-1: When ruleBasedOnly, never claim model risk is constrained.
+    // The ceilings satisfy the transparent load rules only; model risk is
+    // displayed separately and does not constrain the cap.
+    const ruleList = `ACWR <= ${maxSafeACWR.toFixed(2)}, personal cap ${formatCeiling(personalCap)} AU${isPostSpike ? `, pre-spike median ${formatCeiling(preSpikeMedian)} AU` : ''}`;
+    if (allWithin) {
+      message = `Highest load within the transparent load rules (${ruleList}) for all ${days} days (average ${avgCeiling.toFixed(0)} AU).`;
+    } else {
+      message = missed.map((c) => {
+        const earlier = c.day > 1 ? ', after training earlier days at the loads below' : '';
+        return `No load meets the transparent load rules on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR })}`;
+      }).join(' ');
     }
+    const gapDays = ceilings
+      .map((c) => [c.day, describeGaps(c)])
+      .filter(([, text]) => text)
+      .map(([day, text]) => `Day ${day}, ${text}`);
+    if (gapDays.length > 0) {
+      message += ` Not every load below a ceiling qualifies. These ranges break the rules: ${gapDays.join('; ')}.`;
+    }
+    const bound = maxCap == null ? `${CEILING_SEARCH_MULTIPLIER}x the starting chronic load average` : `${maxSearchLoad} AU`;
+    message += ` The search stops at ${bound}. Each ceiling is the highest qualifying load found within that range.`;
+    if (!modelGated) {
+      message += ' Model-predicted risk is experimental, shown separately, and does not constrain the cap.';
+    }
+  } else {
+    if (allWithin) {
+      message = `Training each day at its ceiling (average ${avgCeiling.toFixed(0)} AU) keeps predicted daily risk at or below ${(targetRisk * 100).toFixed(0)}% and ACWR at or below ${maxSafeACWR.toFixed(2)} for all ${days} days.`;
+    } else {
+      message = missed.map((c) => {
+        const earlier = c.day > 1 ? ', after training earlier days at the loads below' : '';
+        return `Rest / recovery needed on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR })}`;
+      }).join(' ');
+    }
+    const gapDays = ceilings
+      .map((c) => [c.day, describeGaps(c)])
+      .filter(([, text]) => text)
+      .map(([day, text]) => `Day ${day}, ${text}`);
+    if (gapDays.length > 0) {
+      message += ` Not every load below a ceiling qualifies. These ranges break the limits: ${gapDays.join('; ')}.`;
+    }
+
+    const bound = maxCap == null ? `${CEILING_SEARCH_MULTIPLIER}x the starting chronic load average` : `${maxSearchLoad} AU`;
+    message += ` The search stops at ${bound}. Each ceiling is the highest qualifying load found within that range.`;
   }
 
   return {

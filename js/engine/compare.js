@@ -10,6 +10,7 @@
 
 import { acwrZone } from './ewma.js';
 import { evaluateCloseCall, SWEET_SPOT_MIN, SWEET_SPOT_MAX, DANGER_ZONE } from './optimizer.js';
+import { readinessPercentile } from './banister.js';
 
 function fmtNum(val, decimals = 2) {
   return val !== null && val !== undefined && Number.isFinite(val)
@@ -55,7 +56,9 @@ export function computeHeadToHead(athleteA, athleteB) {
     const lastIdx = analysis.loads.length - 1;
     const acwr = lastIdx >= 0 ? analysis.ewma[lastIdx] : null;
     const monotony = lastIdx >= 0 ? analysis.monotony7[lastIdx] : null;
-    const readiness = lastIdx >= 0 ? analysis.banister.readiness[lastIdx] : null;
+    const readiness = lastIdx >= 0
+      ? readinessPercentile(analysis.banister.readiness)[lastIdx]
+      : null;
     // Training strain = monotony * weekly load (Foster 1998)
     const weeklyLoad = analysis.loads.slice(-7).reduce((a, b) => a + b, 0);
     const strain = monotony !== null && Number.isFinite(monotony) ? monotony * weeklyLoad : null;
