@@ -229,10 +229,10 @@ All 4 variants use identical fit options (`learningRate: 0.1, iterations: 3000, 
 |---|---|---|---|---|
 | ACWR-only `[1, x, x^2]` | 0.4941 | 0.0856 | 0.5364 | 0.0866 |
 | ACWR + fatigue `[1, x, x^2, fatigue14-1]` | 0.4947 | 0.0856 | 0.5345 | 0.0866 |
-| ACWR + monotony `[1, x, x^2, max(0, monotony7-1.5)]` | 0.6261 | 0.0829 | 0.6450 | 0.0828 |
+| ACWR + monotony `[1, x, x^2, max(0, monotony7-1.5)]` | 0.6261 | 0.0829 | **0.6450** | **0.0828** |
 | Full multi-feature `[1, x, x^2, fatigue14-1, max(0, monotony7-1.5)]` | **0.6311** | **0.0829** | 0.6444 | **0.0828** |
 
-**Measured result:** Adding Foster (1998) monotony alone lifts temporal mean AUC from 0.4941 to 0.6261 and LOAO mean AUC from 0.5364 to 0.6450 — monotony improves both within-season temporal forecasting and cross-athlete generalization. Adding causal 14-day fatigue alone is essentially neutral (temporal 0.4941 to 0.4947, LOAO 0.5364 to 0.5345). The full multi-feature model is the best on both splits (temporal 0.6311, LOAO 0.6444), with its advantage over ACWR-only driven almost entirely by the monotony feature. A separate 50-seed multi-seed stability study confirms this direction: monotony improves temporal AUC in 72% of seeds and LOAO AUC in 80% of seeds.
+**Measured result:** Adding Foster (1998) monotony alone lifts temporal mean AUC from 0.4941 to 0.6261 and LOAO mean AUC from 0.5364 to 0.6450, improving both within-season temporal forecasting and cross-athlete generalization. Adding causal 14-day fatigue alone is essentially neutral (temporal 0.4941 to 0.4947, LOAO 0.5364 to 0.5345). The full multi-feature model is best on the temporal split (0.6311) and essentially tied with ACWR + monotony on LOAO (0.6444 vs 0.6450), with its advantage over ACWR-only driven almost entirely by the monotony feature. A separate 50-seed multi-seed stability study confirms this direction: monotony improves temporal AUC in 72% of seeds and LOAO AUC in 80% of seeds (and ACWR + monotony edges out the full model on 50-seed mean AUC on both splits).
 
 **Scientific Honesty and Synthetic Benchmark Scope:** Synthetic seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. Comparing ACWR-only vs. multi-feature workload operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance: all held-out metrics, including sub-0.50 AUCs and wide confidence intervals, are reported as observed.
 
