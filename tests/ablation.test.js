@@ -2,7 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeAblationStudy, ablationFeatures, ABLATION_VARIANTS,
-  WARMUP_DAYS, ACWR_FIT_OPTS, MULTI_FIT_OPTS,
+  WARMUP_DAYS, ABLATION_FIT_OPTS, ACWR_FIT_OPTS, MULTI_FIT_OPTS,
 } from '../js/engine/ablation.js';
 import { getAllDatasets, computeFatigueSeries, computeMonotonySeries } from '../js/engine/datasets.js';
 import { ewmaACWR } from '../js/engine/ewma.js';
@@ -165,47 +165,52 @@ describe('computeAblationStudy()', () => {
     }
   });
 
-  test('exact known values: variant 1 (ACWR-only) temporal mean AUC matches README', () => {
-    const v1 = result.temporal.find((t) => t.variant === 1);
-    // From the deterministic engine: V1 temporal per-athlete AUCs are
-    // 0.8226, 0.4900, 0.5856, 0.6429 -> mean 0.635275
-    assert.ok(Math.abs(v1.meanAuc - 0.6353) < 0.001, `expected ~0.6353, got ${v1.meanAuc}`);
+  test('fit opts are deterministic constants (identical across all variants)', () => {
+    assert.deepEqual(ABLATION_FIT_OPTS, { learningRate: 0.1, iterations: 3000, l2: 0.01 });
+    // Backward-compat aliases point to the same object
+    assert.deepEqual(ACWR_FIT_OPTS, ABLATION_FIT_OPTS);
+    assert.deepEqual(MULTI_FIT_OPTS, ABLATION_FIT_OPTS);
+    assert.equal(WARMUP_DAYS, 7);
   });
 
-  test('exact known values: variant 4 (full) temporal mean AUC matches README', () => {
+  test('exact known values: variant 1 (ACWR-only) temporal mean AUC with identical fit opts', () => {
+    const v1 = result.temporal.find((t) => t.variant === 1);
+    assert.ok(Math.abs(v1.meanAuc - 0.4941) < 0.01, `expected ~0.4941, got ${v1.meanAuc}`);
+  });
+
+  test('exact known values: variant 4 (full) temporal mean AUC with identical fit opts', () => {
     const v4 = result.temporal.find((t) => t.variant === 4);
-    // Per-athlete: 0.4101, 0.5400, 0.3342, 0.4839 -> mean 0.44205
-    assert.ok(Math.abs(v4.meanAuc - 0.4421) < 0.001, `expected ~0.4421, got ${v4.meanAuc}`);
+    assert.ok(Math.abs(v4.meanAuc - 0.6311) < 0.01, `expected ~0.6311, got ${v4.meanAuc}`);
   });
 
-  test('exact known values: variant 4 (full) LOAO mean AUC matches README', () => {
+  test('exact known values: variant 4 (full) LOAO mean AUC with identical fit opts', () => {
     const v4 = result.loao.find((l) => l.variant === 4);
-    // Per-athlete: 0.6816, 0.6858, 0.4119, 0.5234 -> mean 0.575675
-    assert.ok(Math.abs(v4.meanAuc - 0.5757) < 0.001, `expected ~0.5757, got ${v4.meanAuc}`);
+    assert.ok(Math.abs(v4.meanAuc - 0.6444) < 0.01, `expected ~0.6444, got ${v4.meanAuc}`);
   });
 
-  test('ablation invariant: fatigue hurts temporal (variant 2 < variant 1)', () => {
-    const v1 = result.temporal.find((t) => t.variant === 1);
-    const v2 = result.temporal.find((t) => t.variant === 2);
-    assert.ok(v2.meanAuc < v1.meanAuc, `expected V2 (${v2.meanAuc}) < V1 (${v1.meanAuc}) on temporal`);
+  test('ablation invariant: monotony helps (variant 3 > variant 1 on both temporal and LOAO)', () => {
+    const v1t = result.temporal.find((t) => t.variant === 1);
+    const v3t = result.temporal.find((t) => t.variant === 3);
+    assert.ok(v3t.meanAuc > v1t.meanAuc, `expected V3 (${v3t.meanAuc}) > V1 (${v1t.meanAuc}) on temporal`);
+    const v1l = result.loao.find((l) => l.variant === 1);
+    const v3l = result.loao.find((l) => l.variant === 3);
+    assert.ok(v3l.meanAuc > v1l.meanAuc, `expected V3 (${v3l.meanAuc}) > V1 (${v1l.meanAuc}) on LOAO`);
   });
 
-  test('ablation invariant: monotony helps LOAO (variant 3 > variant 1)', () => {
-    const v1 = result.loao.find((l) => l.variant === 1);
-    const v3 = result.loao.find((l) => l.variant === 3);
-    assert.ok(v3.meanAuc > v1.meanAuc, `expected V3 (${v3.meanAuc}) > V1 (${v1.meanAuc}) on LOAO`);
+  test('ablation invariant: full model beats ACWR-only on both temporal and LOAO', () => {
+    const v1t = result.temporal.find((t) => t.variant === 1);
+    const v4t = result.temporal.find((t) => t.variant === 4);
+    assert.ok(v4t.meanAuc > v1t.meanAuc, `expected V4 (${v4t.meanAuc}) > V1 (${v1t.meanAuc}) on temporal`);
+    const v1l = result.loao.find((l) => l.variant === 1);
+    const v4l = result.loao.find((l) => l.variant === 4);
+    assert.ok(v4l.meanAuc > v1l.meanAuc, `expected V4 (${v4l.meanAuc}) > V1 (${v1l.meanAuc}) on LOAO`);
   });
 
-  test('ablation invariant: full model beats ACWR-only on LOAO', () => {
-    const v1 = result.loao.find((l) => l.variant === 1);
-    const v4 = result.loao.find((l) => l.variant === 4);
-    assert.ok(v4.meanAuc > v1.meanAuc, `expected V4 (${v4.meanAuc}) > V1 (${v1.meanAuc}) on LOAO`);
-  });
-
-  test('ablation invariant: ACWR-only beats full model on temporal', () => {
-    const v1 = result.temporal.find((t) => t.variant === 1);
-    const v4 = result.temporal.find((t) => t.variant === 4);
-    assert.ok(v1.meanAuc > v4.meanAuc, `expected V1 (${v1.meanAuc}) > V4 (${v4.meanAuc}) on temporal`);
+  test('ablation invariant: fatigue alone does not help (variant 2 ~ variant 1)', () => {
+    const v1t = result.temporal.find((t) => t.variant === 1);
+    const v2t = result.temporal.find((t) => t.variant === 2);
+    // With identical fit opts, fatigue adds little on this synthetic data
+    assert.ok(Math.abs(v2t.meanAuc - v1t.meanAuc) < 0.05, `V2 (${v2t.meanAuc}) should be close to V1 (${v1t.meanAuc})`);
   });
 
   test('per-athlete temporal test sets use strictly future days (trainSize split)', () => {
@@ -216,11 +221,5 @@ describe('computeAblationStudy()', () => {
       assert.equal(trainSize + testSize, ds.loads.length);
       assert.ok(trainSize > WARMUP_DAYS, 'train split must extend past warm-up');
     }
-  });
-
-  test('fit opts are deterministic constants', () => {
-    assert.deepEqual(ACWR_FIT_OPTS, { learningRate: 0.5, iterations: 3000, l2: 0.001 });
-    assert.deepEqual(MULTI_FIT_OPTS, { learningRate: 0.1, iterations: 3000, l2: 0.01 });
-    assert.equal(WARMUP_DAYS, 7);
   });
 });

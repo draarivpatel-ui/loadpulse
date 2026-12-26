@@ -1,0 +1,66 @@
+/**
+ * Real-World Benchmark: 74 Competitive Runners (CC0)
+ *
+ * Precomputed from the WEEKLY dataset at https://doi.org/10.34894/UWU9PV
+ * (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners
+ * With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
+ * License: CC0-1.0. Reproduce with: node scripts/build-real-runners.mjs
+ *
+ * Zero runtime network calls. This module is generated, do not edit by hand.
+ */
+
+export const REAL_RUNNERS_SUMMARY = {
+  "source": {
+    "doi": "10.34894/UWU9PV",
+    "title": "Replication Data for: Injury Prediction In Competitive Runners With Machine Learning",
+    "authors": "Lovdal, Azzopardi, den Hartigh",
+    "journal": "Int. J. Sports Physiol. Perform., 2021",
+    "license": "CC0-1.0",
+    "url": "https://doi.org/10.34894/UWU9PV",
+    "file": "week_approach_maskedID_timeseries.csv"
+  },
+  "totalAthletes": 74,
+  "totalRows": 42798,
+  "totalInjuries": 575,
+  "injuryRate": 0.01343520725267536,
+  "uncoupledRatio": {
+    "auc": 0.5299,
+    "ci95Low": 0.5089,
+    "ci95High": 0.5511,
+    "n": 39374,
+    "description": "Last week total km / mean(prior 2 weeks total km)"
+  },
+  "lastWeekKm": {
+    "auc": 0.5364,
+    "ci95Low": 0.5084,
+    "ci95High": 0.5708,
+    "n": 42798,
+    "description": "Total km in the last week before the event day"
+  },
+  "acwrBands": [
+    {
+      "label": "<0.8",
+      "count": 10891,
+      "injuries": 130,
+      "rate": 0.011936461298319713
+    },
+    {
+      "label": "0.8-1.3",
+      "count": 18108,
+      "injuries": 265,
+      "rate": 0.014634415727855092
+    },
+    {
+      "label": "1.3-1.5",
+      "count": 3698,
+      "injuries": 49,
+      "rate": 0.01325040562466198
+    },
+    {
+      "label": ">1.5",
+      "count": 6677,
+      "injuries": 107,
+      "rate": 0.016025161000449303
+    }
+  ]
+};

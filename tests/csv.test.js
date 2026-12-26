@@ -214,13 +214,13 @@ describe('rowsToLoadSeries()', () => {
     assert.deepEqual(dates, ['2026-01-01', '2026-01-02']);
   });
 
-  test('handles missing injury column (defaults to 0)', () => {
+  test('handles missing injury column (defaults to null)', () => {
     const rows = [
       { date: '2026-01-01', load: 500 },
       { date: '2026-01-02', load: 600 },
     ];
     const { injuries } = rowsToLoadSeries(rows);
-    assert.deepEqual(injuries, [0, 0]);
+    assert.deepEqual(injuries, [null, null]);
   });
 
   test('parses injury as 1 for "1", "true", "yes"', () => {
@@ -235,16 +235,25 @@ describe('rowsToLoadSeries()', () => {
     assert.deepEqual(injuries, [1, 1, 1, 1, 1]);
   });
 
-  test('parses injury as 0 for "0", "false", "no", empty', () => {
+  test('parses injury as 0 for "0", "false", "no"', () => {
     const rows = [
       { date: 'd1', load: 100, injury: '0' },
       { date: 'd2', load: 100, injury: 'false' },
       { date: 'd3', load: 100, injury: 'no' },
-      { date: 'd4', load: 100, injury: '' },
-      { date: 'd5', load: 100, injury: 'random' },
     ];
     const { injuries } = rowsToLoadSeries(rows);
-    assert.deepEqual(injuries, [0, 0, 0, 0, 0]);
+    assert.deepEqual(injuries, [0, 0, 0]);
+  });
+
+  test('parses injury as null for empty or unknown values', () => {
+    const rows = [
+      { date: 'd1', load: 100, injury: '' },
+      { date: 'd2', load: 100, injury: 'random' },
+      { date: 'd3', load: 100, injury: 'maybe' },
+    ];
+    const { injuries, unknownLabels } = rowsToLoadSeries(rows);
+    assert.deepEqual(injuries, [null, null, null]);
+    assert.equal(unknownLabels.length, 2); // 'random' and 'maybe' are unknown
   });
 
   test('handles string load values', () => {
@@ -382,9 +391,26 @@ describe('toCSV()', () => {
     assert.equal(csv.split('\n')[1], '2026-01-01,hard session,500');
   });
 
-  test('neutralizes string cells starting with - while numeric negatives stay bare', () => {
-    const csv = toCSV([{ a: '-5', b: -5 }]);
-    assert.equal(csv.split('\n')[1], "'-5,-5");
+  test('P1-4: strict numeric strings like -533.50 stay numeric, formula strings are neutralized', () => {
+    // Strict finite numeric strings matching /^-?\d+(\.\d+)?$/ skip the guard
+    const csv1 = toCSV([{ readiness: '-533.50' }]);
+    assert.equal(csv1.split('\n')[1], '-533.50');
+    const csv2 = toCSV([{ readiness: '-5' }]);
+    assert.equal(csv2.split('\n')[1], '-5');
+    const csv3 = toCSV([{ val: '42' }]);
+    assert.equal(csv3.split('\n')[1], '42');
+    // Formula-like strings are still neutralized
+    const csv4 = toCSV([{ notes: '-1+1' }]);
+    assert.ok(csv4.includes("'-1+1"));
+    const csv5 = toCSV([{ notes: '+1+1' }]);
+    assert.ok(csv5.includes("'+1+1"));
+    const csv6 = toCSV([{ notes: '=cmd' }]);
+    assert.ok(csv6.includes("'=cmd"));
+    const csv7 = toCSV([{ notes: '@SUM' }]);
+    assert.ok(csv7.includes("'@SUM"));
+    // Actual numbers (not strings) always pass through
+    const csv8 = toCSV([{ a: -533.50, b: -5 }]);
+    assert.equal(csv8.split('\n')[1], '-533.5,-5');
   });
 
   test('applies the apostrophe before RFC 4180 quoting', () => {
@@ -588,6 +614,17 @@ describe('sRPE mode (duration_min * rpe)', () => {
     const { rows } = parseCSV(text);
     const { loads } = rowsToLoadSeries(rows);
     assert.ok(Math.abs(loads[0] - 341.25) < 1e-10);
+  });
+
+  test('rejects RPE > 10 (Borg CR10 scale maximum)', () => {
+    const { rows, errors } = parseCSV(
+      'date,duration_min,rpe\n2026-01-01,60,11\n2026-01-02,60,10\n2026-01-03,60,5'
+    );
+    assert.equal(rows.length, 2);
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('exceeds maximum 10'));
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [600, 300]);
   });
 
   test('zero duration gives zero load', () => {

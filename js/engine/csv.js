@@ -153,6 +153,10 @@ export function parseCSV(text) {
       } else if (rpe === null) {
         errors.push(`Row ${i + 1}: invalid rpe value "${row[rpeKey]}" (needs a finite number, 0 or more)`);
         hasError = true;
+      } else if (rpe > 10) {
+        // P1-1: Reject RPE > 10 (Borg CR10 scale maxes at 10)
+        errors.push(`Row ${i + 1}: rpe value ${rpe} exceeds maximum 10 (Borg CR10 scale)`);
+        hasError = true;
       } else if (!Number.isFinite(dur * rpe)) {
         errors.push(`Row ${i + 1}: duration x rpe is too large`);
         hasError = true;
@@ -167,18 +171,39 @@ export function parseCSV(text) {
 }
 
 /**
+ * Parse an injury label cell. Returns 1, 0, or null (missing/unknown).
+ * Accepts: 1/0/y/yes/n/no/true/false/injured/healthy/1.0/0.0 (case-insensitive).
+ * Unknown values return null and should be warned about by the caller.
+ *
+ * @param {*} raw
+ * @returns {number|null} 1, 0, or null
+ */
+export function parseInjuryLabel(raw) {
+  if (raw === null || raw === undefined) return null;
+  const v = String(raw).trim().toLowerCase();
+  if (v === '') return null;
+  if (v === '1' || v === '1.0' || v === 'y' || v === 'yes' || v === 'true' || v === 'injured') return 1;
+  if (v === '0' || v === '0.0' || v === 'n' || v === 'no' || v === 'false' || v === 'healthy') return 0;
+  return null; // unknown value
+}
+
+/**
  * Convert parsed CSV rows into a load array and optional injury labels.
  * Expects rows with 'date' and either 'load' or sRPE columns
  * (duration_min/duration + rpe). When sRPE columns are present,
  * load = duration_min * rpe (Foster session RPE method).
  *
+ * P1-2: Missing injury labels are stored as null (not coerced to 0).
+ * Null labels are excluded from model fitting.
+ *
  * @param {object[]} rows - parsed rows from parseCSV
- * @returns {{loads: number[], injuries: number[], dates: string[]}}
+ * @returns {{loads: number[], injuries: (number|null)[], dates: string[], unknownLabels: string[]}}
  */
 export function rowsToLoadSeries(rows) {
   const loads = [];
   const injuries = [];
   const dates = [];
+  const unknownLabels = [];
   for (const row of rows) {
     const loadKey = Object.keys(row).find((k) => k.toLowerCase() === 'load');
     const injuryKey = Object.keys(row).find((k) => k.toLowerCase() === 'injury');
@@ -197,14 +222,18 @@ export function rowsToLoadSeries(rows) {
 
     loads.push(loadValue);
     if (injuryKey) {
-      const iv = String(row[injuryKey]).trim().toLowerCase();
-      injuries.push(iv === '1' || iv === 'true' || iv === 'yes' ? 1 : 0);
+      const rawLabel = row[injuryKey];
+      const parsed = parseInjuryLabel(rawLabel);
+      if (parsed === null && String(rawLabel).trim() !== '') {
+        unknownLabels.push(String(rawLabel));
+      }
+      injuries.push(parsed);
     } else {
-      injuries.push(0);
+      injuries.push(null); // P1-2: missing injury column = null, not 0
     }
     dates.push(dateKey ? String(row[dateKey]) : '');
   }
-  return { loads, injuries, dates };
+  return { loads, injuries, dates, unknownLabels };
 }
 
 /**
@@ -221,10 +250,14 @@ export function toCSV(rows, headers) {
     // Neutralize spreadsheet formula injection (OWASP CSV Injection): a string
     // cell whose first non-whitespace character is =, +, -, @, tab or CR would
     // execute as a formula when the export is opened in Excel, Numbers or
-    // Google Sheets. Prefix a leading apostrophe so it stays text. Numeric
-    // values are never strings here, so they pass through untouched.
+    // Google Sheets. Prefix a leading apostrophe so it stays text.
+    // P1-4: Skip the guard ONLY for strict finite numeric strings matching
+    // /^-?\d+(\.\d+)?$/ so negative readiness values like -533.50 stay numeric
+    // while strings like =cmd, +1+1, -1+1, @SUM are still neutralized.
     if (typeof v === 'string' && /^\s*[=+\-@\t\r]/.test(s)) {
-      s = "'" + s;
+      if (!/^-?\d+(\.\d+)?$/.test(s.trim())) {
+        s = "'" + s;
+      }
     }
     if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
       return '"' + s.replace(/"/g, '""') + '"';

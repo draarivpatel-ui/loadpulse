@@ -22,14 +22,18 @@
 import { ewmaACWR } from './ewma.js';
 import { computeFatigueSeries, computeMonotonySeries } from './datasets.js';
 import {
-  trainTestSplit, fitLogisticRegression, fitMultiFeatureLogistic,
-  predictRisks, predictMultiFeatureRisks, rocAUC, brierScore,
+  trainTestSplit, fitMultiFeatureLogistic,
+  predictMultiFeatureRisks, rocAUC, brierScore,
   causalReferenceBrier,
 } from './injury-risk.js';
 
 export const WARMUP_DAYS = 7;
-export const ACWR_FIT_OPTS = { learningRate: 0.5, iterations: 3000, l2: 0.001 };
-export const MULTI_FIT_OPTS = { learningRate: 0.1, iterations: 3000, l2: 0.01 };
+// IDENTICAL fit options across all 4 variants so no variant is confounded
+// by a different learning rate, L2 strength, or iteration count.
+export const ABLATION_FIT_OPTS = { learningRate: 0.1, iterations: 3000, l2: 0.01 };
+// Backward-compatible aliases (deprecated, use ABLATION_FIT_OPTS)
+export const ACWR_FIT_OPTS = ABLATION_FIT_OPTS;
+export const MULTI_FIT_OPTS = ABLATION_FIT_OPTS;
 
 /** Feature variant definitions. x = acwr - 1.0. */
 export const ABLATION_VARIANTS = [
@@ -72,33 +76,26 @@ function buildVariantMatrix(variantId, athlete) {
 
 /**
  * Fit a model for the given variant on the provided training matrix.
- * Variant 1 uses the ACWR-only fitter; variants 2-4 use the multi-feature fitter.
+ * ALL variants use fitMultiFeatureLogistic with IDENTICAL options
+ * (ABLATION_FIT_OPTS) so no variant is confounded by different
+ * learning rate, L2, or iterations. Variant 1 simply has fewer columns.
  * @param {number} variantId
  * @param {number[][]} trainX
  * @param {number[]} trainY
- * @returns {{type: string, coef?: object, weights?: number[]}}
+ * @returns {{type: string, weights: number[]}}
  */
 function fitVariant(variantId, trainX, trainY) {
-  if (variantId === 1) {
-    const acwrVals = trainX.map((row) => row[1] + 1.0);
-    const coef = fitLogisticRegression(acwrVals, trainY, ACWR_FIT_OPTS);
-    return { type: 'acwr', coef };
-  }
-  const weights = fitMultiFeatureLogistic(trainX, trainY, MULTI_FIT_OPTS);
+  const weights = fitMultiFeatureLogistic(trainX, trainY, ABLATION_FIT_OPTS);
   return { type: 'multi', weights };
 }
 
 /**
  * Predict probabilities for the given variant model on a test matrix.
- * @param {{type: string, coef?: object, weights?: number[]}} model
+ * @param {{type: string, weights: number[]}} model
  * @param {number[][]} testX
  * @returns {number[]}
  */
 function predictVariant(model, testX) {
-  if (model.type === 'acwr') {
-    const acwrVals = testX.map((row) => row[1] + 1.0);
-    return predictRisks(acwrVals, model.coef);
-  }
   return predictMultiFeatureRisks(testX, model.weights);
 }
 

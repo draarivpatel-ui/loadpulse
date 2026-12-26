@@ -6,6 +6,12 @@
  * load caps for the next 7 days to bring a red-zone athlete back into
  * the sweet spot (0.8 - 1.3 ACWR) without losing fitness.
  *
+ * v12: The headline ceiling is driven by TRANSPARENT LOAD RULES ONLY
+ * (ACWR planning band, personal cap, ramp limit). Model-predicted risk
+ * is displayed as "experimental, not used for the cap" unless it passes
+ * automatic gating (pooled temporal BSS > 0 AND temporal AUC 95% CI
+ * lower bound > 0.5).
+ *
  * Pure deterministic JS. Zero external dependencies.
  */
 
@@ -21,10 +27,66 @@ export const SWEET_SPOT_MAX = 1.3;
 export const DANGER_ZONE = 1.5;
 export const TARGET_RISK = 0.20;
 export const CEILING_SEARCH_MULTIPLIER = 2.5;
+export const PERSONAL_CAP_EXCLUDE_DAYS = 14;
+export const PRE_SPIKE_ACWR_THRESHOLD = 1.30;
 
 /** Format a load in AU, always rounding down so display never exceeds a limit. */
 export function formatCeiling(load) {
   return typeof load === 'number' && Number.isFinite(load) ? Math.floor(load).toLocaleString('en-US') : 'N/A';
+}
+
+/**
+ * Compute the personal cap: 95th percentile of the athlete's historical
+ * daily loads, excluding the most recent PERSONAL_CAP_EXCLUDE_DAYS days
+ * (so a current spike does not inflate the cap). This represents the
+ * highest load the athlete has previously sustained without issue.
+ *
+ * @param {number[]} loads - historical daily loads
+ * @returns {number} personal cap in AU, or Infinity if insufficient data
+ */
+export function computePersonalCap(loads) {
+  if (!Array.isArray(loads) || loads.length === 0) return Infinity;
+  const excludeFrom = Math.max(0, loads.length - PERSONAL_CAP_EXCLUDE_DAYS);
+  const baseline = loads.slice(0, excludeFrom);
+  if (baseline.length === 0) return Infinity;
+  const sorted = [...baseline].sort((a, b) => a - b);
+  const idx = Math.ceil(0.95 * sorted.length) - 1;
+  return sorted[Math.max(0, idx)];
+}
+
+/**
+ * Compute the pre-spike median daily load: the median of the athlete's
+ * loads over the window BEFORE the current acute spike. Used when
+ * starting ACWR > 1.30 to cap any planned day at the athlete's own
+ * pre-spike normal level.
+ *
+ * @param {number[]} loads - historical daily loads
+ * @param {number} [windowDays=28] - lookback window for the median
+ * @returns {number} pre-spike median in AU, or Infinity if insufficient data
+ */
+export function computePreSpikeMedian(loads, windowDays = 28) {
+  if (!Array.isArray(loads) || loads.length === 0) return Infinity;
+  // Use the window from (length - 14 - windowDays) to (length - 14),
+  // i.e., the windowDays before the last 14 days (the "spike" period).
+  const end = Math.max(0, loads.length - PERSONAL_CAP_EXCLUDE_DAYS);
+  const start = Math.max(0, end - windowDays);
+  const window = loads.slice(start, end);
+  if (window.length === 0) return Infinity;
+  const sorted = [...window].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
+}
+
+/**
+ * Compute the previous 7-day total load (the 7 days before the planning horizon).
+ * @param {number[]} loads - historical daily loads
+ * @returns {number} sum of the last 7 days
+ */
+export function computePrevious7DayTotal(loads) {
+  if (!Array.isArray(loads) || loads.length === 0) return 0;
+  return loads.slice(-7).reduce((a, b) => a + b, 0);
 }
 
 /**
@@ -143,7 +205,23 @@ export function suggestTaper(historicalLoads, opts = {}) {
   }
 
   const loadFloor = Math.max(baseAvg * floorPct, 1);
-  const absMax = maxCap ?? baseAvg * 2.0;
+
+  // v12: Personal cap = 95th percentile of loads excluding the last 14 days.
+  // The absolute max never exceeds what the athlete has previously sustained.
+  const personalCap = computePersonalCap(historicalLoads);
+  const preSpikeMedian = computePreSpikeMedian(historicalLoads);
+  const prev7DayTotal = computePrevious7DayTotal(historicalLoads);
+  const startingACWR = currentACWR;
+  const isPostSpike = startingACWR !== null && startingACWR > PRE_SPIKE_ACWR_THRESHOLD;
+
+  // absMax respects both the caller's cap and the personal cap
+  const requestedCap = maxCap ?? baseAvg * 2.0;
+  let absMax = Math.min(requestedCap, personalCap);
+
+  // When starting ACWR > 1.30, no planned day may exceed the pre-spike median
+  if (isPostSpike) {
+    absMax = Math.min(absMax, preSpikeMedian);
+  }
 
   // Last historical load for smoothness anchoring. If the last load is
   // an extreme outlier (> 3x chronic base), use the chronic base instead
@@ -348,6 +426,16 @@ export function evaluateCloseCall(currentACWR, opts = {}) {
 /**
  * Validate a user-defined 7-day plan against safety constraints.
  *
+ * v12 rules:
+ *   1. Projected ACWR <= hardCap (danger) and <= targetMax (sweet spot)
+ *   2. No planned day exceeds the personal cap (95th percentile of
+ *      historical loads excluding the last 14 days)
+ *   3. When starting ACWR > 1.30: no planned day exceeds the pre-spike
+ *      median, AND the planned 7-day total is strictly below the
+ *      previous 7-day total
+ *   4. Model-risk limits (when provided and gated)
+ *   5. No zero-load days (unless rest is prescribed)
+ *
  * @param {number[]} historicalLoads
  * @param {number[]} plannedLoads - user's proposed loads for next 7 days
  * @param {object} [opts]
@@ -361,6 +449,7 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
   const violations = [];
   const projectedACWR = projectACWR(historicalLoads, plannedLoads);
 
+  // Rule 1: ACWR projections
   for (let i = 0; i < projectedACWR.length; i++) {
     const a = projectedACWR[i];
     if (a === null) continue;
@@ -371,6 +460,40 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
     }
   }
 
+  // Rule 2: Personal cap
+  const personalCap = computePersonalCap(historicalLoads);
+  if (Number.isFinite(personalCap)) {
+    for (let i = 0; i < plannedLoads.length; i++) {
+      if (plannedLoads[i] > personalCap + 0.1) {
+        violations.push(`Day ${i + 1}: planned load ${formatCeiling(plannedLoads[i])} AU exceeds personal cap ${formatCeiling(personalCap)} AU (95th percentile of your historical loads)`);
+      }
+    }
+  }
+
+  // Rule 3: Post-spike rules (starting ACWR > 1.30)
+  const acuteHist = ewma(historicalLoads, LAMBDA_ACUTE);
+  const chronicHist = ewma(historicalLoads, LAMBDA_CHRONIC);
+  const hLen = historicalLoads.length;
+  const startingACWR = chronicHist[hLen - 1] === 0 ? null : acuteHist[hLen - 1] / chronicHist[hLen - 1];
+
+  if (startingACWR !== null && startingACWR > PRE_SPIKE_ACWR_THRESHOLD) {
+    const preSpikeMedian = computePreSpikeMedian(historicalLoads);
+    if (Number.isFinite(preSpikeMedian)) {
+      for (let i = 0; i < plannedLoads.length; i++) {
+        if (plannedLoads[i] > preSpikeMedian + 0.1) {
+          violations.push(`Day ${i + 1}: planned load ${formatCeiling(plannedLoads[i])} AU exceeds pre-spike median ${formatCeiling(preSpikeMedian)} AU (starting ACWR ${startingACWR.toFixed(2)} > ${PRE_SPIKE_ACWR_THRESHOLD})`);
+        }
+      }
+    }
+
+    const prev7DayTotal = computePrevious7DayTotal(historicalLoads);
+    const planned7DayTotal = plannedLoads.reduce((a, b) => a + b, 0);
+    if (planned7DayTotal >= prev7DayTotal) {
+      violations.push(`Planned 7-day total ${formatCeiling(planned7DayTotal)} AU must be strictly below the previous 7-day total ${formatCeiling(prev7DayTotal)} AU (starting ACWR ${startingACWR.toFixed(2)} > ${PRE_SPIKE_ACWR_THRESHOLD})`);
+    }
+  }
+
+  // Rule 4: Model-risk limits
   if (limits && Array.isArray(limits.weights)) {
     const { weights, targetRisk = TARGET_RISK } = limits;
     projectDailyRisk(historicalLoads, plannedLoads, weights).forEach((p, i) => {
@@ -380,7 +503,7 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
     });
   }
 
-  // Check for zero-load days (complete rest is rarely optimal mid-taper)
+  // Rule 5: Zero-load days
   for (let i = 0; i < plannedLoads.length; i++) {
     if (plannedLoads[i] <= 0 && !(limits && restIsPrescribed(historicalLoads, plannedLoads.slice(0, i), limits))) {
       violations.push(`Day ${i + 1}: zero load day may accelerate fitness decay`);
@@ -667,7 +790,13 @@ function findGaps(ceiling, meetsLimits) {
  * @param {number} [opts.l2] - L2 regularization strength used in model fitting
  * @param {number} [opts.floorPct=0.3] - min load as fraction of chronic base
  * @param {number} [opts.maxCap] - absolute max daily load cap
- * @returns {{ceilings: object[], targetRisk: number, maxSafeACWR: number, modelType: string, avgCeiling: number, allWithinTarget: boolean, message: string}}
+ * @param {boolean} [opts.ruleBasedOnly=false] - when true, the ceiling is driven by
+ *   transparent load rules ONLY (ACWR band, personal cap, pre-spike median, ramp limit).
+ *   Model-predicted risk is computed for display but NEVER constrains the cap.
+ * @param {boolean} [opts.modelGated=false] - whether the model passed automatic gating
+ *   (pooled temporal BSS > 0 AND temporal AUC 95% CI lower bound > 0.5). When false,
+ *   model risk is labeled "experimental, not used for the cap".
+ * @returns {{ceilings: object[], targetRisk: number, maxSafeACWR: number, modelType: string, avgCeiling: number, allWithinTarget: boolean, message: string, ruleBasedOnly: boolean, modelGated: boolean, personalCap: number, preSpikeMedian: number}}
  */
 export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   const {
@@ -681,6 +810,8 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     l2 = modelType === 'multi' ? 0.01 : 0.001,
     floorPct = 0.3,
     maxCap = null,
+    ruleBasedOnly = false,
+    modelGated = false,
   } = opts;
 
   if (!Array.isArray(historicalLoads) || historicalLoads.length === 0) {
@@ -692,6 +823,10 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
       avgCeiling: 0,
       allWithinTarget: false,
       message: 'No historical load data provided.',
+      ruleBasedOnly,
+      modelGated,
+      personalCap: Infinity,
+      preSpikeMedian: Infinity,
     };
   }
 
@@ -711,7 +846,22 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     baseAvg = nonZero.length > 0 ? nonZero.reduce((a, b) => a + b, 0) / nonZero.length : 100;
   }
   const loadFloor = Math.max(baseAvg * floorPct, 1);
-  const absMax = maxCap ?? baseAvg * CEILING_SEARCH_MULTIPLIER;
+
+  // v12: Personal cap and pre-spike median constrain the search ceiling.
+  // The headline ceiling is driven by transparent load rules ONLY.
+  const personalCap = computePersonalCap(historicalLoads);
+  const preSpikeMedian = computePreSpikeMedian(historicalLoads);
+  const acuteHistForRule = ewma(historicalLoads, LAMBDA_ACUTE);
+  const chronicHistForRule = ewma(historicalLoads, LAMBDA_CHRONIC);
+  const startingACWRForRule = chronicHistForRule[hLen - 1] === 0 ? null
+    : acuteHistForRule[hLen - 1] / chronicHistForRule[hLen - 1];
+  const isPostSpike = startingACWRForRule !== null && startingACWRForRule > PRE_SPIKE_ACWR_THRESHOLD;
+
+  const requestedCap = maxCap ?? baseAvg * CEILING_SEARCH_MULTIPLIER;
+  let absMax = Math.min(requestedCap, personalCap);
+  if (isPostSpike) {
+    absMax = Math.min(absMax, preSpikeMedian);
+  }
 
   const weightVec = modelType === 'multi'
     ? weights
@@ -781,7 +931,13 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
 
       const { pointRisk, upper95 } = predictWithUpper95(features, weightVec, covMatrix);
       const safeACWR = acwr === null || acwr <= maxSafeACWR;
-      const feasible = safeACWR && pointRisk <= targetRisk;
+      // v12: When ruleBasedOnly, feasibility is determined by transparent load
+      // rules ONLY (ACWR band + personal cap + pre-spike median, already
+      // enforced via absMax). Model risk is displayed but never constrains.
+      // When not ruleBasedOnly, model risk also constrains (legacy behavior).
+      const feasible = ruleBasedOnly
+        ? safeACWR
+        : safeACWR && pointRisk <= targetRisk;
       return {
         load: candLoad,
         risk: pointRisk,
@@ -977,6 +1133,14 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   const bound = maxCap == null ? `${CEILING_SEARCH_MULTIPLIER}x the starting chronic load average` : `${maxSearchLoad} AU`;
   message += ` The search stops at ${bound}. Each ceiling is the highest qualifying load found within that range.`;
 
+  // v12: Add rule-based context to the message
+  if (ruleBasedOnly) {
+    message = `Highest load within limits (transparent rules: ACWR <= ${maxSafeACWR.toFixed(2)}, personal cap ${formatCeiling(personalCap)} AU${isPostSpike ? `, pre-spike median ${formatCeiling(preSpikeMedian)} AU` : ''}). ` + message;
+    if (!modelGated) {
+      message += ' Model-predicted risk is experimental and not used for the cap.';
+    }
+  }
+
   return {
     ceilings,
     targetRisk,
@@ -985,5 +1149,9 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     avgCeiling: Math.round(avgCeiling * 10) / 10,
     allWithinTarget: allWithin,
     message,
+    ruleBasedOnly,
+    modelGated,
+    personalCap,
+    preSpikeMedian,
   };
 }

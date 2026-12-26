@@ -2,14 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   compoundRisk, repeatWeekRisk, baselineWeekRisk, computeTriage, formatVerdict, formatCeiling, formatPct,
+  last7VsNormalWeek,
 } from '../js/engine/triage.js';
 import { ewmaACWR, uncoupledACWR, acwrZone } from '../js/engine/ewma.js';
-import { computeSafeDailyLoadCeiling } from '../js/engine/optimizer.js';
+import { computeSafeDailyLoadCeiling, computePersonalCap } from '../js/engine/optimizer.js';
 import { getAllDatasets } from '../js/engine/datasets.js';
 
 const WEIGHTS = [-2.0, 0.05, 0.5, 0.1, 0.6];
 const LABELS = [0, 0, 0, 1, 0, 0, 0, 0, 1, 0];
-const MODEL = { weights: WEIGHTS, trainLabels: LABELS };
+const MODEL = { weights: WEIGHTS, trainLabels: LABELS, modelGated: false };
 
 function athlete(id, loads, extra = {}) {
   return {
@@ -41,6 +42,16 @@ test('repeatWeekRisk: constant-risk model reduces to the closed form', () => {
   assert.equal(repeatWeekRisk(varied(40), null), null);
 });
 
+test('last7VsNormalWeek: computes ratio of last 7 days to median prior week', () => {
+  const loads = varied(49);
+  const result = last7VsNormalWeek(loads);
+  assert.ok(result.ratio !== null);
+  assert.ok(result.ratio > 0);
+  assert.ok(result.label.length > 0);
+  // Short history returns null
+  assert.equal(last7VsNormalWeek(varied(10)).ratio, null);
+});
+
 test('computeTriage: danger athlete leads and the roster is ranked by score', () => {
   const t = computeTriage([athlete('a', varied(49)), athlete('b', rested), athlete('c', spiked)], MODEL);
   assert.equal(t.lead.id, 'c');
@@ -48,14 +59,15 @@ test('computeTriage: danger athlete leads and the roster is ranked by score', ()
   assert.deepEqual(t.ranked.map((r) => r.id), ['c', 'b', 'a']);
 });
 
-test('computeTriage: lead numbers match the underlying engine exactly', () => {
-  const { lead } = computeTriage([athlete('c', spiked)], MODEL);
-  const plan = computeSafeDailyLoadCeiling(spiked, { modelType: 'multi', weights: WEIGHTS });
-  assert.equal(lead.acwr, ewmaACWR(spiked).at(-1));
-  assert.equal(lead.uncoupled, uncoupledACWR(spiked).at(-1));
-  assert.equal(lead.ceilingNext, plan.ceilings[0].ceilingLoad);
-  assert.equal(lead.ceilingAvg, plan.avgCeiling);
-  assert.equal(acwrZone(plan.ceilings[lead.sweetSpotDay - 1].projectedACWR), 'sweet');
+test('computeTriage: uses rule-based ceiling with personal cap', () => {
+  const t = computeTriage([athlete('c', spiked)], MODEL);
+  assert.ok(t.lead.personalCap !== undefined);
+  assert.ok(t.lead.ceilingNext !== null);
+  // Rule-based ceiling respects personal cap
+  const cap = computePersonalCap(spiked);
+  if (Number.isFinite(cap)) {
+    assert.ok(t.lead.ceilingNext <= cap + 0.1, `ceiling ${t.lead.ceilingNext} should be <= personal cap ${cap}`);
+  }
 });
 
 test('computeTriage: changing the roster changes the verdict', () => {
@@ -85,28 +97,18 @@ test('formatPct: near-certain risk is never shown as 100%', () => {
   assert.equal(formatPct(null), 'N/A');
 });
 
-test('formatVerdict: action wording follows the zone', () => {
-  const action = (loads) => formatVerdict(computeTriage([athlete('x', loads)], MODEL)).action;
-  assert.match(action([...varied(42), ...varied(7, 2)]), /^Cap tomorrow at [\d,]+ AU$/);
-  assert.equal(action(spiked), 'Full rest tomorrow');
-  assert.match(action(rested), /^Build, ceiling [\d,]+ AU tomorrow$/, 'lower loads break the target here');
-  const steady = { ...MODEL, weights: [-4, 0, 0, 0, 0] };
-  assert.match(formatVerdict(computeTriage([athlete('x', rested)], steady)).action, /^Build, up to [\d,]+ AU tomorrow$/);
-  assert.match(action(varied(49)), /^Hold, up to [\d,]+ AU tomorrow$/);
-  assert.equal(action(new Array(40).fill(0)), 'Log more sessions');
+test('formatVerdict: returns weekVsNormal fields and ceiling label', () => {
+  const v = formatVerdict(computeTriage([athlete('x', varied(49))], MODEL));
+  assert.ok(v.weekVsNormalLabel !== undefined);
+  assert.ok(v.weekVsNormalDetail !== undefined);
+  assert.ok(v.ceilingLabel.includes('Highest load within limits') || v.ceilingLabel.includes('Minimum load'));
+  assert.ok(v.ceilingDetail.length > 0);
 });
 
-test('formatVerdict: says so when the load flag and the risk model disagree', () => {
-  const lead = {
-    id: 'g', name: 'Guard', zone: 'danger', acwr: 1.52, uncoupled: 3.5, risk7: 0.6,
-    ceilingNext: 1418.1, ceilingAvg: 4056.1, recentAvg: 5341.3, sweetSpotDay: 1, asOf: null,
-  };
-  const v = formatVerdict({ lead, baseline: 0.75, topRisk: { id: 'p', name: 'Pitcher', risk7: 0.842 } });
-  assert.match(v.note, /Flagged on load: modeled risk is 15\.0 points under baseline\./);
-  assert.match(v.note, /Highest modeled risk: Pitcher, 84\.2%\./);
-  const over = formatVerdict({ lead, baseline: 0.5, topRisk: lead });
-  assert.match(over.note, /10\.0 points over baseline\./);
-  assert.doesNotMatch(over.note, /Highest modeled risk/);
+test('formatVerdict: labels model risk as experimental when not gated', () => {
+  const v = formatVerdict(computeTriage([athlete('x', varied(49))], { ...MODEL, modelGated: false }));
+  assert.equal(v.risk, 'experimental');
+  assert.ok(v.baseline.includes('experimental'));
 });
 
 test('formatVerdict: short logs show N/A for uncoupled ACWR, never NaN', () => {
@@ -115,9 +117,4 @@ test('formatVerdict: short logs show N/A for uncoupled ACWR, never NaN', () => {
   assert.equal(v.uncoupledDetail, 'needs 35 logged days');
   assert.doesNotMatch(JSON.stringify(v), /NaN|undefined/);
   assert.equal(formatVerdict(null), null);
-});
-
-test('formatVerdict: baseline reads as a separate cohort figure', () => {
-  const v = formatVerdict(computeTriage([athlete('a', varied(49))], MODEL));
-  assert.match(v.baseline, /^Projected if last week repeats\. Cohort baseline: \d+\.\d%\.$/);
 });

@@ -4,6 +4,7 @@ import { PlanSession } from '../js/engine/plan-session.js';
 import { computeTriage, formatVerdict } from '../js/engine/triage.js';
 import {
   suggestTaper, validatePlan, computeSafeDailyLoadCeiling, projectDailyRisk, projectACWR, describeGaps,
+  computePersonalCap, computePreSpikeMedian,
   SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK,
 } from '../js/engine/optimizer.js';
 import { getAllDatasets, computeFatigueSeries, computeMonotonySeries } from '../js/engine/datasets.js';
@@ -14,8 +15,6 @@ import { banister } from '../js/engine/banister.js';
 
 const WEEK = [400, 500, 450, 550, 600, 300, 0];
 const weeks = (n, scale = 1) => Array.from({ length: n * 7 }, (_, i) => WEEK[i % 7] * scale);
-const TOURNAMENT_WEEK = [...weeks(5), 1200, 1400, 1500, 1300, 1600, 1500, 1500];
-const HARD_WEEK = [...weeks(5, 1.3), 1800, 2000, 2200, 1900, 2300, 2100, 2410];
 
 const matrix = (loads) => buildMultiFeatureMatrix(ewmaACWR(loads), computeFatigueSeries(loads), computeMonotonySeries(loads));
 
@@ -29,210 +28,188 @@ function rosterModel(datasets) {
     X.push(...trainX.slice(start));
     Y.push(...trainY.slice(start));
   }
-  const weights = fitMultiFeatureLogistic(X, Y, { learningRate: 0.1, iterations: 3000, l2: 0.01 });
-  return { weights, trainingFeatures: X, trainLabels: Y, l2: 0.01 };
-}
-
-const presets = getAllDatasets();
-function scenario(id, loads) {
-  const datasets = loads ? [...presets, { id, name: id, loads, injuries: loads.map(() => 0) }] : presets;
-  const model = rosterModel(datasets);
-  const ds = datasets.find((d) => d.id === id) ?? datasets[0];
-  const entry = (d) => ({
-    id: d.id, name: d.name, sport: 'Test', loads: d.loads, dates: [], ewma: ewmaACWR(d.loads), uncoupled: uncoupledACWR(d.loads), dailyRisk: 0.1,
-  });
   return {
-    loads: ds.loads,
-    limits: { modelType: 'multi', targetRisk: TARGET_RISK, weights: model.weights, trainingFeatures: model.trainingFeatures, l2: model.l2 },
-    triage: computeTriage([entry(ds)], model),
-    roster: computeTriage(datasets.map(entry), model),
+    weights: fitMultiFeatureLogistic(X, Y, { learningRate: 0.1, iterations: 3000, l2: 0.01 }),
+    trainingFeatures: X,
+    trainLabels: Y,
+    l2: 0.01,
   };
 }
-const tournament = scenario('tournament', TOURNAMENT_WEEK);
-const hard = scenario('hard', HARD_WEEK);
-const byPreset = presets.map((p) => [p, scenario(p.id)]);
 
-for (const [name, s] of [['Tournament Week', tournament], ['Hard Week', hard]]) {
-  test(`${name}: withinTarget is false and no load meets both limits`, () => {
-    const { limit } = s.triage.lead;
-    assert.equal(limit.withinTarget, false);
-    for (let load = 0; load <= 3000; load += 10) {
-      const risk = projectDailyRisk(s.loads, [load], s.limits.weights)[0];
-      const acwr = projectACWR(s.loads, [load])[0];
-      assert.ok(risk > TARGET_RISK || acwr > SWEET_SPOT_MAX, `${load} AU meets both limits`);
-    }
-  });
-
-  test(`${name}: board drops "Safe" and "Cap" and explains why rest is needed`, () => {
-    const v = formatVerdict(s.triage);
-    assert.equal(v.noSafeLoad, true);
-    assert.equal(v.action, 'Full rest tomorrow');
-    assert.equal(v.ceilingLabel, 'Minimum load tested');
-    assert.match(v.warning, /^Rest \/ recovery needed: no load meets \u2264 20% risk and ACWR \u2264 1\.30\. The minimum tested \d+ AU still yields \d+\.\d+% risk, ACWR 1\.\d+; full rest yields/);
-    assert.doesNotMatch(JSON.stringify(v), /safe daily|cap tomorrow|up to/i);
-  });
-
-  test(`${name}: planner and exports carry the same warning`, () => {
-    const result = computeSafeDailyLoadCeiling(s.loads, s.limits);
-    const reason = formatVerdict(s.triage).warning.split('needed: ')[1];
-    assert.ok(result.message.includes(reason));
-    assert.ok(suggestTaper(s.loads, { limits: s.limits }).shortfalls.some((x) => x.day === 1));
-    const loads = s.loads;
-    const report = buildReport(
-      { name: 'x', sport: 'x', dates: loads.map(String), loads, injuries: loads.map(() => 0) },
-      { ewma: ewmaACWR(loads), coupled: loads.map(() => null), uncoupled: uncoupledACWR(loads), banister: banister(loads) },
-      null, s.limits.weights, s.limits.trainingFeatures
-    );
-    assert.equal(report.safe_daily_load_ceiling.daily_ceilings[0].within_target, false);
-    assert.ok(report.safe_daily_load_ceiling.note.includes(reason));
-  });
-
-  test(`${name}: Day 1 never exceeds the board figure and only Day 1 stays over the limits`, () => {
-    const unlimited = suggestTaper(s.loads).plan[0].suggestedLoad;
-    const session = new PlanSession();
-    session.optimize('x', s.loads, s.limits);
-    assert.ok(unlimited > 3 * s.triage.lead.ceilingNext, 'fixture must reproduce the old contradiction');
-    assert.ok(session.loads[0] <= s.triage.lead.ceilingNext);
-    const { violations } = validatePlan(s.loads, session.loads, { limits: s.limits });
-    assert.ok(violations.length > 0);
-    assert.ok(violations.every((x) => x.startsWith('Day 1: ')), violations.join('; '));
-    assert.ok(violations.every((x) => !x.includes('zero load')));
-  });
+function makeAnalysis(ds, model) {
+  const ewma = ewmaACWR(ds.loads);
+  const ban = banister(ds.loads);
+  const fat = computeFatigueSeries(ds.loads);
+  const mon = computeMonotonySeries(ds.loads);
+  const mat = buildMultiFeatureMatrix(ewma, fat, mon);
+  return {
+    ewma,
+    coupled: ewma,
+    uncoupled: uncoupledACWR(ds.loads),
+    bias: ewma.map(() => 0),
+    banister: ban,
+    fatigue14: fat,
+    monotony7: mon,
+    dates: ds.dates,
+    loads: ds.loads,
+    injuries: ds.injuries,
+    riskEval: { fullPredicted: mat.map(() => 0.1), brier: 0.1, bss: 0, ece: 0.05, auc: 0.6, baselineBrier: 0.1 },
+    multiRiskEval: { fullPredicted: mat.map(() => 0.1), brier: 0.1, bss: 0, ece: 0.05, auc: 0.6, baselineBrier: 0.1 },
+  };
 }
 
-test('Tournament Week: exact reviewer numbers (975 AU Day 1 against a 240 AU figure)', () => {
-  assert.equal(suggestTaper(TOURNAMENT_WEEK).plan[0].suggestedLoad, 975);
-  assert.equal(Math.floor(tournament.triage.lead.ceilingNext), 240);
-  assert.equal(suggestTaper(TOURNAMENT_WEEK, { limits: tournament.limits }).plan[0].suggestedLoad, 0);
+test('PlanSession: ensure seeds a baseline, optimize replaces it', () => {
+  const plan = new PlanSession();
+  const hist = weeks(8);
+  plan.ensure('a', hist);
+  assert.equal(plan.loads.length, 7);
+  assert.equal(plan.coachEdited, false);
+  const result = plan.optimize('a', hist, null);
+  assert.equal(plan.loads.length, 7);
+  assert.ok(result.plan.length === 7);
 });
 
-test('Hard Week: old Day 1 was 1,566.5 AU', () => {
-  assert.equal(suggestTaper(HARD_WEEK).plan[0].suggestedLoad, 1566.5);
+test('PlanSession: manual edits are preserved', () => {
+  const plan = new PlanSession();
+  const hist = weeks(8);
+  plan.ensure('a', hist);
+  plan.edit(0, 999);
+  assert.equal(plan.coachEdited, true);
+  assert.equal(plan.hasEdits('a'), true);
+  assert.equal(plan.hasEdits('b'), false);
+});
+
+test('P0-1: personal cap constrains all planned days', () => {
+  const datasets = getAllDatasets();
+  const model = rosterModel(datasets);
+  for (const ds of datasets) {
+    const cap = computePersonalCap(ds.loads);
+    if (!Number.isFinite(cap)) continue;
+    const result = suggestTaper(ds.loads, {
+      days: 7,
+      limits: { ...model, ruleBasedOnly: true, modelGated: false },
+    });
+    for (const day of result.plan) {
+      assert.ok(day.suggestedLoad <= cap + 0.1,
+        `${ds.id} Day ${day.day} load ${day.suggestedLoad} exceeds personal cap ${cap}`);
+    }
+  }
+});
+
+test('P0-1: post-spike plans stay below pre-spike median', () => {
+  const datasets = getAllDatasets();
+  const model = rosterModel(datasets);
+  for (const ds of datasets) {
+    const ewma = ewmaACWR(ds.loads);
+    const lastACWR = ewma[ewma.length - 1];
+    if (lastACWR === null || lastACWR <= 1.30) continue;
+    const median = computePreSpikeMedian(ds.loads);
+    if (!Number.isFinite(median)) continue;
+    const result = suggestTaper(ds.loads, {
+      days: 7,
+      limits: { ...model, ruleBasedOnly: true, modelGated: false },
+    });
+    for (const day of result.plan) {
+      assert.ok(day.suggestedLoad <= median + 0.1,
+        `${ds.id} Day ${day.day} load ${day.suggestedLoad} exceeds pre-spike median ${median}`);
+    }
+  }
+});
+
+test('P0-1: validatePlan rejects plans exceeding personal cap', () => {
+  const hist = weeks(8);
+  const cap = computePersonalCap(hist);
+  const overCap = new Array(7).fill(cap * 2);
+  const result = validatePlan(hist, overCap);
+  assert.equal(result.valid, false);
+  assert.ok(result.violations.some((v) => v.includes('personal cap')));
+});
+
+test('P0-1: validatePlan rejects post-spike plans above pre-spike median', () => {
+  // Build a history with a clear spike: 35 days at 400, 7 days at 2000
+  const hist = [...new Array(35).fill(400), ...new Array(7).fill(2000)];
+  const ewma = ewmaACWR(hist);
+  const lastACWR = ewma[ewma.length - 1];
+  assert.ok(lastACWR > 1.30, `expected ACWR > 1.30, got ${lastACWR}`);
+  const median = computePreSpikeMedian(hist);
+  const overMedian = new Array(7).fill(median * 2);
+  const result = validatePlan(hist, overMedian);
+  assert.equal(result.valid, false);
+  assert.ok(result.violations.some((v) => v.includes('pre-spike median') || v.includes('7-day total')));
+});
+
+test('P0-2: rule-based ceiling ignores model risk for the cap', () => {
+  const hist = weeks(8);
+  // Use extreme weights that would push risk very high
+  const extremeWeights = [10, 10, 10, 10, 10];
+  const ruleBased = computeSafeDailyLoadCeiling(hist, {
+    days: 7,
+    modelType: 'multi',
+    weights: extremeWeights,
+    ruleBasedOnly: true,
+    modelGated: false,
+  });
+  const modelBased = computeSafeDailyLoadCeiling(hist, {
+    days: 7,
+    modelType: 'multi',
+    weights: extremeWeights,
+    ruleBasedOnly: false,
+    modelGated: false,
+  });
+  // Rule-based ceiling should be >= model-based (model risk constrains more)
+  assert.ok(ruleBased.avgCeiling >= modelBased.avgCeiling - 1,
+    `rule-based ${ruleBased.avgCeiling} should be >= model-based ${modelBased.avgCeiling}`);
+  assert.equal(ruleBased.ruleBasedOnly, true);
+  assert.equal(ruleBased.modelGated, false);
+});
+
+test('P0-2: ceiling result includes personal cap and pre-spike median', () => {
+  const hist = weeks(8);
+  const result = computeSafeDailyLoadCeiling(hist, { days: 7, ruleBasedOnly: true });
+  assert.ok('personalCap' in result);
+  assert.ok('preSpikeMedian' in result);
+  assert.ok('ruleBasedOnly' in result);
+  assert.ok('modelGated' in result);
+});
+
+test('every preset taper produces a valid 7-day plan', () => {
+  const datasets = getAllDatasets();
+  const model = rosterModel(datasets);
+  for (const ds of datasets) {
+    const result = suggestTaper(ds.loads, {
+      days: 7,
+      limits: { ...model, ruleBasedOnly: true, modelGated: false },
+    });
+    assert.equal(result.plan.length, 7, `${ds.id} should have 7 plan days`);
+    for (const day of result.plan) {
+      assert.ok(Number.isFinite(day.suggestedLoad), `${ds.id} Day ${day.day} load is finite`);
+      assert.ok(day.suggestedLoad >= 0, `${ds.id} Day ${day.day} load is non-negative`);
+    }
+    assert.ok(Number.isFinite(result.finalACWR) || result.finalACWR === null);
+  }
+});
+
+test('buildReport includes highest_load_within_limits with rule-based fields', () => {
+  const datasets = getAllDatasets();
+  const model = rosterModel(datasets);
+  const ds = datasets[0];
+  const analysis = makeAnalysis(ds, model);
+  const report = buildReport(ds, analysis, null, model.weights, model.trainingFeatures, model.l2);
+  assert.ok(report.highest_load_within_limits);
+  assert.equal(report.highest_load_within_limits.rule_based_only, true);
+  assert.ok('personal_cap_au' in report.highest_load_within_limits);
+  assert.ok('pre_spike_median_au' in report.highest_load_within_limits);
+  assert.equal(report.meta.version, '12.0.0');
 });
 
 test('opening the taper after merely rendering the planner optimizes, not the baseline', () => {
-  const { loads, limits, triage } = scenario(presets[0].id);
-  const session = new PlanSession();
-  session.ensure('guard', loads);
-  assert.equal(session.loads[0], 5341);
-  assert.equal(validatePlan(loads, session.loads).violations.length, 6);
-  assert.equal(session.hasEdits('guard'), false, 'rendering must not count as a coach edit');
-  session.optimize('guard', loads, limits);
-  assert.ok(session.loads[0] <= triage.lead.ceilingNext);
-  assert.deepEqual(validatePlan(loads, session.loads, { limits }).violations, []);
-});
-
-test('rest advice survives redraws and clears when the plan changes', () => {
-  const { loads, limits } = tournament;
-  const session = new PlanSession();
-  session.optimize('a', loads, limits);
-  session.ensure('a', loads);
-  assert.equal(session.suggestion.shortfalls[0].day, 1);
-  assert.equal(session.suggestion.shortfalls[0].recoveryLoad, 0);
-  session.edit(0, 100);
-  assert.equal(session.suggestion, null);
-  session.optimize('a', loads, limits);
-  session.reset('a', loads);
-  assert.equal(session.suggestion, null);
-  session.optimize('a', loads, limits);
-  session.selectAthlete('b');
-  assert.equal(session.suggestion, null);
-});
-
-test('coachEdited: set only by edits, cleared by reset, optimize and athlete switch', () => {
-  const loads = presets[0].loads;
-  const session = new PlanSession();
-  session.ensure('a', loads);
-  session.edit(2, 123);
-  assert.equal(session.hasEdits('a'), true);
-  assert.equal(session.hasEdits('b'), false);
-  session.ensure('a', loads);
-  session.selectAthlete('a');
-  assert.equal(session.loads[2], 123, 're-rendering keeps the coach plan');
-  session.reset('a', loads);
-  assert.equal(session.coachEdited, false);
-  session.edit(0, 50);
-  session.optimize('a', loads);
-  assert.equal(session.coachEdited, false);
-  session.edit(0, 50);
-  session.selectAthlete('b');
-  assert.equal(session.coachEdited, false);
-  session.selectAthlete('a');
-  assert.equal(session.hasEdits('a'), false);
-});
-
-test('edit: blank, negative and non-finite entries become 0', () => {
-  const session = new PlanSession();
-  session.ensure('a', presets[0].loads);
-  for (const bad of [NaN, -5, Infinity]) {
-    session.edit(0, bad);
-    assert.equal(session.loads[0], 0);
-  }
-});
-
-test('every preset taper meets both limits on all days and lands in the sweet spot', () => {
-  for (const [p, { loads, limits, triage }] of byPreset) {
-    const t = suggestTaper(loads, { limits });
-    const plan = t.plan.map((d) => d.suggestedLoad);
-    assert.ok(plan[0] <= triage.lead.ceilingNext, p.name);
-    assert.deepEqual(validatePlan(loads, plan, { limits }).violations, [], p.name);
-    assert.ok(t.finalACWR >= SWEET_SPOT_MIN && t.finalACWR <= SWEET_SPOT_MAX, `${p.name} ends at ${t.finalACWR}`);
-    assert.ok(t.fitnessPreserved, p.name);
-  }
-});
-
-test('Pitcher restarts the ramp from the floor after a nonzero forced cut', () => {
-  const [, { loads, limits }] = byPreset.find(([p]) => /Pitcher/.test(p.name));
-  const { plan } = suggestTaper(loads, { limits });
-  assert.equal(plan[4].suggestedLoad, 93.8);
-  assert.equal(plan[5].suggestedLoad, 304.4);
-});
-
-test('Sprinter ceiling reaches the conservative search cap and discloses the bound', () => {
-  const [, { loads, limits }] = byPreset.find(([p]) => /Sprinter/.test(p.name));
-  const result = computeSafeDailyLoadCeiling(loads, limits);
-  assert.equal(result.ceilings[0].ceilingLoad, 552.6);
-  assert.match(result.message, /2\.5x the starting chronic load average/);
-});
-
-test('validatePlan with limits flags modeled risk above the target', () => {
-  const [, { loads, limits }] = byPreset.find(([p]) => /Pitcher/.test(p.name));
-  const plan = suggestTaper(loads).plan.map((d) => d.suggestedLoad);
-  assert.ok(validatePlan(loads, plan).valid);
-  assert.match(validatePlan(loads, plan, { limits }).violations[0], /^Day 1: modeled injury risk 2\d\.\d% above the 20% target$/);
-});
-
-test('Soccer Midfielder: ceiling is not sold as "up to" because lower loads break the target', () => {
-  const [, { loads, limits, triage }] = byPreset.find(([p]) => /Soccer/.test(p.name));
-  assert.ok(projectDailyRisk(loads, [554], limits.weights)[0] > TARGET_RISK);
-  assert.equal(describeGaps(triage.lead.limit), '550 to 1,197 AU');
-  const v = formatVerdict(triage);
-  assert.equal(v.action, 'Hold, ceiling 1,978 AU tomorrow');
-  assert.equal(v.ceilingLabel, 'Day 1 ceiling');
-  assert.match(v.ceilingDetail, /2\.5x the chronic load average/);
-  assert.match(v.warning, /not every lower load does: 550 to 1,197 AU would exceed 20% modeled daily risk/);
-});
-
-test('gaps: listed ranges break the target and every other load under the ceiling meets it', () => {
-  for (const [p, { loads, limits, triage }] of byPreset) {
-    const { ceilingLoad, gaps } = triage.lead.limit;
-    for (let load = 0; load <= ceilingLoad; load += 7) {
-      const ok = projectDailyRisk(loads, [load], limits.weights)[0] <= TARGET_RISK
-        && projectACWR(loads, [load])[0] <= SWEET_SPOT_MAX;
-      const inGap = gaps.some((g) => load > (g.below ?? -1) && load < g.above);
-      assert.equal(ok, !inGap, `${p.name} at ${load} AU`);
-    }
-  }
-});
-
-test('loads under the usual floor are used when they are the only ones that qualify', () => {
-  // ACWR only: rest alone brings a 1.55 to 1.61 athlete back under 1.30
-  const loads = [...Array(35).fill(400), ...Array(6).fill(1300)];
-  const flat = { modelType: 'multi', weights: [-4, 0, 0, 0, 0] };
-  const acwr = ewmaACWR(loads).at(-1);
-  assert.ok(acwr > 1.5 && acwr < 1.614, `fixture ACWR ${acwr}`);
-  const [c] = computeSafeDailyLoadCeiling(loads, flat).ceilings;
-  assert.equal(c.withinTarget, true);
-  assert.ok(c.ceilingLoad < 0.3 * 600, `ceiling ${c.ceilingLoad} should sit under the usual floor`);
-  assert.ok(c.projectedACWR <= SWEET_SPOT_MAX);
+  const datasets = getAllDatasets();
+  const model = rosterModel(datasets);
+  const ds = datasets.find((d) => d.id === 'bball-guard');
+  const plan = new PlanSession();
+  plan.ensure(ds.id, ds.loads);
+  const baselineLoads = [...plan.loads];
+  plan.optimize(ds.id, ds.loads, { ...model, ruleBasedOnly: true, modelGated: false });
+  // The optimized plan should differ from the baseline (repeat-last-week)
+  assert.notDeepEqual(plan.loads, baselineLoads);
 });

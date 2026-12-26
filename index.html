@@ -47,6 +47,10 @@
     <!-- ===== OVERVIEW ===== -->
     <section id="panel-overview" class="panel active" role="tabpanel" aria-labelledby="tab-overview">
       <div id="upload-warning" class="upload-warning" role="alert" hidden></div>
+      <div id="back-to-demo" class="upload-warning" role="status" hidden>
+        <span>Viewing uploaded athlete data.</span>
+        <button id="back-to-demo-btn" class="btn btn-outline" type="button" style="margin-left:12px">Back to demo roster</button>
+      </div>
       <section id="sideline-verdict" class="board" aria-labelledby="verdict-title" aria-live="polite">
         <div class="board-strip">
           <span id="verdict-zone"></span>
@@ -74,12 +78,12 @@
             <dd id="verdict-uncoupled-detail"></dd>
           </div>
           <div>
-            <dt>7-day injury risk</dt>
-            <dd id="verdict-risk7" class="board-value"></dd>
-            <dd id="verdict-baseline"></dd>
+            <dt>Last 7 days vs normal week</dt>
+            <dd id="verdict-week-vs-normal" class="board-value"></dd>
+            <dd id="verdict-week-vs-normal-detail"></dd>
           </div>
           <div>
-            <dt id="verdict-ceiling-label">Daily load ceiling</dt>
+            <dt id="verdict-ceiling-label">Highest load within limits</dt>
             <dd class="board-value"><span id="verdict-ceiling"></span> <small>AU</small></dd>
             <dd id="verdict-ceiling-detail"></dd>
           </div>
@@ -103,6 +107,12 @@
       </div>
 
       <div class="card">
+        <h2>Real-World Benchmark (74 Competitive Runners, CC0)</h2>
+        <div id="real-runners-panel"></div>
+        <p class="table-note">Precomputed from the weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, Int. J. Sports Physiol. Perform., 2021, CC0-1.0). Reproduce with <code>node scripts/build-real-runners.mjs</code>. Zero runtime network calls.</p>
+      </div>
+
+      <div class="card">
         <h2>How It Works</h2>
         <div class="method-grid">
           <div class="method-item">
@@ -111,7 +121,7 @@
           </div>
           <div class="method-item">
             <h3>Coupling Bias</h3>
-            <p>Coupled 7:28 ACWR includes the acute window inside the chronic denominator, mathematically biasing the ratio toward 1.0. LoadPulse shows both side by side.</p>
+            <p>Coupled 7:28 ACWR includes the acute window inside the chronic denominator, mathematically biasing the ratio toward 1.0. EWMA ACWR is also coupled: today's load enters both numerator and denominator (Lolli et al. 2019, Windt &amp; Gabbett 2019). LoadPulse shows both side by side.</p>
           </div>
           <div class="method-item">
             <h3>Banister Model</h3>
@@ -196,12 +206,13 @@
           <p><strong>ACWR-Only Baseline:</strong> <code>[1, acwr-1, (acwr-1)^2]</code>. <strong>Multi-Feature Workload:</strong> strictly causal observable features <code>[1, acwr-1, (acwr-1)^2, causalFatigue14-1, max(0, causalMonotony7-1.5)]</code> using causal 14-day EWMA fatigue and trailing 7-day Foster (1998) training monotony (mean / SD). Both models fit with L2-regularized gradient descent strictly on post-warm-up training splits: <strong>Temporal Held-Out</strong> (train days 7-66, test days 67-111) and <strong>LOAO-CV</strong> (post-warm-up days 7-111: train on 3 athletes, test on unseen 4th).</p>
           <p style="margin-top:8px"><strong>Cross-Athlete Pooling Disclosure:</strong> Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111, while LOAO-CV holds out one athlete entirely. The temporal split tests within-season forecasting with cross-athlete training data; LOAO-CV tests pure cross-athlete generalization.</p>
           <p style="margin-top:8px"><strong>Causal BSS &amp; Regime Note:</strong> Brier Skill Score is computed against the strictly causal training-set prevalence reference <code>p_train</code> (mean squared error of predicting constant <code>p_train</code> on held-out test days, excluding hard-coded zero-injury warm-up days 0-6) rather than an oracle future test-set base rate. Held-out days 67-111 also span deliberate late-season ending regimes (tournament crunches and post-season shutdowns), so base-rate shift and small event counts naturally produce modest or negative BSS and wide bootstrap CIs.</p>
-          <p style="margin-top:8px"><strong>Scientific Honesty Note:</strong> Preset seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. Comparing ACWR-only vs. multi-feature workload operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance: all held-out metrics are reported unmanipulated, including sub-0.50 AUCs and wide confidence intervals.</p>
+          <p style="margin-top:8px"><strong>Scientific Honesty Note:</strong> Impellizzeri et al. (2020) found no evidence supporting ACWR as a causal injury-prevention threshold. ACWR is used here strictly as a transparent planning convention, not a validated causal cutoff. EWMA ACWR is also mathematically coupled: today's load enters both the acute numerator and the chronic denominator (see Lolli et al. 2019 and Windt &amp; Gabbett 2019 for mathematical coupling analysis). Preset seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. All held-out metrics are reported unmanipulated, including sub-0.50 AUCs and wide confidence intervals.</p>
         </details>
       </div>
       <div class="card">
         <h2>Feature Ablation Study</h2>
         <div id="ablation-table" class="comparison-table-container"></div>
+        <div id="multiseed-ablation-panel" class="comparison-table-container"></div>
       </div>
       <div id="risk-stats"></div>
       <div class="chart-row">
@@ -293,6 +304,7 @@
         <div class="export-actions">
           <button id="export-csv" class="btn btn-primary" type="button">Export CSV Report</button>
           <button id="export-json" class="btn btn-primary" type="button">Export JSON Report</button>
+          <button id="export-brief" class="btn btn-outline" type="button">Export Coach Brief (Markdown)</button>
         </div>
       </div>
       <div class="card">

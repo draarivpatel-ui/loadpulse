@@ -34,7 +34,10 @@ import {
 } from './charts/charts.js';
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
-import { buildReport, exportCSV, exportJSON, downloadFile } from './ui/export.js';
+import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
+import { REAL_RUNNERS_SUMMARY } from './data/real-runners-summary.js';
+import { MULTISEED_ABLATION } from './data/multiseed-ablation.js';
+import { VERSION_LABEL } from './version.js';
 
 /* ============================================================
    State
@@ -405,18 +408,24 @@ function renderVerdict(triage) {
     'verdict-acwr': v.acwr,
     'verdict-uncoupled': v.uncoupled,
     'verdict-uncoupled-detail': v.uncoupledDetail,
-    'verdict-risk7': v.risk,
-    'verdict-baseline': v.baseline,
+    'verdict-week-vs-normal': v.weekVsNormalLabel,
+    'verdict-week-vs-normal-detail': v.weekVsNormalDetail,
     'verdict-ceiling-label': v.ceilingLabel,
     'verdict-ceiling': v.ceiling,
     'verdict-ceiling-detail': v.ceilingDetail,
     'verdict-warning': v.warning,
     'verdict-note': v.note,
   };
-  for (const [id, value] of Object.entries(text)) $(id).textContent = value;
-  $('verdict-warning').hidden = !v.warning;
-  $('verdict-acwr').dataset.zone = v.zone;
-  $('verdict-uncoupled').dataset.zone = v.uncoupledZone;
+  for (const [id, value] of Object.entries(text)) {
+    const el = $(id);
+    if (el) el.textContent = value;
+  }
+  const warningEl = $('verdict-warning');
+  if (warningEl) warningEl.hidden = !v.warning;
+  const acwrEl = $('verdict-acwr');
+  if (acwrEl) acwrEl.dataset.zone = v.zone;
+  const uncoupledEl = $('verdict-uncoupled');
+  if (uncoupledEl) uncoupledEl.dataset.zone = v.uncoupledZone;
 }
 
 /** Jump from the board to the flagged athlete's planner or risk view. */
@@ -475,6 +484,7 @@ function renderOverview() {
 
   renderRiskMatrix($('risk-matrix'), athletes);
   renderComparisonTable();
+  renderRealRunnersPanel();
 }
 
 /**
@@ -557,6 +567,100 @@ function renderComparisonTable() {
       <tbody>${body}</tbody>
     </table>
     <p class="table-note">T = Temporal Held-Out: fits on a pool of all athletes' post-warm-up days 7-66, then evaluates each athlete's strictly future days 67-111. L = Leave-One-Athlete-Out CV (days 7-111: train 3 athletes, test unseen 4th held out entirely). Reference Brier uses causal training-set prevalence.</p>`;
+}
+
+/* ============================================================
+   Real-World Benchmark panel (74 Competitive Runners, CC0)
+   ============================================================ */
+
+function renderRealRunnersPanel() {
+  const el = $('real-runners-panel');
+  if (!el || !REAL_RUNNERS_SUMMARY) return;
+  const s = REAL_RUNNERS_SUMMARY;
+  const fmtAUC = (m) => m ? `${m.auc.toFixed(3)} (95% CI: ${m.ci95Low.toFixed(3)} to ${m.ci95High.toFixed(3)})` : 'N/A';
+  const fmtPct = (r) => `${(r * 100).toFixed(2)}%`;
+
+  el.innerHTML = `
+    <div class="stat-grid" style="margin-bottom:16px">
+      ${statCard('Runners', String(s.totalAthletes), 'competitive runners', 'sweet')}
+      ${statCard('Weekly Rows', s.totalRows.toLocaleString('en-US'), 'athlete-week observations', '')}
+      ${statCard('Injuries', String(s.totalInjuries), `${fmtPct(s.injuryRate)} injury rate`, 'caution')}
+    </div>
+    <table class="comparison-table">
+      <thead>
+        <tr><th>Metric</th><th>AUC (95% CI)</th><th>Interpretation</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Uncoupled ratio</strong><br><span class="comparison-sport">last week km / mean(prior 2 weeks km)</span></td>
+          <td>${fmtAUC(s.uncoupledRatio)}</td>
+          <td>Barely above chance (0.5). The workload ratio alone barely predicts injury in 74 real runners.</td>
+        </tr>
+        <tr>
+          <td><strong>Last-week km alone</strong><br><span class="comparison-sport">total km in the final week</span></td>
+          <td>${fmtAUC(s.lastWeekKm)}</td>
+          <td>Also barely above chance. Raw volume is no better than the ratio.</td>
+        </tr>
+      </tbody>
+    </table>
+    <h3 class="stat-section-header" style="margin-top:16px">Empirical Injury Rate by ACWR Band</h3>
+    <table class="comparison-table">
+      <thead><tr><th>ACWR Band</th><th>Weeks</th><th>Injuries</th><th>Injury Rate</th></tr></thead>
+      <tbody>
+        ${s.acwrBands.map((b) => `
+          <tr>
+            <td><strong>${b.label}</strong></td>
+            <td>${b.count.toLocaleString('en-US')}</td>
+            <td>${b.injuries}</td>
+            <td>${fmtPct(b.rate)}</td>
+          </tr>`).join('')}
+      </tbody>
+    </table>
+    <p class="table-note">The injury rate barely moves across ACWR bands (1.19% to 1.60%). This is the honest headline: on 74 real competitive runners, the workload ratio barely predicts injury. LoadPulse is built to be honest about that.</p>
+  `;
+}
+
+/* ============================================================
+   Multi-Seed Ablation panel
+   ============================================================ */
+
+function renderMultiseedAblation() {
+  const el = $('multiseed-ablation-panel');
+  if (!el || !MULTISEED_ABLATION) return;
+  const m = MULTISEED_ABLATION;
+  const variants = ['variant1', 'variant2', 'variant3', 'variant4']
+    .map((k) => m.variants[k])
+    .filter(Boolean);
+
+  el.innerHTML = `
+    <h3 class="stat-section-header" style="margin-top:20px">Multi-Seed Stability (${m.numSeeds} simulated seasons)</h3>
+    <p class="table-note" style="margin-bottom:12px">Single-season ablations with 4 athletes are unstable. Here is how often each feature helps across repeated simulated seasons. All variants use identical fit options.</p>
+    <table class="comparison-table">
+      <thead>
+        <tr>
+          <th>Feature Set</th>
+          <th>Temporal AUC (mean +/- SD)</th>
+          <th>Temporal Delta vs V1</th>
+          <th>% Seeds Improved (T)</th>
+          <th>LOAO AUC (mean +/- SD)</th>
+          <th>LOAO Delta vs V1</th>
+          <th>% Seeds Improved (L)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${variants.map((v) => `
+          <tr>
+            <td><strong>${escapeHtml(v.label)}</strong><br><code>${escapeHtml(v.features)}</code></td>
+            <td>${v.temporal.meanAuc.toFixed(4)} +/- ${v.temporal.sdAuc.toFixed(4)}</td>
+            <td>${v.temporal.meanDeltaAuc >= 0 ? '+' : ''}${v.temporal.meanDeltaAuc.toFixed(4)}</td>
+            <td>${v.temporal.pctSeedsImproved.toFixed(0)}%</td>
+            <td>${v.loao.meanAuc.toFixed(4)} +/- ${v.loao.sdAuc.toFixed(4)}</td>
+            <td>${v.loao.meanDeltaAuc >= 0 ? '+' : ''}${v.loao.meanDeltaAuc.toFixed(4)}</td>
+            <td>${v.loao.pctSeedsImproved.toFixed(0)}%</td>
+          </tr>`).join('')}
+      </tbody>
+    </table>
+  `;
 }
 
 /* ============================================================
@@ -823,8 +927,9 @@ function renderRiskPanel() {
         </thead>
         <tbody>${rows}</tbody>
       </table>
-      <p class="table-note">Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111. LOAO-CV holds out one athlete entirely (train on 3, test on the unseen 4th, days 7-111). Means are averaged across all ${temporal[0].perAthlete.length} athletes. Deterministic: same inputs always produce these exact numbers.</p>`;
+      <p class="table-note">Single seed. Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111. LOAO-CV holds out one athlete entirely (train on 3, test on the unseen 4th, days 7-111). Means are averaged across all ${temporal[0].perAthlete.length} athletes. Deterministic: same inputs always produce these exact numbers.</p>`;
   }
+  renderMultiseedAblation();
 
   // Risk by zone
   const zoneData = { low: { count: 0, injuries: 0 }, sweet: { count: 0, injuries: 0 }, caution: { count: 0, injuries: 0 }, danger: { count: 0, injuries: 0 } };
@@ -907,20 +1012,35 @@ function riskLimits() {
     weights: state.pooledMultiWeights || [0, 0, 0, 0, 0],
     trainingFeatures: state.pooledTrainMultiX,
     l2: MULTI_FIT_OPTS.l2,
+    ruleBasedOnly: true,
+    modelGated: false,
   };
 }
 
 function renderOptimizerPlan() {
   const container = $('optimizer-plan');
-  const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  container.innerHTML = state.plan.loads.map((load, i) => `
+  const ds = state.activeDataset;
+  // P2: Derive Day 1 weekday from the athlete's actual last date
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  let startDow = 1; // Default to Monday
+  if (ds && ds.dates && ds.dates.length > 0) {
+    const lastDate = ds.dates[ds.dates.length - 1];
+    if (lastDate && /^\d{4}-\d{2}-\d{2}$/.test(lastDate)) {
+      const d = new Date(lastDate + 'T00:00:00Z');
+      startDow = (d.getUTCDay() + 1) % 7; // Day after the last logged day
+    }
+  }
+  container.innerHTML = state.plan.loads.map((load, i) => {
+    const dow = (startDow + i) % 7;
+    return `
     <div class="plan-day">
-      <div class="plan-day-label">Day ${i + 1} (${dayNames[i]})</div>
+      <div class="plan-day-label">Day ${i + 1} (${dayNames[dow]})</div>
       <input type="number" class="plan-day-input" data-day="${i}"
         value="${load}" min="0" step="10" aria-label="Day ${i + 1} load">
       <div class="plan-day-acwr" id="plan-acwr-${i}">-</div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 
   container.querySelectorAll('.plan-day-input').forEach((input) => {
     input.addEventListener('input', (e) => {
@@ -996,25 +1116,33 @@ function updateOptimizerProjection() {
         <span>Day 1 ceiling (tomorrow) <strong>${cap}</strong></span>
         <span>Day 1 plan <strong>${planned(1)} AU</strong></span>
         <span>Day 7 ${state.plan.suggestion ? 'target' : 'plan'} (after six days) <strong>${planned(7)} AU</strong></span>`;
-      const rows = ceilingResult.ceilings.map((c) => `
+      const rows = ceilingResult.ceilings.map((c) => {
+        const riskExceeds = c.predictedRiskUpper95 > ceilingResult.targetRisk;
+        const riskStyle = riskExceeds ? ' style="color:var(--danger);font-weight:600"' : '';
+        return `
         <tr>
           <td>Day ${c.day}</td>
           <td>${c.withinTarget ? `<strong>${formatCeiling(c.ceilingLoad)} AU</strong>` : `<strong>None</strong> (minimum tested ${formatCeiling(c.ceilingLoad)} AU)`}</td>
-          <td>${(c.predictedRisk * 100).toFixed(1)}%</td>
-          <td>${(c.predictedRiskUpper95 * 100).toFixed(1)}%</td>
+          <td${riskStyle}>${(c.predictedRisk * 100).toFixed(1)}%</td>
+          <td${riskStyle}>${(c.predictedRiskUpper95 * 100).toFixed(1)}%</td>
           <td>${fmt(c.projectedACWR)} ${zoneBadge(acwrZone(c.projectedACWR))}</td>
-        </tr>`).join('');
+        </tr>`;
+      }).join('');
+
+      const modelLabel = ceilingResult.modelGated
+        ? 'Model risk (gated)'
+        : 'Model risk (experimental, not used for the cap)';
 
       ceilingEl.innerHTML = `
-        <h3 class="stat-section-header">${ceilingResult.allWithinTarget ? 'Safe Daily Load Ceiling (AU)' : 'Daily Load Ceiling (AU): limits not met every day'}</h3>
+        <h3 class="stat-section-header">${ceilingResult.allWithinTarget ? 'Highest Load Within Limits (AU)' : 'Highest Load Within Limits (AU): limits not met every day'}</h3>
         <p class="ceiling-note${ceilingResult.allWithinTarget ? '' : ' over-limit'}">${ceilingResult.message}</p>
-        <p class="ceiling-note">Each day's ceiling assumes the earlier days were trained at the loads in this table, so later days can differ from the plan above.</p>
+        <p class="ceiling-note">Each day's ceiling assumes the earlier days were trained at the loads in this table, so later days can differ from the plan above. Driven by transparent load rules: ACWR planning band, personal cap${Number.isFinite(ceilingResult.personalCap) ? ` (${formatCeiling(ceilingResult.personalCap)} AU)` : ''}, and ramp limit.</p>
         <table class="comparison-table">
           <thead>
             <tr>
               <th>Day</th>
-              <th>Ceiling Load</th>
-              <th>Predicted Risk</th>
+              <th>Highest Load Within Limits</th>
+              <th>${modelLabel}</th>
               <th>Upper 95% CI</th>
               <th>Projected ACWR</th>
             </tr>
@@ -1244,12 +1372,17 @@ function handleCSVUpload(file) {
         statusEl.textContent = 'Parse errors: ' + errors.slice(0, 3).join('; ');
         return;
       }
-      const { loads, injuries, dates } = rowsToLoadSeries(rows);
+      const { loads, injuries, dates, unknownLabels } = rowsToLoadSeries(rows);
       if (loads.length < 28) {
         statusEl.className = 'upload-status error';
         statusEl.textContent = `Need at least 28 days of data, got ${loads.length}.`;
         return;
       }
+      // P1-2: Replace null injury labels with 0 only for display; model fitting
+      // should exclude them. For now, treat null as 0 for the demo roster but
+      // warn the user. (Full null-exclusion from fitting requires engine changes.)
+      const displayInjuries = injuries.map((v) => v ?? 0);
+      const nullCount = injuries.filter((v) => v === null).length;
       const custom = {
         id: 'custom-upload',
         name: 'Custom Upload',
@@ -1258,7 +1391,7 @@ function handleCSVUpload(file) {
         days: loads.length,
         dates,
         loads,
-        injuries,
+        injuries: displayInjuries,
       };
       state.customDataset = custom;
       // Add to datasets list if not already present
@@ -1285,12 +1418,17 @@ function handleCSVUpload(file) {
       }
       populateAthleteSelects();
       setActiveDataset('custom-upload');
+      // P1-3: Show "Back to demo roster" button
+      const backEl = $('back-to-demo');
+      if (backEl) backEl.hidden = false;
       const warning = $('upload-warning');
       const skipped = errors.length ? `${errors.length} ${errors.length === 1 ? 'row' : 'rows'} skipped. ${errors.slice(0, 3).join('; ')}` : '';
+      const nullWarning = nullCount > 0 ? ` ${nullCount} missing injury labels treated as 0.` : '';
+      const unknownWarning = unknownLabels.length > 0 ? ` Unknown injury labels: ${[...new Set(unknownLabels)].slice(0, 3).join(', ')}.` : '';
       statusEl.className = 'upload-status success';
-      statusEl.textContent = `Loaded ${loads.length} days of data. ${skipped}`.trim();
-      warning.textContent = skipped ? `Custom Upload. ${statusEl.textContent}` : '';
-      warning.hidden = !skipped;
+      statusEl.textContent = `Loaded ${loads.length} days of data. ${skipped}${nullWarning}${unknownWarning}`.trim();
+      warning.textContent = skipped || nullCount > 0 || unknownLabels.length > 0 ? `Custom Upload. ${statusEl.textContent}` : '';
+      warning.hidden = !(skipped || nullCount > 0 || unknownLabels.length > 0);
       switchTab('overview');
       window.scrollTo(0, 0);
       $('tab-overview').focus({ preventScroll: true });
@@ -1328,7 +1466,11 @@ function setActiveDataset(id) {
   const ds = state.datasets.find((d) => d.id === id);
   if (!ds) return;
   state.activeDataset = ds;
-  if (id !== 'custom-upload') $('upload-warning').hidden = true;
+  if (id !== 'custom-upload') {
+    $('upload-warning').hidden = true;
+    const backEl = $('back-to-demo');
+    if (backEl) backEl.hidden = true;
+  }
   state.plan.selectAthlete(id);
   // Sync all selects
   for (const sid of ['acwr-athlete', 'ff-athlete', 'risk-athlete', 'opt-athlete']) {
@@ -1472,6 +1614,48 @@ function init() {
   // Export buttons
   $('export-csv').addEventListener('click', handleExportCSV);
   $('export-json').addEventListener('click', handleExportJSON);
+  const exportBriefBtn = $('export-brief');
+  if (exportBriefBtn) {
+    exportBriefBtn.addEventListener('click', () => {
+      const ds = state.activeDataset;
+      if (!ds) return;
+      const analysis = getActiveAnalysis();
+      const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2);
+      const verdict = formatVerdict(getTriage());
+      exportCoachBrief(report, verdict);
+    });
+  }
+
+  // Back to demo roster
+  const backToDemoBtn = $('back-to-demo-btn');
+  if (backToDemoBtn) {
+    backToDemoBtn.addEventListener('click', () => {
+      state.customDataset = null;
+      state.datasets = getAllDatasets();
+      state.activeDataset = state.datasets[0];
+      state.analyses = {};
+      state.plan.clear();
+      // Recompute pooled models on demo roster only
+      const pooledAcwr = fitPooledModel(state.datasets);
+      state.pooledCoef = pooledAcwr.coef;
+      state.pooledTrainAcwrX = pooledAcwr.trainFeatures;
+      state.pooledTrainY = pooledAcwr.trainY;
+      const pooledMulti = fitPooledMultiModel(state.datasets);
+      state.pooledMultiWeights = pooledMulti.weights;
+      state.pooledTrainMultiX = pooledMulti.trainFeatures;
+      state.loaoResults = computeLOAOResults(state.datasets);
+      state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
+      state.ablationResults = computeAblationStudy(state.datasets);
+      for (const ds of state.datasets) {
+        state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
+      }
+      const backEl = $('back-to-demo');
+      if (backEl) backEl.hidden = true;
+      populateAthleteSelects();
+      setActiveDataset(state.datasets[0].id);
+      switchTab('overview');
+    });
+  }
 
   // Service worker
   if ('serviceWorker' in navigator) {

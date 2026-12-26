@@ -3,15 +3,17 @@
  *
  * Ranks the active roster with the same priority score the head-to-head
  * comparison uses, then builds the verdict for the athlete who needs action
- * first: ACWR, 7-day injury risk against the cohort baseline, and tomorrow's
- * load ceiling. When no load meets the risk and ACWR limits, the verdict says
- * so and calls for rest or recovery instead of presenting a ceiling as safe.
+ * first: ACWR, last-7-days-vs-normal-week load ratio, and tomorrow's
+ * highest load within limits.
  *
- * 7-day risk compounds the multi-feature model's daily probabilities over the
- * next 7 days, assuming the last 7 logged loads repeat in order:
- *   risk7 = 1 - product(1 - p_day)
- * The baseline compounds the training-set daily prevalence over the same
- * horizon. Both treat days as conditionally independent.
+ * v12: The headline ceiling is driven by transparent load rules ONLY
+ * (ACWR planning band, personal cap, ramp limit). Model-predicted risk
+ * is shown as "experimental, not used for the cap" unless it passes
+ * automatic gating.
+ *
+ * The "Last 7 days vs normal week" tile replaces the old modeled-risk
+ * tile: it is a clear, honest, immediate coach metric computed directly
+ * from logged loads with no model involved.
  *
  * Pure deterministic JS. Zero external dependencies.
  */
@@ -21,7 +23,8 @@ import { computeFatigueSeries, computeMonotonySeries } from './datasets.js';
 import { buildMultiFeatureMatrix, predictMultiFeatureRisks } from './injury-risk.js';
 import {
   computeSafeDailyLoadCeiling, evaluateCloseCall, describeShortfall, describeGaps, formatCeiling,
-  SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK, CEILING_SEARCH_MULTIPLIER,
+  computePersonalCap, computePreSpikeMedian, computePrevious7DayTotal,
+  SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK, CEILING_SEARCH_MULTIPLIER, PRE_SPIKE_ACWR_THRESHOLD,
 } from './optimizer.js';
 import { priorityScore } from './compare.js';
 
@@ -68,15 +71,58 @@ export function baselineWeekRisk(trainLabels) {
 }
 
 /**
+ * Compute "Last 7 days vs normal week": the ratio of the last 7 days'
+ * total load to the athlete's normal weekly load (median of all prior
+ * 7-day windows). A clear, honest, model-free coach metric.
+ *
+ * @param {number[]} loads - historical daily loads
+ * @returns {{ratio: number|null, last7Total: number, normalWeekTotal: number|null, label: string}}
+ */
+export function last7VsNormalWeek(loads) {
+  if (!Array.isArray(loads) || loads.length < 14) {
+    return { ratio: null, last7Total: 0, normalWeekTotal: null, label: 'N/A' };
+  }
+  const last7Total = loads.slice(-7).reduce((a, b) => a + b, 0);
+
+  // Compute all prior 7-day window totals (excluding the last 7 days)
+  const priorTotals = [];
+  for (let i = 0; i <= loads.length - 14; i++) {
+    const total = loads.slice(i, i + 7).reduce((a, b) => a + b, 0);
+    priorTotals.push(total);
+  }
+  if (priorTotals.length === 0) {
+    return { ratio: null, last7Total, normalWeekTotal: null, label: 'N/A' };
+  }
+  priorTotals.sort((a, b) => a - b);
+  const mid = Math.floor(priorTotals.length / 2);
+  const normalWeekTotal = priorTotals.length % 2 === 0
+    ? (priorTotals[mid - 1] + priorTotals[mid]) / 2
+    : priorTotals[mid];
+
+  if (normalWeekTotal <= 0) {
+    return { ratio: null, last7Total, normalWeekTotal, label: 'N/A' };
+  }
+
+  const ratio = last7Total / normalWeekTotal;
+  let label;
+  if (ratio < 0.8) label = `${(ratio * 100).toFixed(0)}% of normal (low)`;
+  else if (ratio <= 1.3) label = `${(ratio * 100).toFixed(0)}% of normal`;
+  else if (ratio <= 1.5) label = `${(ratio * 100).toFixed(0)}% of normal (elevated)`;
+  else label = `${(ratio * 100).toFixed(0)}% of normal (high)`;
+
+  return { ratio, last7Total, normalWeekTotal, label };
+}
+
+/**
  * Rank the roster and build the lead athlete's verdict data.
  *
  * @param {object[]} athletes - {id, name, sport, loads, dates, ewma, uncoupled, dailyRisk}
- * @param {object} model - {weights, trainingFeatures, trainLabels, l2}
+ * @param {object} model - {weights, trainingFeatures, trainLabels, l2, modelGated}
  * @returns {{lead: object, ranked: object[], baseline: number|null, topRisk: object|null}|null}
  */
 export function computeTriage(athletes, model = {}) {
   if (!Array.isArray(athletes) || athletes.length === 0) return null;
-  const { weights = null, trainingFeatures = null, trainLabels = null, l2 = 0.01 } = model;
+  const { weights = null, trainingFeatures = null, trainLabels = null, l2 = 0.01, modelGated = false } = model;
 
   const ranked = athletes.map((a) => {
     const last = a.loads.length - 1;
@@ -84,6 +130,7 @@ export function computeTriage(athletes, model = {}) {
     const zone = acwrZone(acwr);
     const { closeCall } = evaluateCloseCall(acwr);
     const calibratedRisk = isNum(a.dailyRisk) ? a.dailyRisk : null;
+    const weekVsNormal = last7VsNormalWeek(a.loads);
     return {
       id: a.id,
       name: a.name,
@@ -94,17 +141,27 @@ export function computeTriage(athletes, model = {}) {
       uncoupled: a.uncoupled[last] ?? null,
       zone,
       risk7: repeatWeekRisk(a.loads, weights),
+      weekVsNormal,
       score: priorityScore({ acwr, zone, calibratedRisk, closeCall }),
     };
   }).sort((x, y) => y.score - x.score);
 
   const top = ranked[0];
   const recent = top.loads.slice(-HORIZON_DAYS);
-  const { ceilings, avgCeiling } = Array.isArray(weights)
+
+  // v12: Use rule-based ceiling (transparent load rules ONLY)
+  const { ceilings, avgCeiling, personalCap, preSpikeMedian } = Array.isArray(weights)
     ? computeSafeDailyLoadCeiling(top.loads, {
-      days: HORIZON_DAYS, targetRisk: TARGET_RISK, modelType: 'multi', weights, trainingFeatures, l2,
+      days: HORIZON_DAYS,
+      targetRisk: TARGET_RISK,
+      modelType: 'multi',
+      weights,
+      trainingFeatures,
+      l2,
+      ruleBasedOnly: true,
+      modelGated,
     })
-    : { ceilings: [], avgCeiling: null };
+    : { ceilings: [], avgCeiling: null, personalCap: Infinity, preSpikeMedian: Infinity };
   const back = ceilings.find((c) => c.projectedACWR >= SWEET_SPOT_MIN && c.projectedACWR <= SWEET_SPOT_MAX);
 
   const topRisk = ranked.reduce(
@@ -120,10 +177,13 @@ export function computeTriage(athletes, model = {}) {
       missedDays: ceilings.filter((c) => !c.withinTarget).length,
       ceilingAvg: ceilings.length > 0 ? avgCeiling : null,
       sweetSpotDay: back?.day ?? null,
+      personalCap,
+      preSpikeMedian,
     },
     ranked,
     baseline: baselineWeekRisk(trainLabels),
     topRisk,
+    modelGated,
   };
 }
 
@@ -133,12 +193,18 @@ export function formatPct(p) {
   return p > 0.999 ? '>99.9%' : `${(p * 100).toFixed(1)}%`;
 }
 
-function ceilingDetail(lead, noSafeLoad) {
+function ceilingDetail(lead, noSafeLoad, modelGated) {
   if (noSafeLoad) return 'over the limits, not a target';
   const average = lead.missedDays > 0
     ? `no qualifying load on ${lead.missedDays} of ${HORIZON_DAYS} days`
     : `7-day average ${formatCeiling(lead.ceilingAvg)}`;
-  return `${average}, last week ${formatCeiling(lead.recentAvg)}. Search capped at ${CEILING_SEARCH_MULTIPLIER}x the chronic load average.`;
+  const capInfo = Number.isFinite(lead.personalCap)
+    ? ` Personal cap ${formatCeiling(lead.personalCap)} AU.`
+    : '';
+  const modelNote = modelGated
+    ? ''
+    : ' Modeled risk is experimental, not used for the cap.';
+  return `${average}, last week ${formatCeiling(lead.recentAvg)}.${capInfo}${modelNote}`;
 }
 
 /**
@@ -149,7 +215,7 @@ function ceilingDetail(lead, noSafeLoad) {
  */
 export function formatVerdict(triage) {
   if (!triage) return null;
-  const { lead, baseline, topRisk } = triage;
+  const { lead, baseline, topRisk, modelGated = false } = triage;
   const cap = formatCeiling(lead.ceilingNext);
   const noSafeLoad = lead.limit?.withinTarget === false;
   const gaps = noSafeLoad ? '' : describeGaps(lead.limit ?? {});
@@ -165,7 +231,7 @@ export function formatVerdict(triage) {
 
   let warning = '';
   if (noSafeLoad) warning = `Rest / recovery needed: ${describeShortfall(lead.limit)}`;
-  else if (gaps) warning = `${cap} AU is the highest tested load that qualifies, but not every lower load does: ${gaps} would exceed ${(TARGET_RISK * 100).toFixed(0)}% modeled daily risk.`;
+  else if (gaps) warning = `${cap} AU is the highest tested load that qualifies, but not every lower load does: ${gaps} would exceed the ACWR planning band.`;
 
   const notes = [];
   if (!noSafeLoad && lead.zone !== 'sweet' && lead.zone !== 'unknown' && lead.ceilingNext !== null) {
@@ -174,16 +240,22 @@ export function formatVerdict(triage) {
       ? `At the daily ceiling, ACWR is back in the ${range} on day ${lead.sweetSpotDay}.`
       : `Even at the daily ceiling, ACWR stays outside the ${range} for ${HORIZON_DAYS} days.`);
   }
+
+  // v12: Report modeled risk honestly as experimental unless gated
   if (isNum(lead.risk7) && isNum(baseline)) {
     const points = (lead.risk7 - baseline) * 100;
     const size = Math.abs(points).toFixed(1);
-    if (points >= 0) notes.push(`Modeled risk is ${size} points over baseline.`);
-    else if (lead.zone === 'sweet' || lead.zone === 'unknown') notes.push(`Modeled risk is ${size} points under baseline.`);
-    else notes.push(`Flagged on load: modeled risk is ${size} points under baseline.`);
+    const prefix = modelGated ? 'Modeled risk' : 'Experimental modeled risk (not used for the cap)';
+    if (points >= 0) notes.push(`${prefix} is ${size} points over baseline.`);
+    else if (lead.zone === 'sweet' || lead.zone === 'unknown') notes.push(`${prefix} is ${size} points under baseline.`);
+    else notes.push(`Flagged on load: ${prefix.toLowerCase()} is ${size} points under baseline.`);
   }
-  if (topRisk && topRisk.id !== lead.id) {
+  if (topRisk && topRisk.id !== lead.id && modelGated) {
     notes.push(`Highest modeled risk: ${topRisk.name}, ${formatPct(topRisk.risk7)}.`);
   }
+
+  // v12: "Last 7 days vs normal week" replaces the old risk tile
+  const weekVsNormal = lead.weekVsNormal || { ratio: null, label: 'N/A' };
 
   return {
     id: lead.id,
@@ -196,12 +268,20 @@ export function formatVerdict(triage) {
     uncoupled: isNum(lead.uncoupled) ? lead.uncoupled.toFixed(2) : 'N/A',
     uncoupledZone: acwrZone(lead.uncoupled),
     uncoupledDetail: isNum(lead.uncoupled) ? 'rolling 7:28, no overlap' : 'needs 35 logged days',
-    risk: formatPct(lead.risk7),
-    baseline: `Projected if last week repeats. Cohort baseline: ${formatPct(baseline)}.`,
+    // v12: Last 7 days vs normal week (replaces risk7 tile)
+    weekVsNormalLabel: weekVsNormal.label,
+    weekVsNormalDetail: weekVsNormal.ratio !== null
+      ? `Last 7 days: ${formatCeiling(weekVsNormal.last7Total)} AU vs normal week ${formatCeiling(weekVsNormal.normalWeekTotal)} AU`
+      : 'Need at least 14 days of logs',
+    // Legacy risk fields (kept for backward compat, labeled experimental)
+    risk: modelGated ? formatPct(lead.risk7) : 'experimental',
+    baseline: modelGated
+      ? `Projected if last week repeats. Cohort baseline: ${formatPct(baseline)}.`
+      : 'Modeled risk is experimental and not used for the cap.',
     noSafeLoad,
-    ceilingLabel: noSafeLoad ? 'Minimum load tested' : 'Day 1 ceiling',
+    ceilingLabel: noSafeLoad ? 'Minimum load tested' : 'Highest load within limits',
     ceiling: cap,
-    ceilingDetail: ceilingDetail(lead, noSafeLoad),
+    ceilingDetail: ceilingDetail(lead, noSafeLoad, modelGated),
     warning,
     note: notes.join(' '),
   };

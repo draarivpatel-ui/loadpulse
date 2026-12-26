@@ -2,21 +2,22 @@
  * Deterministic Synthetic Multi-Sport Season Datasets
  *
  * Four realistic 16-week (112-day) season datasets with daily load,
- * injury labels generated from a confounder-rich physiological hazard
- * model, and sport-specific load patterns. Uses a seeded PRNG
+ * soreness/complaint labels generated from a confounder-rich physiological
+ * hazard model, and sport-specific load patterns. Uses a seeded PRNG
  * (mulberry32) for full determinism.
  *
- * Injury labels are NOT generated from the same [1, x, x^2] logistic
- * form the ACWR-only baseline fits. The true hazard incorporates
- * non-quadratic ACWR threshold effects, causal 14-day cumulative fatigue,
- * causal 7-day Foster (1998) training monotony (mean / SD), and seeded
- * sleep/recovery variability, breaking circular validation. A 7-day
- * warm-up period precedes baseline injury risk.
+ * Soreness labels are generated from a hazard model that shares some
+ * feature formulas with the models being evaluated (ACWR thresholds,
+ * causal fatigue, causal monotony). This is NOT circular-validation-free:
+ * the generator and the models draw from overlapping feature spaces.
+ * These are reproducible synthetic benchmark seasons for demonstration
+ * only. Real-world predictive validity is assessed separately against
+ * the CC0 competitive runners dataset (see js/data/real-runners-summary.js).
  *
- * These are reproducible synthetic benchmark seasons for demonstration.
- * They differ from real team medical logs in that real injuries depend
- * on contact events, prior injury history, biomechanics, and other
- * factors not modeled here. Coaches are invited to upload real CSVs.
+ * The binary labels represent soreness / complaint days (the athlete
+ * reported soreness or a minor complaint), not time-loss injuries.
+ * Real injuries depend on contact events, prior injury history,
+ * biomechanics, and other factors not modeled here.
  *
  * Pure deterministic JS. Zero external dependencies.
  */
@@ -108,16 +109,20 @@ export function computeFatigueSeries(loads) {
 }
 
 /**
- * Generate strictly causal daily injury labels from a load series and sport
- * profile using a confounder-rich physiological hazard model:
+ * Generate strictly causal daily soreness/complaint labels from a load series
+ * and sport profile using a confounder-rich physiological hazard model:
  *   1. Non-quadratic piecewise ACWR threshold hazard (< 0.8 linear, > 1.3 exponential)
  *   2. Causal 14-day EWMA cumulative fatigue (expanding-mean normalized)
  *   3. Causal trailing 7-day Foster (1998) training monotony (mean / SD)
  *   4. Seeded daily sleep/recovery variability (unobserved confounder)
- *   5. 7-day warm-up period with zero injuries
+ *   5. 7-day warm-up period with zero labels
+ *
+ * Labels represent soreness / complaint days (athlete-reported soreness or
+ * minor complaints), NOT time-loss injuries. Baseline rate is calibrated to
+ * be realistic (~3-5% of days) rather than producing impossible clusters.
  *
  * Strictly causal: day d depends ONLY on loads[0..d] and PRNG draws up to day d.
- * Modifying any future load at day > d never changes fatigue, monotony, or injury
+ * Modifying any future load at day > d never changes fatigue, monotony, or
  * labels on days 0..d.
  *
  * @param {number[]} loads - daily training loads
@@ -152,27 +157,28 @@ export function generateInjuryLabels(loads, profile, acwrSeries = ewmaACWR(loads
     let thresholdHazard = 0;
     if (effectiveAcwr < 0.8) {
       // Undertraining: linear ramp as ACWR drops below 0.8
-      thresholdHazard = 0.30 * (0.8 - effectiveAcwr) / 0.8;
+      thresholdHazard = 0.15 * (0.8 - effectiveAcwr) / 0.8;
     } else if (effectiveAcwr > 1.3) {
       // Overtraining: exponential ramp above 1.3 (accelerating danger)
       const excess = effectiveAcwr - 1.3;
-      thresholdHazard = 0.15 * Math.exp(2.5 * excess) - 0.15;
+      thresholdHazard = 0.08 * Math.exp(2.0 * excess) - 0.08;
     }
     // Sweet spot (0.8-1.3): thresholdHazard stays near zero
 
     // Component 2: Cumulative fatigue effect (causal 14-day EWMA, centered at 1.0)
-    const fatigueEffect = 0.20 * Math.max(0, fatigueEWMA[d] - 1.2);
+    const fatigueEffect = 0.10 * Math.max(0, fatigueEWMA[d] - 1.2);
 
     // Component 3: Foster (1998) Training Monotony effect (mean / SD; > 2.0 elevates risk)
-    const monotonyEffect = 0.15 * Math.max(0, monotonySeries[d] - 2.0);
+    const monotonyEffect = 0.08 * Math.max(0, monotonySeries[d] - 2.0);
 
     // Component 4: Sleep/recovery variability (seeded daily factor)
     // Simulates nights of poor sleep or inadequate recovery between sessions
     const sleepFactor = 0.5 + sleepRng(); // range [0.5, 1.5)
     const recoveryMultiplier = sleepFactor < 0.8 ? 1.5 : sleepFactor > 1.2 ? 0.7 : 1.0;
 
-    // Baseline hazard after warm-up (non-zero risk even in sweet spot)
-    const baselineHazard = 0.08;
+    // Baseline hazard after warm-up: ~3% daily soreness rate (realistic for
+    // athlete-reported soreness/complaints, not time-loss injuries)
+    const baselineHazard = 0.03;
 
     // Combine components multiplicatively with propensity
     const rawRisk = (baselineHazard + thresholdHazard + fatigueEffect + monotonyEffect)
@@ -254,10 +260,17 @@ export function generateSeason(profile, days = 112) {
       load *= 0.6;
     }
 
-    // Ending pattern overrides for the final two weeks
-    if (endingPattern === 'red-zone' && (isFinalWeek || isPenultimateWeek)) {
-      // Tournament crunch: massive load spike to push ACWR above 1.5
-      load *= isFinalWeek ? 7.5 : 5.0;
+    // Ending pattern overrides for the final two weeks.
+    // Loads are kept realistic: a hard tournament week might double normal
+    // load, not multiply it by 7.5x. The red-zone story comes from a sustained
+    // elevated final week on top of normal loading, which pushes ACWR above 1.5
+    // without impossible single-day loads. The Guard's game days include Sunday
+    // so the season ends on a championship game day (~1,300 AU, realistic).
+    if (endingPattern === 'red-zone' && isFinalWeek) {
+      // Tournament crunch: elevated final week. No penultimate-week spike;
+      // the chronic EWMA stays near baseline so the acute spike pushes
+      // ACWR into the danger zone (> 1.5) with realistic daily loads.
+      load *= 2.2;
     } else if (endingPattern === 'undertrained' && (isFinalWeek || isPenultimateWeek)) {
       // Post-season shutdown: drastically reduced load
       load *= isFinalWeek ? 0.10 : 0.25;
@@ -303,9 +316,9 @@ export const SPORT_PROFILES = [
     sport: 'Basketball',
     position: 'Point Guard',
     seed: 42001,
-    baseLoad: 620,
+    baseLoad: 350,
     weeklyVariation: 0.7,
-    gameDays: [4, 5], // Fri, Sat
+    gameDays: [5, 6], // Sat, Sun (season ends on a Sunday championship game)
     injuryPropensity: 1.1,
     endingPattern: 'red-zone',
     description:
@@ -317,7 +330,7 @@ export const SPORT_PROFILES = [
     sport: 'Soccer',
     position: 'Central Midfielder',
     seed: 42002,
-    baseLoad: 780,
+    baseLoad: 480,
     weeklyVariation: 0.6,
     gameDays: [5], // Sat
     injuryPropensity: 1.0,
@@ -331,7 +344,7 @@ export const SPORT_PROFILES = [
     sport: 'Track & Field',
     position: '800m Runner',
     seed: 42003,
-    baseLoad: 450,
+    baseLoad: 320,
     weeklyVariation: 0.8,
     gameDays: [2, 5], // Wed, Sat (dual meets)
     injuryPropensity: 1.3,
@@ -345,7 +358,7 @@ export const SPORT_PROFILES = [
     sport: 'Baseball',
     position: 'Starting Pitcher',
     seed: 42004,
-    baseLoad: 520,
+    baseLoad: 380,
     weeklyVariation: 0.9,
     gameDays: [4], // Fri (rotation start)
     injuryPropensity: 1.5,

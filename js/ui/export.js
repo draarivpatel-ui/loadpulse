@@ -6,6 +6,7 @@
 
 import { toCSV } from '../engine/csv.js';
 import { computeSafeDailyLoadCeiling, describeGaps, TARGET_RISK } from '../engine/optimizer.js';
+import { VERSION, VERSION_LABEL } from '../version.js';
 
 /**
  * Trigger a file download in the browser.
@@ -50,7 +51,7 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
     multi_feature_risk: multiRiskEval ? (multiRiskEval.fullPredicted ? multiRiskEval.fullPredicted[i].toFixed(4) : multiRiskEval.predicted[i]?.toFixed(4) ?? '') : '',
   }));
 
-  // Compute Safe Daily Load Ceiling for next 7 days
+  // Compute Highest Load Within Limits for next 7 days (rule-based)
   const ceilingResult = computeSafeDailyLoadCeiling(loads, {
     days: 7,
     targetRisk: TARGET_RISK,
@@ -59,12 +60,15 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
     coef: pooledCoef || { b0: -2.5, b1: 0, b2: 3.0 },
     trainingFeatures,
     l2,
+    ruleBasedOnly: true,
+    modelGated: false,
   });
 
   return {
     meta: {
       tool: 'LoadPulse',
-      version: '1.0.0',
+      version: VERSION,
+      versionLabel: VERSION_LABEL,
       competition: 'AQX Sports Analytics Data Bowl 5.0',
       generated: new Date().toISOString(),
       athlete: dataset.name,
@@ -76,7 +80,7 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
       total_load: loads.reduce((a, b) => a + b, 0),
       avg_daily_load: loads.reduce((a, b) => a + b, 0) / loads.length,
       max_daily_load: Math.max(...loads),
-      total_injuries: injuries.reduce((a, b) => a + b, 0),
+      total_injuries: injuries.reduce((a, b) => a + (b ?? 0), 0),
       brier_score: riskEval ? riskEval.brier : null,
       brier_skill_score: riskEval ? riskEval.bss : null,
       ece: riskEval ? riskEval.ece : null,
@@ -86,9 +90,13 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
       multi_feature_ece: multiRiskEval ? multiRiskEval.ece : null,
       multi_feature_roc_auc: multiRiskEval ? multiRiskEval.auc : null,
     },
-    safe_daily_load_ceiling: {
+    highest_load_within_limits: {
       target_risk: ceilingResult.targetRisk,
       model_type: ceilingResult.modelType,
+      rule_based_only: ceilingResult.ruleBasedOnly,
+      model_gated: ceilingResult.modelGated,
+      personal_cap_au: Number.isFinite(ceilingResult.personalCap) ? ceilingResult.personalCap : null,
+      pre_spike_median_au: Number.isFinite(ceilingResult.preSpikeMedian) ? ceilingResult.preSpikeMedian : null,
       avg_ceiling_au: ceilingResult.avgCeiling,
       all_within_target: ceilingResult.allWithinTarget,
       note: ceilingResult.message,
@@ -108,28 +116,39 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
 
 /**
  * Export a report as CSV.
+ * P2: Metadata header comments are OFF by default so exported CSVs
+ * re-upload cleanly and open cleanly in R/Python/Excel.
+ * Metadata is always included in the JSON export.
+ *
  * @param {object} report - from buildReport()
+ * @param {object} [opts]
+ * @param {boolean} [opts.includeMetadata=false] - prepend # metadata header lines
  */
-export function exportCSV(report) {
+export function exportCSV(report, opts = {}) {
+  const { includeMetadata = false } = opts;
   const csv = toCSV(report.daily);
-  const ceiling = report.safe_daily_load_ceiling;
+  if (!includeMetadata) {
+    downloadFile(csv, `loadpulse-${report.meta.athlete.toLowerCase().replace(/\s+/g, '-')}.csv`, 'text/csv');
+    return;
+  }
+  const ceiling = report.highest_load_within_limits;
   const ceilingLines = ceiling && ceiling.daily_ceilings
     ? ceiling.daily_ceilings.map((c) =>
         `#   Day ${c.day}: ${c.within_target ? 'ceiling' : 'NO LOAD MEETS THE LIMITS, minimum tested'} ${Math.floor(c.ceiling_load_au)} AU | risk ${(c.predicted_risk * 100).toFixed(1)}% (upper 95% CI ${(c.predicted_risk_upper_95ci * 100).toFixed(1)}%) | ACWR ${c.projected_acwr?.toFixed(2) ?? 'N/A'}`
       ).join('\n') + '\n'
     : '';
-  const header = `# LoadPulse Report: ${report.meta.athlete} (${report.meta.sport})\n` +
+  const header = `# LoadPulse ${report.meta.versionLabel} Report: ${report.meta.athlete} (${report.meta.sport})\n` +
     `# Generated: ${report.meta.generated}\n` +
     `# ACWR-Only Brier: ${report.summary.brier_score?.toFixed(4) ?? 'N/A'} | BSS: ${report.summary.brier_skill_score?.toFixed(4) ?? 'N/A'} | ECE: ${report.summary.ece?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.roc_auc?.toFixed(4) ?? 'N/A'}\n` +
     `# Multi-Feature Brier: ${report.summary.multi_feature_brier_score?.toFixed(4) ?? 'N/A'} | BSS: ${report.summary.multi_feature_brier_skill_score?.toFixed(4) ?? 'N/A'} | ECE: ${report.summary.multi_feature_ece?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.multi_feature_roc_auc?.toFixed(4) ?? 'N/A'}\n` +
-    `# Daily Load Ceiling (target risk ${((ceiling?.target_risk ?? 0.2) * 100).toFixed(0)}%):\n` +
+    `# Highest Load Within Limits (target risk ${((ceiling?.target_risk ?? 0.2) * 100).toFixed(0)}%):\n` +
     (ceiling?.note ? `# ${ceiling.note}\n` : '') +
     ceilingLines;
   downloadFile(header + csv, `loadpulse-${report.meta.athlete.toLowerCase().replace(/\s+/g, '-')}.csv`, 'text/csv');
 }
 
 /**
- * Export a report as JSON.
+ * Export a report as JSON. Metrics are exported as actual numbers.
  * @param {object} report - from buildReport()
  */
 export function exportJSON(report) {
@@ -137,5 +156,55 @@ export function exportJSON(report) {
     JSON.stringify(report, null, 2),
     `loadpulse-${report.meta.athlete.toLowerCase().replace(/\s+/g, '-')}.json`,
     'application/json'
+  );
+}
+
+/**
+ * Export a clean one-page Markdown coach brief.
+ * @param {object} report - from buildReport()
+ * @param {object} verdict - from formatVerdict()
+ */
+export function exportCoachBrief(report, verdict) {
+  const ceiling = report.highest_load_within_limits;
+  const lines = [
+    `# LoadPulse Coach Brief: ${report.meta.athlete}`,
+    '',
+    `**Sport:** ${report.meta.sport} | **Position:** ${report.meta.position || 'N/A'}`,
+    `**Generated:** ${report.meta.generated} | **LoadPulse ${report.meta.versionLabel}**`,
+    '',
+    '## Sideline Verdict',
+    '',
+    verdict ? `**${verdict.zoneLabel}**: ${verdict.action}` : 'No verdict available.',
+    '',
+    '## Key Metrics',
+    '',
+    `| Metric | Value |`,
+    `|--------|-------|`,
+    `| Total Load | ${report.summary.total_load.toLocaleString('en-US')} AU |`,
+    `| Avg Daily Load | ${report.summary.avg_daily_load.toFixed(0)} AU |`,
+    `| Max Daily Load | ${report.summary.max_daily_load.toLocaleString('en-US')} AU |`,
+    `| Soreness/Complaint Days | ${report.summary.total_injuries} |`,
+    `| ACWR-Only AUC | ${report.summary.roc_auc?.toFixed(4) ?? 'N/A'} |`,
+    `| Multi-Feature AUC | ${report.summary.multi_feature_roc_auc?.toFixed(4) ?? 'N/A'} |`,
+    '',
+    '## Highest Load Within Limits (Next 7 Days)',
+    '',
+    `Personal cap: ${ceiling.personal_cap_au !== null ? Math.floor(ceiling.personal_cap_au).toLocaleString('en-US') + ' AU' : 'N/A'}`,
+    `Rule-based only: ${ceiling.rule_based_only ? 'Yes' : 'No'} | Model gated: ${ceiling.model_gated ? 'Yes' : 'No (experimental)'}`,
+    '',
+    `| Day | Ceiling (AU) | Projected ACWR | Within Target |`,
+    `|-----|-------------|----------------|---------------|`,
+    ...(ceiling.daily_ceilings || []).map((c) =>
+      `| ${c.day} | ${Math.floor(c.ceiling_load_au).toLocaleString('en-US')} | ${c.projected_acwr?.toFixed(2) ?? 'N/A'} | ${c.within_target ? 'Yes' : 'No'} |`
+    ),
+    '',
+    '---',
+    'LoadPulse: honest about what the workload ratio can and cannot predict.',
+    'Not medical advice. Consult a qualified sports scientist.',
+  ];
+  downloadFile(
+    lines.join('\n'),
+    `loadpulse-brief-${report.meta.athlete.toLowerCase().replace(/\s+/g, '-')}.md`,
+    'text/markdown'
   );
 }

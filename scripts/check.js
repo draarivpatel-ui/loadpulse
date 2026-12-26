@@ -110,7 +110,7 @@ const EXTERNAL_PATTERNS = [
   { pattern: /XMLHttpRequest/u, name: 'XMLHttpRequest usage' },
 ];
 
-// Allowed URL patterns (SVG/XML namespaces, doc references in comments)
+// Allowed URL patterns (SVG/XML namespaces, doc references in comments, DOI citations)
 const ALLOWED_URL_PREFIXES = [
   'http://www.w3.org/',
   'https://www.w3.org/',
@@ -118,6 +118,13 @@ const ALLOWED_URL_PREFIXES = [
   'https://localhost',
   'http://127.0.0.1',
   'https://127.0.0.1',
+  'https://doi.org/',
+  'http://doi.org/',
+  'http://creativecommons.org/',
+  'https://creativecommons.org/',
+  'https://spdx.org/',
+  'http://spdx.org/',
+  'https://licensebuttons.net/',
 ];
 
 let urlIssues = 0;
@@ -184,6 +191,7 @@ const required = [
   'LICENSE',
   'css/styles.css',
   'js/main.js',
+  'js/version.js',
   'js/engine/ewma.js',
   'js/engine/banister.js',
   'js/engine/injury-risk.js',
@@ -198,6 +206,8 @@ const required = [
   'js/ui/theme.js',
   'js/ui/demo.js',
   'js/ui/export.js',
+  'js/data/real-runners-summary.js',
+  'js/data/multiseed-ablation.js',
   'README.md',
   'DEVPOST_SUBMISSION_PACK.md',
 ];
