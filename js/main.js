@@ -22,7 +22,7 @@ import {
   computeFatigueSeries, computeMonotonySeries,
 } from './engine/datasets.js';
 import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
-import { validatePlan, projectACWR, evaluateCloseCall, computeSafeDailyLoadCeiling, describeShortfall, SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK } from './engine/optimizer.js';
+import { validatePlan, projectACWR, computeSafeDailyLoadCeiling, describeShortfall, TARGET_RISK } from './engine/optimizer.js';
 import { PlanSession } from './engine/plan-session.js';
 import { computeHeadToHead } from './engine/compare.js';
 import { computeTriage, formatVerdict, formatCeiling, ZONE_LABELS } from './engine/triage.js';
@@ -917,10 +917,14 @@ function updateOptimizerProjection() {
   // Status banner
   const currentACWR = ewma[ewma.length - 1];
   const finalACWR = projected[projected.length - 1];
-  const statusEl = $('optimizer-status');
-  const curZone = acwrZone(currentACWR);
-  statusEl.className = `optimizer-status ${curZone}`;
-  statusEl.innerHTML = `Current ACWR: <strong>${fmt(currentACWR)}</strong> ${zoneBadge(curZone)} &rarr; Projected Day 7 ACWR: <strong>${fmt(finalACWR)}</strong> ${zoneBadge(acwrZone(finalACWR))}`;
+  if (state.plan.suggestion) {
+    renderTaperAdvice(state.plan.suggestion);
+  } else {
+    const statusEl = $('optimizer-status');
+    const curZone = acwrZone(currentACWR);
+    statusEl.className = `optimizer-status ${curZone}`;
+    statusEl.innerHTML = `Current ACWR: <strong>${fmt(currentACWR)}</strong> ${zoneBadge(curZone)} &rarr; Projected Day 7 ACWR: <strong>${fmt(finalACWR)}</strong> ${zoneBadge(acwrZone(finalACWR))}`;
+  }
 
   // Chart
   const histSlice = ewma.slice(-21);
@@ -951,6 +955,13 @@ function updateOptimizerProjection() {
     });
 
     if (ceilingResult.ceilings.length > 0) {
+      const tomorrow = ceilingResult.ceilings[0];
+      const cap = tomorrow.withinTarget ? `${formatCeiling(tomorrow.ceilingLoad)} AU` : 'None';
+      const planned = (day) => state.plan.loads[day - 1].toLocaleString('en-US');
+      $('plan-loads').innerHTML = `
+        <span>Day 1 ceiling (tomorrow) <strong>${cap}</strong></span>
+        <span>Day 1 plan <strong>${planned(1)} AU</strong></span>
+        <span>Day 7 ${state.plan.suggestion ? 'target' : 'plan'} after Days 1 to 6 <strong>${planned(7)} AU</strong></span>`;
       const rows = ceilingResult.ceilings.map((c) => `
         <tr>
           <td>Day ${c.day}</td>
@@ -989,20 +1000,13 @@ function autoSuggestTaper() {
   const analysis = getActiveAnalysis();
   const { loads } = analysis;
 
-  const result = state.plan.optimize(ds.id, loads, riskLimits());
+  state.plan.optimize(ds.id, loads, riskLimits());
   renderOptimizerPlan();
   updateOptimizerProjection();
+}
 
-  // Close-call warning: trigger only when current ACWR sits within the
-  // +/-0.05 uncertainty band around the sweet-spot decision thresholds
-  // (0.80 or 1.30), so clearly red-zone and clearly safe athletes do not
-  // receive spurious ambiguity warnings.
-  const closeCallInfo = evaluateCloseCall(result.currentACWR, {
-    targetMin: SWEET_SPOT_MIN,
-    targetMax: SWEET_SPOT_MAX,
-  });
-  const closeCall = closeCallInfo.closeCall;
-
+function renderTaperAdvice(result) {
+  const closeCallInfo = result.closeCallDetail;
   const statusEl = $('optimizer-status');
   statusEl.className = `optimizer-status ${acwrZone(result.currentACWR)}`;
   let html = `${result.message}<br>Projected Day 7 ACWR: <strong>${fmt(result.finalACWR)}</strong> ${zoneBadge(acwrZone(result.finalACWR))} &middot; Fitness preserved: <strong>${result.fitnessPreserved ? 'Yes' : 'No'}</strong> (${fmt(result.currentFitness, 0)} &rarr; ${fmt(result.projectedFitness, 0)})`;
@@ -1010,7 +1014,7 @@ function autoSuggestTaper() {
     const advice = s.recoveryLoad === 0 ? 'full rest' : `recovery only (${s.recoveryLoad} AU)`;
     html += `<br>Day ${s.day} is ${advice}: ${describeShortfall(s)}`;
   }
-  if (closeCall) {
+  if (closeCallInfo.closeCall) {
     html += `<br><span class="warning-badge close-call">Close-Call Warning: ${closeCallInfo.reason} Final decision requires coach judgment.</span>`;
   }
   statusEl.innerHTML = html;
@@ -1244,9 +1248,16 @@ function handleCSVUpload(file) {
       }
       populateAthleteSelects();
       setActiveDataset('custom-upload');
+      const warning = $('upload-warning');
+      const skipped = errors.length ? `${errors.length} ${errors.length === 1 ? 'row' : 'rows'} skipped. ${errors.slice(0, 3).join('; ')}` : '';
       statusEl.className = 'upload-status success';
-      statusEl.textContent = `Loaded ${loads.length} days of data. ${errors.length > 0 ? `${errors.length} row(s) skipped: ${errors.slice(0, 3).join('; ')}` : ''}`;
+      statusEl.textContent = `Loaded ${loads.length} days of data. ${skipped}`.trim();
+      warning.textContent = skipped ? `Custom Upload. ${statusEl.textContent}` : '';
+      warning.hidden = !skipped;
       switchTab('overview');
+      window.scrollTo(0, 0);
+      $('tab-overview').focus({ preventScroll: true });
+      $('tab-overview').scrollIntoView({ block: 'nearest', inline: 'center' });
     } catch (err) {
       statusEl.className = 'upload-status error';
       statusEl.textContent = 'Failed to parse CSV: ' + err.message;
@@ -1280,6 +1291,7 @@ function setActiveDataset(id) {
   const ds = state.datasets.find((d) => d.id === id);
   if (!ds) return;
   state.activeDataset = ds;
+  if (id !== 'custom-upload') $('upload-warning').hidden = true;
   state.plan.selectAthlete(id);
   // Sync all selects
   for (const sid of ['acwr-athlete', 'ff-athlete', 'risk-athlete', 'opt-athlete']) {

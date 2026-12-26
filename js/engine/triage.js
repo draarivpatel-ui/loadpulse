@@ -21,7 +21,7 @@ import { computeFatigueSeries, computeMonotonySeries } from './datasets.js';
 import { buildMultiFeatureMatrix, predictMultiFeatureRisks } from './injury-risk.js';
 import {
   computeSafeDailyLoadCeiling, evaluateCloseCall, describeShortfall, describeGaps, formatCeiling,
-  SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK,
+  SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK, CEILING_SEARCH_MULTIPLIER,
 } from './optimizer.js';
 import { priorityScore } from './compare.js';
 
@@ -138,7 +138,7 @@ function ceilingDetail(lead, noSafeLoad) {
   const average = lead.missedDays > 0
     ? `no qualifying load on ${lead.missedDays} of ${HORIZON_DAYS} days`
     : `7-day average ${formatCeiling(lead.ceilingAvg)}`;
-  return `${average}, last week ${formatCeiling(lead.recentAvg)}`;
+  return `${average}, last week ${formatCeiling(lead.recentAvg)}. Search capped at ${CEILING_SEARCH_MULTIPLIER}x the chronic load average.`;
 }
 
 /**
@@ -165,7 +165,7 @@ export function formatVerdict(triage) {
 
   let warning = '';
   if (noSafeLoad) warning = `Rest / recovery needed: ${describeShortfall(lead.limit)}`;
-  else if (gaps) warning = `${cap} AU is the highest load that meets the limits, but not every lower load does: ${gaps} would exceed ${(TARGET_RISK * 100).toFixed(0)}% modeled daily risk.`;
+  else if (gaps) warning = `${cap} AU is the highest tested load that qualifies, but not every lower load does: ${gaps} would exceed ${(TARGET_RISK * 100).toFixed(0)}% modeled daily risk.`;
 
   const notes = [];
   if (!noSafeLoad && lead.zone !== 'sweet' && lead.zone !== 'unknown' && lead.ceilingNext !== null) {
@@ -199,7 +199,7 @@ export function formatVerdict(triage) {
     risk: formatPct(lead.risk7),
     baseline: `Projected if last week repeats. Cohort baseline: ${formatPct(baseline)}.`,
     noSafeLoad,
-    ceilingLabel: noSafeLoad ? 'Minimum load tested' : gaps ? 'Highest load on target' : 'Safe daily load ceiling',
+    ceilingLabel: noSafeLoad ? 'Minimum load tested' : 'Day 1 ceiling',
     ceiling: cap,
     ceilingDetail: ceilingDetail(lead, noSafeLoad),
     warning,

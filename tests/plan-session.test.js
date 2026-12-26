@@ -122,6 +122,23 @@ test('opening the taper after merely rendering the planner optimizes, not the ba
   assert.deepEqual(validatePlan(loads, session.loads, { limits }).violations, []);
 });
 
+test('rest advice survives redraws and clears when the plan changes', () => {
+  const { loads, limits } = tournament;
+  const session = new PlanSession();
+  session.optimize('a', loads, limits);
+  session.ensure('a', loads);
+  assert.equal(session.suggestion.shortfalls[0].day, 1);
+  assert.equal(session.suggestion.shortfalls[0].recoveryLoad, 0);
+  session.edit(0, 100);
+  assert.equal(session.suggestion, null);
+  session.optimize('a', loads, limits);
+  session.reset('a', loads);
+  assert.equal(session.suggestion, null);
+  session.optimize('a', loads, limits);
+  session.selectAthlete('b');
+  assert.equal(session.suggestion, null);
+});
+
 test('coachEdited: set only by edits, cleared by reset, optimize and athlete switch', () => {
   const loads = presets[0].loads;
   const session = new PlanSession();
@@ -164,6 +181,20 @@ test('every preset taper meets both limits on all days and lands in the sweet sp
   }
 });
 
+test('Pitcher restarts the ramp from the floor after a nonzero forced cut', () => {
+  const [, { loads, limits }] = byPreset.find(([p]) => /Pitcher/.test(p.name));
+  const { plan } = suggestTaper(loads, { limits });
+  assert.equal(plan[4].suggestedLoad, 93.8);
+  assert.equal(plan[5].suggestedLoad, 304.4);
+});
+
+test('Sprinter ceiling reaches the conservative search cap and discloses the bound', () => {
+  const [, { loads, limits }] = byPreset.find(([p]) => /Sprinter/.test(p.name));
+  const result = computeSafeDailyLoadCeiling(loads, limits);
+  assert.equal(result.ceilings[0].ceilingLoad, 552.6);
+  assert.match(result.message, /2\.5x the starting chronic load average/);
+});
+
 test('validatePlan with limits flags modeled risk above the target', () => {
   const [, { loads, limits }] = byPreset.find(([p]) => /Pitcher/.test(p.name));
   const plan = suggestTaper(loads).plan.map((d) => d.suggestedLoad);
@@ -177,7 +208,8 @@ test('Soccer Midfielder: ceiling is not sold as "up to" because lower loads brea
   assert.equal(describeGaps(triage.lead.limit), '550 to 1,197 AU');
   const v = formatVerdict(triage);
   assert.equal(v.action, 'Hold, ceiling 1,978 AU tomorrow');
-  assert.equal(v.ceilingLabel, 'Highest load on target');
+  assert.equal(v.ceilingLabel, 'Day 1 ceiling');
+  assert.match(v.ceilingDetail, /2\.5x the chronic load average/);
   assert.match(v.warning, /not every lower load does: 550 to 1,197 AU would exceed 20% modeled daily risk/);
 });
 

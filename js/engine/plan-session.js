@@ -24,6 +24,7 @@ export class PlanSession {
     this.athleteId = null;
     this.loads = [];
     this.coachEdited = false;
+    this.suggestion = null;
   }
 
   /** Drop the plan, and any edits, when a different athlete becomes active. */
@@ -43,12 +44,14 @@ export class PlanSession {
     this.athleteId = athleteId;
     this.loads = Array(PLAN_DAYS).fill(Math.round(avg));
     this.coachEdited = false;
+    this.suggestion = null;
   }
 
   /** Record a manual change to one day. The only thing that sets coachEdited. */
   edit(day, load) {
     this.loads[day] = Number.isFinite(load) && load > 0 ? load : 0;
     this.coachEdited = true;
+    this.suggestion = null;
   }
 
   /** Replace the plan with an optimized taper that respects the daily ceilings. */
@@ -57,6 +60,7 @@ export class PlanSession {
     this.athleteId = athleteId;
     this.loads = result.plan.map((p) => p.suggestedLoad);
     this.coachEdited = false;
+    this.suggestion = result;
     return result;
   }
 

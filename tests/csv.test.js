@@ -132,7 +132,20 @@ describe('parseCSV()', () => {
     assert.equal(rows[0].load, 123.456);
   });
 
-  for (const bad of ['-100', '-0.5', 'Infinity', '-Infinity', 'NaN', '1e999', '']) {
+  test('reads quoted thousands, decimals and exponents without truncation', () => {
+    const { rows, errors } = parseCSV('date,load\na,"1,000"\nb,"12,345.5"\nc,"1,234,567"\nd,.5\ne,1e3');
+    assert.deepEqual(errors, []);
+    assert.deepEqual(rows.map((r) => r.load), [1000, 12345.5, 1234567, 0.5, 1000]);
+  });
+
+  test('validates the whole duration and RPE before multiplying', () => {
+    const { rows, errors } = parseCSV('date,duration,rpe\na,60min,5\nb,60,5abc\nc,"1,000",2');
+    assert.deepEqual(rowsToLoadSeries(rows).loads, [2000]);
+    assert.match(errors[0], /^Row 2: invalid duration/);
+    assert.match(errors[1], /^Row 3: invalid rpe/);
+  });
+
+  for (const bad of ['100abc', '"1,2"', '--5', '"12,34,567"', '1e', '0x10', '-100', '-0.5', 'Infinity', '-Infinity', 'NaN', '1e999', '']) {
     test(`rejects load "${bad}" with a row error and keeps the valid rows`, () => {
       const { rows, errors } = parseCSV(`date,load\n2026-01-01,${bad}\n2026-01-02,300`);
       assert.deepEqual(rows.map((r) => r.load), [300]);
@@ -271,10 +284,9 @@ describe('rowsToLoadSeries()', () => {
     assert.equal(loads[0], 500);
   });
 
-  test('invalid string load becomes 0', () => {
-    const rows = [{ date: 'd1', load: 'not-a-number' }];
-    const { loads } = rowsToLoadSeries(rows);
-    assert.equal(loads[0], 0);
+  test('direct string loads use the same parser and skip invalid cells without inventing rest days', () => {
+    const rows = ['not-a-number', '100abc', '1,2', '1,000', '0'].map((load) => ({ load }));
+    assert.deepEqual(rowsToLoadSeries(rows).loads, [1000, 0]);
   });
 });
 

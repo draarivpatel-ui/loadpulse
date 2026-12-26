@@ -27,7 +27,10 @@ function findHeader(headers, candidates) {
  * @returns {number|null} finite value >= 0, or null
  */
 function parseQuantity(raw) {
-  const v = parseFloat(raw);
+  // Validate the entire cell before stripping thousands separators.
+  const token = String(raw).trim();
+  if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token)) return null;
+  const v = Number(token.replaceAll(',', ''));
   return Number.isFinite(v) && v >= 0 ? Math.abs(v) : null;
 }
 
@@ -168,7 +171,7 @@ export function rowsToLoadSeries(rows) {
 
     let loadValue;
     if (loadKey) {
-      loadValue = typeof row[loadKey] === 'number' ? row[loadKey] : parseFloat(row[loadKey]) || 0;
+      loadValue = parseQuantity(row[loadKey]);
     } else if (row._computedLoad !== undefined) {
       // sRPE mode: load was computed during parse as duration * rpe
       loadValue = row._computedLoad;

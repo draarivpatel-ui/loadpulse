@@ -20,6 +20,7 @@ export const SWEET_SPOT_MIN = 0.8;
 export const SWEET_SPOT_MAX = 1.3;
 export const DANGER_ZONE = 1.5;
 export const TARGET_RISK = 0.20;
+export const CEILING_SEARCH_MULTIPLIER = 2.5;
 
 /** Format a load in AU, always rounding down so display never exceeds a limit. */
 export function formatCeiling(load) {
@@ -244,7 +245,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
         : 'danger',
     });
 
-    // After a rest day, ramp from the load floor instead of staying stuck at zero
+    // Any sub-floor day, including rest, restarts the next ramp at the floor.
     prevLoad = Math.max(suggestedLoad, loadFloor);
   }
 
@@ -641,10 +642,11 @@ function findGaps(ceiling, meetsLimits) {
  * Quantizes chosen loads with Math.floor(load * 10) / 10 so rounding never
  * nudges predicted risk above targetRisk.
  *
- * The ceiling is the HIGHEST load meeting both limits, not a promise about every
- * lower load: `gaps` lists the ranges below it that break the limits. Loads under
+ * The ceiling is the highest qualifying load found within the search cap
+ * (default 2.5x the starting chronic average). Lower loads can fail too.
+ * `gaps` lists the ranges below it that break the limits. Loads under
  * the floor (down to full rest) are searched only when nothing above it qualifies,
- * so `withinTarget: false` means no load at all meets both limits. In that case
+ * so `withinTarget: false` means no tested load met both limits. In that case
  * `ceilingLoad` is the least-bad load tested, and `recoveryLoad` is whichever of
  * that load or full rest sits closer to the limits.
  *
@@ -709,7 +711,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     baseAvg = nonZero.length > 0 ? nonZero.reduce((a, b) => a + b, 0) / nonZero.length : 100;
   }
   const loadFloor = Math.max(baseAvg * floorPct, 1);
-  const absMax = maxCap ?? baseAvg * 2.5;
+  const absMax = maxCap ?? baseAvg * CEILING_SEARCH_MULTIPLIER;
 
   const weightVec = modelType === 'multi'
     ? weights
@@ -968,6 +970,9 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   if (gapDays.length > 0) {
     message += ` Not every load below a ceiling qualifies. These ranges break the limits: ${gapDays.join('; ')}.`;
   }
+
+  const bound = maxCap == null ? `${CEILING_SEARCH_MULTIPLIER}x the starting chronic load average` : `${maxSearchLoad} AU`;
+  message += ` The search stops at ${bound}. Each ceiling is the highest qualifying load found within that range.`;
 
   return {
     ceilings,
