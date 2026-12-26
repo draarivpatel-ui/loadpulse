@@ -405,3 +405,106 @@ describe('csvTemplate()', () => {
     assert.equal(t1, t2);
   });
 });
+
+describe('sRPE mode (duration_min * rpe)', () => {
+  test('parses CSV with duration_min and rpe columns', () => {
+    const text = 'date,duration_min,rpe,injury\n2026-01-01,60,5,0\n2026-01-02,90,8,1';
+    const { headers, rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    assert.equal(rows.length, 2);
+    assert.deepEqual(headers, ['date', 'duration_min', 'rpe', 'injury']);
+  });
+
+  test('computes load = duration_min * rpe (Foster sRPE)', () => {
+    const text = 'date,duration_min,rpe\n2026-01-01,60,5\n2026-01-02,90,8\n2026-01-03,45,3';
+    const { rows } = parseCSV(text);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [300, 720, 135]);
+  });
+
+  test('supports "duration" as alternative column name', () => {
+    const text = 'date,duration,rpe\n2026-01-01,60,5\n2026-01-02,90,8';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [300, 720]);
+  });
+
+  test('supports "minutes" as alternative column name', () => {
+    const text = 'date,minutes,rpe\n2026-01-01,60,5';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [300]);
+  });
+
+  test('supports "session_rpe" as alternative rpe column name', () => {
+    const text = 'date,duration_min,session_rpe\n2026-01-01,60,5';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [300]);
+  });
+
+  test('sRPE mode with injury column', () => {
+    const text = 'date,duration_min,rpe,injury\n2026-01-01,60,5,0\n2026-01-02,90,8,1\n2026-01-03,45,3,0';
+    const { rows } = parseCSV(text);
+    const { loads, injuries, dates } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [300, 720, 135]);
+    assert.deepEqual(injuries, [0, 1, 0]);
+    assert.deepEqual(dates, ['2026-01-01', '2026-01-02', '2026-01-03']);
+  });
+
+  test('invalid duration produces error', () => {
+    const text = 'date,duration_min,rpe\n2026-01-01,abc,5\n2026-01-02,60,8';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(rows.length, 1);
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('abc'));
+  });
+
+  test('invalid rpe produces error', () => {
+    const text = 'date,duration_min,rpe\n2026-01-01,60,xyz\n2026-01-02,60,8';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(rows.length, 1);
+    assert.equal(errors.length, 1);
+    assert.ok(errors[0].includes('xyz'));
+  });
+
+  test('raw load mode still works when load column present', () => {
+    const text = 'date,load,injury\n2026-01-01,500,0\n2026-01-02,600,1';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [500, 600]);
+  });
+
+  test('load column takes priority over sRPE columns when both present', () => {
+    const text = 'date,load,duration_min,rpe\n2026-01-01,999,60,5';
+    const { rows } = parseCSV(text);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [999]);
+  });
+
+  test('case-insensitive sRPE column detection', () => {
+    const text = 'Date,DURATION_MIN,RPE\n2026-01-01,60,5';
+    const { rows, errors } = parseCSV(text);
+    assert.equal(errors.length, 0);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [300]);
+  });
+
+  test('decimal duration and rpe values', () => {
+    const text = 'date,duration_min,rpe\n2026-01-01,45.5,7.5';
+    const { rows } = parseCSV(text);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.ok(Math.abs(loads[0] - 341.25) < 1e-10);
+  });
+
+  test('zero duration gives zero load', () => {
+    const text = 'date,duration_min,rpe\n2026-01-01,0,8';
+    const { rows } = parseCSV(text);
+    const { loads } = rowsToLoadSeries(rows);
+    assert.deepEqual(loads, [0]);
+  });
+});

@@ -93,34 +93,177 @@ export function fitLogisticRegression(acwrValues, labels, opts = {}) {
 }
 
 /**
- * Deterministic train/test split using interleaved assignment.
- * Every sample where `i % 5 < 3` goes to training (~60%), the rest to
- * testing (~40%). This ensures both sets cover the full ACWR range
- * (early, mid, and late season) while remaining fully deterministic
- * and held-out: the model never sees test samples during fitting.
+ * Mulberry32 seeded PRNG. Returns a function producing floats in [0, 1).
+ * Duplicated here to avoid a circular import with datasets.js.
+ * @param {number} seed
+ * @returns {() => number}
+ */
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Chronological temporal train/test split.
+ * The first `floor(n * trainFraction)` samples (earliest days) go to
+ * training; the strictly future remaining samples go to testing.
+ * Zero future leakage: the model never sees test-period data during
+ * fitting. This matches time-ordered validation used in winning
+ * sports-analytics submissions.
  *
- * @param {number[]} acwrValues
- * @param {number[]} labels
- * @param {number} [trainFraction=0.6] - approximate fraction for training
- * @returns {{trainX: number[], trainY: number[], testX: number[], testY: number[]}}
+ * @param {number[]} acwrValues - ACWR values in chronological order
+ * @param {number[]} labels - binary injury labels in chronological order
+ * @param {number} [trainFraction=0.6] - fraction of earliest days for training
+ * @returns {{trainX: number[], trainY: number[], testX: number[], testY: number[], trainSize: number, testSize: number}}
  */
 export function trainTestSplit(acwrValues, labels, trainFraction = 0.6) {
   const n = acwrValues.length;
-  // Use a 5-fold interleaved split: 3 folds train, 2 folds test (60/40)
-  const trainX = [];
-  const trainY = [];
-  const testX = [];
-  const testY = [];
-  for (let i = 0; i < n; i++) {
-    if (i % 5 < 3) {
-      trainX.push(acwrValues[i]);
-      trainY.push(labels[i]);
-    } else {
-      testX.push(acwrValues[i]);
-      testY.push(labels[i]);
-    }
+  const trainSize = Math.floor(n * trainFraction);
+  return {
+    trainX: acwrValues.slice(0, trainSize),
+    trainY: labels.slice(0, trainSize),
+    testX: acwrValues.slice(trainSize),
+    testY: labels.slice(trainSize),
+    trainSize,
+    testSize: n - trainSize,
+  };
+}
+
+/**
+ * Deterministic seeded bootstrap confidence intervals for AUC and Brier.
+ * Resamples (predictions, labels) pairs with replacement `iterations`
+ * times using a seeded mulberry32 PRNG, recomputes both metrics on each
+ * resample, and returns percentile-based confidence bounds.
+ *
+ * @param {number[]} predictions - predicted probabilities
+ * @param {number[]} labels - binary outcomes (0/1)
+ * @param {object} [opts]
+ * @param {number} [opts.iterations=1000] - bootstrap resample count
+ * @param {number} [opts.seed=42] - PRNG seed for determinism
+ * @param {number} [opts.level=0.95] - confidence level (e.g. 0.95 for 95% CI)
+ * @returns {{auc: {point: number, low: number, high: number}, brier: {point: number, low: number, high: number}, nEvents: number, nSamples: number, lowConfidence: boolean}}
+ */
+export function bootstrapCI(predictions, labels, opts = {}) {
+  const { iterations = 1000, seed = 42, level = 0.95 } = opts;
+  const n = predictions.length;
+  const nEvents = labels.reduce((a, b) => a + b, 0);
+
+  const pointAuc = rocAUC(predictions, labels);
+  const pointBrier = brierScore(predictions, labels);
+
+  if (n === 0) {
+    return {
+      auc: { point: pointAuc, low: pointAuc, high: pointAuc },
+      brier: { point: pointBrier, low: pointBrier, high: pointBrier },
+      nEvents: 0,
+      nSamples: 0,
+      lowConfidence: true,
+    };
   }
-  return { trainX, trainY, testX, testY };
+
+  const rng = mulberry32(seed);
+  const aucSamples = [];
+  const brierSamples = [];
+
+  for (let it = 0; it < iterations; it++) {
+    const idx = [];
+    for (let i = 0; i < n; i++) {
+      idx.push(Math.floor(rng() * n));
+    }
+    const bootPred = idx.map((i) => predictions[i]);
+    const bootLabels = idx.map((i) => labels[i]);
+    aucSamples.push(rocAUC(bootPred, bootLabels));
+    brierSamples.push(brierScore(bootPred, bootLabels));
+  }
+
+  aucSamples.sort((a, b) => a - b);
+  brierSamples.sort((a, b) => a - b);
+
+  const alpha = (1 - level) / 2;
+  const loIdx = Math.floor(alpha * iterations);
+  const hiIdx = Math.min(iterations - 1, Math.ceil((1 - alpha) * iterations) - 1);
+
+  const aucLow = aucSamples[loIdx];
+  const aucHigh = aucSamples[hiIdx];
+  const brierLow = brierSamples[loIdx];
+  const brierHigh = brierSamples[hiIdx];
+
+  // Low-confidence flag: fewer than 10 positive events OR AUC CI width > 0.25
+  const lowConfidence = nEvents < 10 || (aucHigh - aucLow) > 0.25;
+
+  return {
+    auc: { point: pointAuc, low: aucLow, high: aucHigh },
+    brier: { point: pointBrier, low: brierLow, high: brierHigh },
+    nEvents,
+    nSamples: n,
+    lowConfidence,
+  };
+}
+
+/**
+ * Leave-One-Athlete-Out Cross-Validation (LOAO-CV).
+ * For each athlete, train the logistic model on all OTHER athletes'
+ * full seasons, then evaluate on the completely unseen held-out athlete.
+ * This tests true cross-athlete generalization: the model has never seen
+ * the test athlete's data during fitting.
+ *
+ * @param {object[]} athleteData - array of { acwrValues: number[], labels: number[], name?: string }
+ * @param {object} [opts]
+ * @param {object} [opts.fitOpts] - options passed to fitLogisticRegression
+ * @param {number} [opts.bootstrapIterations=1000] - bootstrap CI iterations
+ * @param {number} [opts.bootstrapSeed=42] - bootstrap PRNG seed
+ * @returns {object[]} per-athlete results with metrics and bootstrap CIs
+ */
+export function loaoCrossValidate(athleteData, opts = {}) {
+  const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42 } = opts;
+  const results = [];
+
+  for (let i = 0; i < athleteData.length; i++) {
+    const testAthlete = athleteData[i];
+    const trainAthletes = athleteData.filter((_, j) => j !== i);
+
+    // Pool training data from all other athletes
+    const trainX = [];
+    const trainY = [];
+    for (const a of trainAthletes) {
+      trainX.push(...a.acwrValues);
+      trainY.push(...a.labels);
+    }
+
+    const coef = fitLogisticRegression(trainX, trainY, fitOpts);
+    const predicted = predictRisks(testAthlete.acwrValues, coef);
+    const labels = testAthlete.labels;
+
+    const ci = bootstrapCI(predicted, labels, {
+      iterations: bootstrapIterations,
+      seed: bootstrapSeed + i,
+    });
+
+    results.push({
+      name: testAthlete.name || `Athlete ${i + 1}`,
+      coef,
+      predicted,
+      actual: labels,
+      auc: ci.auc.point,
+      aucCI: ci.auc,
+      brier: ci.brier.point,
+      brierCI: ci.brier,
+      baselineBrier: baseRateBrier(labels),
+      beatsBaseline: ci.brier.point < baseRateBrier(labels),
+      nEvents: ci.nEvents,
+      nSamples: ci.nSamples,
+      lowConfidence: ci.lowConfidence,
+      trainAthleteCount: trainAthletes.length,
+    });
+  }
+
+  return results;
 }
 
 /**
@@ -331,33 +474,43 @@ export function evaluateModel(acwrValues, injuryLabels, thresholds = [0.1, 0.2, 
 }
 
 /**
- * Held-out evaluation: fit logistic regression on the first
- * `trainFraction` of the data, then evaluate all metrics out-of-sample
- * on the remaining held-out portion. Also computes the base-rate
- * baseline Brier score for comparison.
+ * Temporal held-out evaluation: fit logistic regression on the first
+ * `trainFraction` of chronologically ordered data (earliest days), then
+ * evaluate all metrics out-of-sample on the strictly future held-out
+ * portion. Includes deterministic bootstrap 95% confidence intervals
+ * and a low-confidence flag for small event counts or wide intervals.
  *
- * @param {number[]} acwrValues
- * @param {number[]} injuryLabels
+ * @param {number[]} acwrValues - ACWR values in chronological order
+ * @param {number[]} injuryLabels - binary labels in chronological order
  * @param {object} [opts]
  * @param {number[]} [opts.thresholds=[0.1, 0.2, 0.3]]
  * @param {number} [opts.trainFraction=0.6]
  * @param {object} [opts.fitOpts] - options passed to fitLogisticRegression
- * @returns {object} evaluation metrics including fitted coefficients,
- *   held-out metrics, and base-rate baseline Brier
+ * @param {number} [opts.bootstrapIterations=1000]
+ * @param {number} [opts.bootstrapSeed=42]
+ * @returns {object} evaluation metrics with bootstrap CIs
  */
 export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
-  const { thresholds = [0.1, 0.2, 0.3], trainFraction = 0.6, fitOpts = {} } = opts;
+  const {
+    thresholds = [0.1, 0.2, 0.3],
+    trainFraction = 0.6,
+    fitOpts = {},
+    bootstrapIterations = 1000,
+    bootstrapSeed = 42,
+  } = opts;
 
-  const { trainX, trainY, testX, testY } = trainTestSplit(acwrValues, injuryLabels, trainFraction);
+  const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(acwrValues, injuryLabels, trainFraction);
 
-  // Fit on training data only
+  // Fit on training data only (earliest days, zero future leakage)
   const coef = fitLogisticRegression(trainX, trainY, fitOpts);
 
-  // Evaluate out-of-sample on held-out test data
+  // Evaluate out-of-sample on strictly future held-out test data
   const predicted = predictRisks(testX, coef);
-  const brier = brierScore(predicted, testY);
+  const ci = bootstrapCI(predicted, testY, {
+    iterations: bootstrapIterations,
+    seed: bootstrapSeed,
+  });
   const baselineBrier = baseRateBrier(testY);
-  const auc = rocAUC(predicted, testY);
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const prAtThresholds = thresholds.map((t) => ({
@@ -369,14 +522,20 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     coef,
     predicted,
     actual: testY,
-    brier,
+    brier: ci.brier.point,
+    brierCI: ci.brier,
     baselineBrier,
-    beatsBaseline: brier < baselineBrier,
-    auc,
+    beatsBaseline: ci.brier.point < baselineBrier,
+    auc: ci.auc.point,
+    aucCI: ci.auc,
+    nEvents: ci.nEvents,
+    nSamples: ci.nSamples,
+    lowConfidence: ci.lowConfidence,
     curve,
     bins,
     prAtThresholds,
-    trainSize: trainX.length,
-    testSize: testX.length,
+    trainSize,
+    testSize,
+    splitType: 'temporal',
   };
 }

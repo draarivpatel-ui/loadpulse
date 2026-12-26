@@ -2,14 +2,26 @@
  * Deterministic Synthetic Multi-Sport Season Datasets
  *
  * Four realistic 16-week (112-day) season datasets with daily load,
- * ACWR-derived injury labels, and sport-specific load patterns.
- * Uses a seeded PRNG (mulberry32) for full determinism.
+ * injury labels generated from a confounder-rich physiological hazard
+ * model, and sport-specific load patterns. Uses a seeded PRNG
+ * (mulberry32) for full determinism.
+ *
+ * Injury labels are NOT generated from the same [1, x, x^2] logistic
+ * form the validation model fits. The true hazard incorporates
+ * non-quadratic ACWR threshold effects, 14-day cumulative fatigue,
+ * weekly training monotony, and seeded sleep/recovery variability,
+ * breaking circular validation. A 7-day warm-up period precedes
+ * baseline injury risk.
+ *
+ * These are reproducible synthetic benchmark seasons for demonstration.
+ * They differ from real team medical logs in that real injuries depend
+ * on contact events, prior injury history, biomechanics, and other
+ * factors not modeled here. Coaches are invited to upload real CSVs.
  *
  * Pure deterministic JS. Zero external dependencies.
  */
 
 import { ewmaACWR } from './ewma.js';
-import { injuryRisk } from './injury-risk.js';
 
 /**
  * Mulberry32 seeded PRNG. Returns a function producing floats in [0, 1).
@@ -116,21 +128,93 @@ export function generateSeason(profile, days = 112) {
   // Compute EWMA ACWR for injury label generation
   const acwrSeries = ewmaACWR(loads);
 
-  // Generate injury labels: probabilistic based on ACWR risk.
-  // Uses a steep U-shaped risk curve so the logistic regression has a
-  // clear signal to learn from. Extreme ACWR values (very high or very
-  // low) produce high injury probability; mid-range ACWR is protective.
-  // risk = sigmoid(-3.0 + 10.0 * (acwr - 1.0)^2) * injuryPropensity
+  // Generate injury labels with realistic physiological confounders.
+  // This BREAKS the [1, x, x^2] circularity: the true hazard model below
+  // uses a non-quadratic threshold function plus multi-day cumulative
+  // fatigue, weekly monotony, and seeded sleep/recovery variability.
+  // The logistic model being validated only sees same-day ACWR, so it
+  // cannot perfectly recover the generating process. This mirrors real
+  // team medical logs where injury risk depends on factors beyond a
+  // single ACWR value.
+  //
+  // Hazard components:
+  //   1. ACWR threshold hazard: piecewise hinge (NOT quadratic)
+  //      - Below 0.8: linear ramp as ACWR drops (undertraining risk)
+  //      - 0.8 to 1.3: near-zero baseline (sweet spot is protective)
+  //      - Above 1.3: exponential ramp (overtraining risk accelerates)
+  //   2. Cumulative fatigue: 14-day EWMA of normalized daily load,
+  //      a different timescale from the 7:28 ACWR windows
+  //   3. Monotony: within-week coefficient of variation of load
+  //      (Foster 1998 training monotony)
+  //   4. Sleep/recovery variability: seeded daily random factor
+  //      simulating variable recovery quality between sessions
+  //   5. 7-day warm-up: baseline risk applies after day 7, not day 28
   const injuries = [];
   const injuryRng = mulberry32(profile.seed + 999);
-  const labelCoef = { b0: -3.0, b1: 0, b2: 10.0 };
+  const sleepRng = mulberry32(profile.seed + 7777);
+
+  // Precompute 14-day cumulative fatigue EWMA (different from ACWR windows)
+  const fatigueLambda = 2 / (14 + 1);
+  const fatigueEWMA = [];
+  const meanLoad = loads.reduce((a, b) => a + b, 0) / loads.length;
   for (let d = 0; d < days; d++) {
-    const acwr = acwrSeries[d];
-    if (acwr === null || d < 28) {
+    const normLoad = loads[d] / (meanLoad || 1);
+    fatigueEWMA.push(d === 0 ? normLoad : fatigueLambda * normLoad + (1 - fatigueLambda) * fatigueEWMA[d - 1]);
+  }
+
+  // Precompute weekly monotony (CV of load within each 7-day block)
+  const weeklyMonotony = [];
+  for (let d = 0; d < days; d++) {
+    const weekStart = Math.floor(d / 7) * 7;
+    const weekLoads = loads.slice(weekStart, Math.min(weekStart + 7, days));
+    const wMean = weekLoads.reduce((a, b) => a + b, 0) / weekLoads.length;
+    const wVar = weekLoads.reduce((s, l) => s + (l - wMean) * (l - wMean), 0) / weekLoads.length;
+    weeklyMonotony.push(wMean > 0 ? Math.sqrt(wVar) / wMean : 0);
+  }
+
+  const WARMUP_DAYS = 7;
+
+  for (let d = 0; d < days; d++) {
+    if (d < WARMUP_DAYS) {
       injuries.push(0);
       continue;
     }
-    const risk = Math.min(0.95, injuryRisk(acwr, labelCoef) * profile.injuryPropensity);
+
+    const acwr = acwrSeries[d];
+    const effectiveAcwr = acwr === null ? 1.0 : acwr;
+
+    // Component 1: Non-quadratic piecewise threshold hazard
+    let thresholdHazard = 0;
+    if (effectiveAcwr < 0.8) {
+      // Undertraining: linear ramp as ACWR drops below 0.8
+      thresholdHazard = 0.30 * (0.8 - effectiveAcwr) / 0.8;
+    } else if (effectiveAcwr > 1.3) {
+      // Overtraining: exponential ramp above 1.3 (accelerating danger)
+      const excess = effectiveAcwr - 1.3;
+      thresholdHazard = 0.15 * Math.exp(2.5 * excess) - 0.15;
+    }
+    // Sweet spot (0.8-1.3): thresholdHazard stays near zero
+
+    // Component 2: Cumulative fatigue effect (14-day EWMA, centered at 1.0)
+    const fatigueEffect = 0.20 * Math.max(0, fatigueEWMA[d] - 1.2);
+
+    // Component 3: Monotony effect (high within-week variance elevates risk)
+    const monotonyEffect = 0.15 * Math.max(0, weeklyMonotony[d] - 0.5);
+
+    // Component 4: Sleep/recovery variability (seeded daily factor)
+    // Simulates nights of poor sleep or inadequate recovery between sessions
+    const sleepFactor = 0.5 + sleepRng(); // range [0.5, 1.5)
+    const recoveryMultiplier = sleepFactor < 0.8 ? 1.5 : sleepFactor > 1.2 ? 0.7 : 1.0;
+
+    // Baseline hazard after warm-up (non-zero risk even in sweet spot)
+    const baselineHazard = 0.08;
+
+    // Combine components multiplicatively with propensity
+    const rawRisk = (baselineHazard + thresholdHazard + fatigueEffect + monotonyEffect)
+      * recoveryMultiplier
+      * profile.injuryPropensity;
+
+    const risk = Math.min(0.95, Math.max(0, rawRisk));
     injuries.push(injuryRng() < risk ? 1 : 0);
   }
 

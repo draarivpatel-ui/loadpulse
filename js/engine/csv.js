@@ -1,14 +1,33 @@
 /**
  * CSV Parser and Formatter
  * Handles athlete workload log CSVs with edge-case handling.
+ * Supports both raw load values and session RPE (sRPE) input mode
+ * where load = duration_min * rpe (Foster et al. 2001).
  * Pure deterministic JS. Zero external dependencies.
  */
+
+/**
+ * Find a header key case-insensitively from a list of candidate names.
+ * @param {string[]} headers
+ * @param {string[]} candidates
+ * @returns {string|undefined}
+ */
+function findHeader(headers, candidates) {
+  for (const c of candidates) {
+    const found = headers.find((h) => h.toLowerCase() === c.toLowerCase());
+    if (found) return found;
+  }
+  return undefined;
+}
 
 /**
  * Parse a CSV string into an array of objects.
  * Handles quoted fields, embedded commas, embedded newlines, and escaped quotes.
  *
- * Expected columns: date, load, (optional) injury, (optional) notes
+ * Expected columns (two modes):
+ *   Raw load mode:  date, load, (optional) injury, (optional) notes
+ *   sRPE mode:      date, duration_min (or duration), rpe, (optional) injury, (optional) notes
+ *                   load is computed as duration_min * rpe (Foster sRPE method)
  *
  * @param {string} text - raw CSV text
  * @returns {{headers: string[], rows: object[], errors: string[]}}
@@ -82,8 +101,11 @@ export function parseCSV(text) {
       const val = j < fields.length ? fields[j].trim() : '';
       row[key] = val;
     }
-    // Validate: must have at least a parseable load value
-    const loadKey = headers.find((h) => h.toLowerCase() === 'load');
+    // Validate: must have either a parseable load value OR valid sRPE columns
+    const loadKey = findHeader(headers, ['load']);
+    const durationKey = findHeader(headers, ['duration_min', 'duration', 'duration_minutes', 'minutes']);
+    const rpeKey = findHeader(headers, ['rpe', 'session_rpe', 'srpe']);
+
     if (loadKey) {
       const lv = parseFloat(row[loadKey]);
       if (Number.isNaN(lv)) {
@@ -91,6 +113,19 @@ export function parseCSV(text) {
         hasError = true;
       } else {
         row[loadKey] = lv;
+      }
+    } else if (durationKey && rpeKey) {
+      // sRPE mode: compute load = duration * rpe (Foster method)
+      const dur = parseFloat(row[durationKey]);
+      const rpe = parseFloat(row[rpeKey]);
+      if (Number.isNaN(dur)) {
+        errors.push(`Row ${i + 1}: invalid duration value "${row[durationKey]}"`);
+        hasError = true;
+      } else if (Number.isNaN(rpe)) {
+        errors.push(`Row ${i + 1}: invalid rpe value "${row[rpeKey]}"`);
+        hasError = true;
+      } else {
+        row._computedLoad = dur * rpe;
       }
     }
     if (!hasError) rows.push(row);
@@ -101,7 +136,9 @@ export function parseCSV(text) {
 
 /**
  * Convert parsed CSV rows into a load array and optional injury labels.
- * Expects rows with 'date' and 'load' columns, optionally 'injury'.
+ * Expects rows with 'date' and either 'load' or sRPE columns
+ * (duration_min/duration + rpe). When sRPE columns are present,
+ * load = duration_min * rpe (Foster session RPE method).
  *
  * @param {object[]} rows - parsed rows from parseCSV
  * @returns {{loads: number[], injuries: number[], dates: string[]}}
@@ -114,8 +151,18 @@ export function rowsToLoadSeries(rows) {
     const loadKey = Object.keys(row).find((k) => k.toLowerCase() === 'load');
     const injuryKey = Object.keys(row).find((k) => k.toLowerCase() === 'injury');
     const dateKey = Object.keys(row).find((k) => k.toLowerCase() === 'date');
-    if (!loadKey) continue;
-    loads.push(typeof row[loadKey] === 'number' ? row[loadKey] : parseFloat(row[loadKey]) || 0);
+
+    let loadValue;
+    if (loadKey) {
+      loadValue = typeof row[loadKey] === 'number' ? row[loadKey] : parseFloat(row[loadKey]) || 0;
+    } else if (row._computedLoad !== undefined) {
+      // sRPE mode: load was computed during parse as duration * rpe
+      loadValue = row._computedLoad;
+    } else {
+      continue;
+    }
+
+    loads.push(loadValue);
     if (injuryKey) {
       const iv = String(row[injuryKey]).trim().toLowerCase();
       injuries.push(iv === '1' || iv === 'true' || iv === 'yes' ? 1 : 0);

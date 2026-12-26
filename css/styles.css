@@ -605,6 +605,88 @@ body {
   .optimizer-plan { grid-template-columns: 1fr 1fr; }
 }
 
+/* ---------- Warning badges ---------- */
+.warning-badge {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin: 2px 4px 2px 0;
+}
+.warning-badge.low-confidence {
+  background: var(--caution-subtle);
+  color: var(--caution);
+  border: 1px solid var(--caution);
+}
+.warning-badge.close-call {
+  background: var(--danger-subtle);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+.warning-banner {
+  margin-bottom: 16px;
+  padding: 8px 0;
+}
+
+/* ---------- Stat section headers ---------- */
+.stat-section-header {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin: 20px 0 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.stat-section-header:first-child {
+  margin-top: 0;
+}
+
+/* ---------- Comparison table ---------- */
+.comparison-table-container {
+  overflow-x: auto;
+}
+.comparison-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+.comparison-table th {
+  background: var(--bg-subtle);
+  font-weight: 700;
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 2px solid var(--border-strong);
+  white-space: nowrap;
+  position: sticky;
+  top: 0;
+}
+.comparison-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.comparison-table tr:hover td {
+  background: var(--bg-subtle);
+}
+.comparison-sport {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+.action-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.action-badge.sweet { background: var(--sweet-subtle); color: var(--sweet); }
+.action-badge.caution { background: var(--caution-subtle); color: var(--caution); }
+.action-badge.danger { background: var(--danger-subtle); color: var(--danger); }
+.action-badge.low { background: var(--low-subtle); color: var(--low); }
+
 /* ---------- Print ---------- */
 @media print {
   .site-header, .tab-bar, .site-footer, .modal, .btn { display: none !important; }

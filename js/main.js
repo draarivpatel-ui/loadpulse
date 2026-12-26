@@ -11,7 +11,7 @@ import {
   evaluateModel, evaluateModelHeldOut, injuryRisk,
   fitLogisticRegression, trainTestSplit, predictRisks,
   brierScore, rocAUC, rocCurve, calibrationBins, precisionRecallAtThreshold,
-  baseRateBrier,
+  baseRateBrier, bootstrapCI, loaoCrossValidate,
 } from './engine/injury-risk.js';
 import { getAllDatasets, getDataset, SPORT_PROFILES } from './engine/datasets.js';
 import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
@@ -37,6 +37,7 @@ const state = {
   optimizerLoads: [],
   currentTab: 'overview',
   pooledCoef: null,
+  loaoResults: null,
 };
 
 /* ============================================================
@@ -67,8 +68,10 @@ function statCard(label, value, detail = '', valueClass = '') {
    ============================================================ */
 
 /**
- * Fit a pooled logistic regression on the first 60% of ALL datasets'
- * seasonal history (multi-athlete training pool). Returns fitted coefficients.
+ * Fit a pooled logistic regression on the first 60% (chronological) of
+ * ALL datasets' seasonal history. Uses temporal split: earliest 60% of
+ * days for training, strictly future 40% held out for evaluation.
+ * Returns fitted coefficients.
  */
 function fitPooledModel(datasets) {
   const allTrainX = [];
@@ -88,15 +91,36 @@ function fitPooledModel(datasets) {
 }
 
 /**
- * Evaluate the pooled model on a single dataset's held-out final 40%.
+ * Compute Leave-One-Athlete-Out Cross-Validation results across all datasets.
+ * For each athlete, trains on the other 3 athletes and evaluates on the
+ * completely unseen 4th athlete. Returns per-athlete metrics with CIs.
+ */
+function computeLOAOResults(datasets) {
+  const athleteData = datasets.map((ds) => {
+    const ewma = ewmaACWR(ds.loads);
+    return {
+      name: ds.name,
+      acwrValues: ewma.map((v) => (v === null ? 1.0 : v)),
+      labels: ds.injuries,
+    };
+  });
+  return loaoCrossValidate(athleteData, {
+    fitOpts: { learningRate: 0.5, iterations: 3000, l2: 0.001 },
+    bootstrapIterations: 1000,
+    bootstrapSeed: 42,
+  });
+}
+
+/**
+ * Evaluate the pooled model on a single dataset's temporal held-out
+ * final 40% (strictly future days, zero leakage). Includes bootstrap CIs.
  */
 function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
   const acwrFilled = ewma.map((v) => (v === null ? 1.0 : v));
-  const { testX, testY } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
+  const { testX, testY, trainSize, testSize } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
   const predicted = predictRisks(testX, coef);
-  const brier = brierScore(predicted, testY);
+  const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
   const baselineBrier = baseRateBrier(testY);
-  const auc = rocAUC(predicted, testY);
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const prAtThresholds = thresholds.map((t) => ({
@@ -109,15 +133,21 @@ function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
     predicted,
     actual: testY,
     fullPredicted,
-    brier,
+    brier: ci.brier.point,
+    brierCI: ci.brier,
     baselineBrier,
-    beatsBaseline: brier < baselineBrier,
-    auc,
+    beatsBaseline: ci.brier.point < baselineBrier,
+    auc: ci.auc.point,
+    aucCI: ci.auc,
+    nEvents: ci.nEvents,
+    nSamples: ci.nSamples,
+    lowConfidence: ci.lowConfidence,
     curve,
     bins,
     prAtThresholds,
-    trainSize: Math.floor(acwrFilled.length * 0.6),
-    testSize: testX.length,
+    trainSize,
+    testSize,
+    splitType: 'temporal',
   };
 }
 
@@ -133,7 +163,7 @@ function computeAnalysis(dataset, pooledCoef) {
     : evaluateModelHeldOut(
         ewma.map((v) => (v === null ? 1.0 : v)),
         injuries,
-        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6 }
+        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, bootstrapIterations: 1000, bootstrapSeed: 42 }
       );
   return { ewma, coupled, uncoupled, bias, banister: ban, riskEval, dates, loads, injuries };
 }
@@ -217,6 +247,84 @@ function renderOverview() {
   ].join('');
 
   renderRiskMatrix($('risk-matrix'), athletes);
+  renderComparisonTable();
+}
+
+/**
+ * Render the side-by-side multi-athlete comparison table (P1-1).
+ * Shows all athletes with their key metrics side by side.
+ */
+function renderComparisonTable() {
+  const container = $('comparison-table');
+  if (!container) return;
+
+  const rows = state.datasets.map((ds) => {
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef));
+    const lastIdx = ds.loads.length - 1;
+    const currentACWR = a.ewma[lastIdx];
+    const currentUncoupled = a.uncoupled[lastIdx];
+    const bias = a.bias[lastIdx];
+    const zone = acwrZone(currentACWR);
+    const risk = a.riskEval;
+    const loao = state.loaoResults ? state.loaoResults.find((r) => r.name === ds.name) : null;
+
+    // Forecast risk with CI (using pooled model on full series)
+    const forecastRisk = risk.fullPredicted ? risk.fullPredicted[lastIdx] : null;
+
+    // Recommended action based on zone
+    let action = 'Maintain';
+    let actionClass = 'sweet';
+    if (zone === 'danger') { action = 'Taper Now'; actionClass = 'danger'; }
+    else if (zone === 'caution') { action = 'Reduce Load'; actionClass = 'caution'; }
+    else if (zone === 'low') { action = 'Build Load'; actionClass = 'low'; }
+
+    return {
+      name: ds.name,
+      sport: ds.sport,
+      currentACWR,
+      currentUncoupled,
+      bias,
+      zone,
+      forecastRisk,
+      temporalAUC: risk.auc,
+      temporalAUCCI: risk.aucCI,
+      loaoAUC: loao ? loao.auc : null,
+      loaoAUCCI: loao ? loao.aucCI : null,
+      action,
+      actionClass,
+      lowConfidence: risk.lowConfidence || (loao && loao.lowConfidence),
+    };
+  });
+
+  const header = `
+    <tr>
+      <th>Athlete</th>
+      <th>EWMA ACWR</th>
+      <th>Uncoupled ACWR</th>
+      <th>Bias</th>
+      <th>Forecast Risk</th>
+      <th>Temporal AUC (95% CI)</th>
+      <th>LOAO AUC (95% CI)</th>
+      <th>Action</th>
+    </tr>`;
+
+  const body = rows.map((r) => `
+    <tr>
+      <td><strong>${r.name}</strong><br><span class="comparison-sport">${r.sport}</span></td>
+      <td>${fmt(r.currentACWR)} ${zoneBadge(r.zone)}</td>
+      <td>${fmt(r.currentUncoupled)}</td>
+      <td>${fmt(r.bias, 3)}</td>
+      <td>${r.forecastRisk !== null ? fmt(r.forecastRisk, 3) : 'N/A'}</td>
+      <td>${fmtCI(r.temporalAUC, r.temporalAUCCI, 3)}</td>
+      <td>${r.loaoAUC !== null ? fmtCI(r.loaoAUC, r.loaoAUCCI, 3) : 'N/A'}</td>
+      <td><span class="action-badge ${r.actionClass}">${r.action}</span>${r.lowConfidence ? ' <span class="warning-badge low-confidence">Low Conf</span>' : ''}</td>
+    </tr>`).join('');
+
+  container.innerHTML = `
+    <table class="comparison-table">
+      <thead>${header}</thead>
+      <tbody>${body}</tbody>
+    </table>`;
 }
 
 /* ============================================================
@@ -327,6 +435,23 @@ function renderFitnessPanel() {
    Injury Risk panel
    ============================================================ */
 
+/**
+ * Format a metric with its 95% bootstrap CI for display.
+ * Example: "0.82 (95% CI: 0.71 to 0.91)"
+ */
+function fmtCI(point, ci, decimals = 2) {
+  if (!ci) return fmt(point, decimals);
+  return `${fmt(point, decimals)} (95% CI: ${fmt(ci.low, decimals)} to ${fmt(ci.high, decimals)})`;
+}
+
+/**
+ * Render a low-confidence warning badge if applicable.
+ */
+function lowConfidenceBadge(lowConfidence, nEvents) {
+  if (!lowConfidence) return '';
+  return `<span class="warning-badge low-confidence">Low Confidence: ${nEvents} injury events, wide CI</span>`;
+}
+
 function renderRiskPanel() {
   const analysis = getActiveAnalysis();
   const ds = state.activeDataset;
@@ -334,6 +459,11 @@ function renderRiskPanel() {
 
   const { riskEval, ewma, injuries, dates } = analysis;
   const threshold = parseFloat($('risk-threshold').value);
+
+  // Find LOAO result for this athlete
+  const loaoResult = state.loaoResults
+    ? state.loaoResults.find((r) => r.name === ds.name)
+    : null;
 
   renderROCChart($('roc-chart'), {
     fpr: riskEval.curve.fpr,
@@ -364,20 +494,39 @@ function renderRiskPanel() {
     }));
   renderRiskZoneChart($('risk-zone-chart'), { zones });
 
-  // Stats
+  // Stats: Temporal Held-Out Validation
   const pr = riskEval.prAtThresholds.find((p) => p.threshold === threshold) || riskEval.prAtThresholds[1];
-  const totalInjuries = injuries.reduce((a, b) => a + b, 0);
   const baselineBrier = riskEval.baselineBrier ?? 0;
   const beatsBaseline = riskEval.beatsBaseline ?? (riskEval.brier < baselineBrier);
 
-  $('risk-stats').innerHTML = [
-    statCard('Brier Score', fmt(riskEval.brier, 4), `baseline: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
-    statCard('Baseline Brier', fmt(baselineBrier, 4), 'base-rate reference', ''),
-    statCard('ROC-AUC', fmt(riskEval.auc, 4), '0.5 = random, 1.0 = perfect', riskEval.auc > 0.8 ? 'sweet' : riskEval.auc > 0.7 ? 'caution' : 'danger'),
+  const temporalCards = [
+    statCard('Temporal AUC', fmtCI(riskEval.auc, riskEval.aucCI, 4), `train days 0-${riskEval.trainSize - 1}, test days ${riskEval.trainSize}-${riskEval.trainSize + riskEval.testSize - 1}`, riskEval.auc > 0.8 ? 'sweet' : riskEval.auc > 0.7 ? 'caution' : 'danger'),
+    statCard('Temporal Brier', fmtCI(riskEval.brier, riskEval.brierCI, 4), `baseline: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
     statCard('Precision @ ' + threshold.toFixed(2), fmt(pr.precision, 3), `${pr.tp} TP / ${pr.fp} FP`, pr.precision > 0.3 ? 'sweet' : 'caution'),
     statCard('Recall @ ' + threshold.toFixed(2), fmt(pr.recall, 3), `${pr.tp} TP / ${pr.fn} FN`, pr.recall > 0.3 ? 'sweet' : 'caution'),
-    statCard('F1 @ ' + threshold.toFixed(2), fmt(pr.f1, 3), 'harmonic mean', pr.f1 > 0.3 ? 'sweet' : 'caution'),
-  ].join('');
+  ];
+
+  // LOAO-CV cards
+  let loaoCards = [];
+  if (loaoResult) {
+    loaoCards = [
+      statCard('LOAO AUC', fmtCI(loaoResult.auc, loaoResult.aucCI, 4), `trained on ${loaoResult.trainAthleteCount} other athletes, tested on unseen athlete`, loaoResult.auc > 0.8 ? 'sweet' : loaoResult.auc > 0.7 ? 'caution' : 'danger'),
+      statCard('LOAO Brier', fmtCI(loaoResult.brier, loaoResult.brierCI, 4), `baseline: ${fmt(loaoResult.baselineBrier, 4)}`, loaoResult.beatsBaseline ? 'sweet' : 'danger'),
+    ];
+  }
+
+  const warningBadges = [
+    lowConfidenceBadge(riskEval.lowConfidence, riskEval.nEvents),
+    loaoResult ? lowConfidenceBadge(loaoResult.lowConfidence, loaoResult.nEvents) : '',
+  ].filter(Boolean).join('');
+
+  $('risk-stats').innerHTML =
+    (warningBadges ? `<div class="warning-banner">${warningBadges}</div>` : '') +
+    `<h3 class="stat-section-header">Temporal Held-Out Validation (within-season forecasting)</h3>` +
+    `<div class="stat-grid">${temporalCards.join('')}</div>` +
+    (loaoCards.length > 0
+      ? `<h3 class="stat-section-header">Leave-One-Athlete-Out Cross-Validation (cross-athlete generalization)</h3><div class="stat-grid">${loaoCards.join('')}</div>`
+      : '');
 }
 
 /* ============================================================
@@ -480,9 +629,25 @@ function autoSuggestTaper() {
   renderOptimizerPlan();
   updateOptimizerProjection();
 
+  // Close-call warning: check if alternative target zones produce
+  // overlapping projected ACWR uncertainty bounds. When they do, the
+  // optimal choice is ambiguous and the coach should exercise judgment.
+  const altResult = suggestTaper(loads, {
+    days: 7,
+    targetMax: SWEET_SPOT_MAX + 0.1,
+    targetMin: SWEET_SPOT_MIN - 0.1,
+  });
+  const primaryFinal = result.finalACWR;
+  const altFinal = altResult.finalACWR;
+  const closeCall = primaryFinal !== null && altFinal !== null && Math.abs(primaryFinal - altFinal) < 0.15;
+
   const statusEl = $('optimizer-status');
   statusEl.className = `optimizer-status ${acwrZone(result.currentACWR)}`;
-  statusEl.innerHTML = `${result.message}<br>Projected Day 7 ACWR: <strong>${fmt(result.finalACWR)}</strong> ${zoneBadge(acwrZone(result.finalACWR))} &middot; Fitness preserved: <strong>${result.fitnessPreserved ? 'Yes' : 'No'}</strong> (${fmt(result.currentFitness, 0)} &rarr; ${fmt(result.projectedFitness, 0)})`;
+  let html = `${result.message}<br>Projected Day 7 ACWR: <strong>${fmt(result.finalACWR)}</strong> ${zoneBadge(acwrZone(result.finalACWR))} &middot; Fitness preserved: <strong>${result.fitnessPreserved ? 'Yes' : 'No'}</strong> (${fmt(result.currentFitness, 0)} &rarr; ${fmt(result.projectedFitness, 0)})`;
+  if (closeCall) {
+    html += `<br><span class="warning-badge close-call">Close-Call Warning: alternative taper targets project overlapping ACWR ranges (${fmt(primaryFinal)} vs ${fmt(altFinal)}). Final decision requires coach judgment.</span>`;
+  }
+  statusEl.innerHTML = html;
 }
 
 function resetOptimizer() {
@@ -555,6 +720,13 @@ function handleCSVUpload(file) {
       else state.datasets.push(custom);
       state.activeDataset = custom;
       delete state.analyses['custom-upload'];
+      // Recompute pooled model and LOAO results with the new dataset included
+      state.pooledCoef = fitPooledModel(state.datasets);
+      state.loaoResults = computeLOAOResults(state.datasets);
+      for (const ds of state.datasets) {
+        delete state.analyses[ds.id];
+        state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef);
+      }
       populateAthleteSelects();
       setActiveDataset('custom-upload');
       statusEl.className = 'upload-status success';
@@ -630,8 +802,11 @@ function init() {
   state.datasets = getAllDatasets();
   state.activeDataset = state.datasets[0];
 
-  // Fit pooled logistic regression on first 60% of all athletes' data
+  // Fit pooled logistic regression on first 60% (chronological) of all athletes' data
   state.pooledCoef = fitPooledModel(state.datasets);
+
+  // Compute Leave-One-Athlete-Out Cross-Validation results
+  state.loaoResults = computeLOAOResults(state.datasets);
 
   // Pre-compute analyses using the pooled model
   for (const ds of state.datasets) {

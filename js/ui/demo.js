@@ -32,13 +32,11 @@ const DEMO_STEPS = [
   {
     title: 'Injury-Risk Model Validation',
     body: `<p>A <strong>logistic regression</strong> maps ACWR to injury probability with a U-shaped risk curve: both under-training (ACWR &lt; 0.8) and over-training (ACWR &gt; 1.5) elevate risk.</p>
-           <p>LoadPulse validates the model with:</p>
-           <p>&bull; <strong>Brier score</strong>: mean squared error of probabilistic predictions.<br>
-              &bull; <strong>ROC-AUC</strong>: discrimination ability across all thresholds.<br>
-              &bull; <strong>Precision/Recall</strong> at configurable alert thresholds (0.10, 0.20, 0.30).<br>
-              &bull; <strong>Calibration bins</strong>: predicted vs observed frequency across 10 bins.<br>
-              &bull; <strong>Held-out evaluation</strong>: fitted on first 60% of season, tested on final 40%.</p>
-           <p>Four deterministic synthetic seasons (basketball, soccer, track, baseball) provide the test data. The basketball guard ends the season in the red zone (ACWR above 1.5) for a live danger-zone demo.</p>`,
+           <p>LoadPulse validates the model with <strong>two complementary strategies</strong>:</p>
+           <p>&bull; <strong>Temporal Held-Out</strong>: trains on the earliest 60% of days, tests on the strictly future 40%. Zero future leakage, matching time-ordered validation best practices.<br>
+              &bull; <strong>Leave-One-Athlete-Out CV</strong>: trains on 3 athletes, tests on the completely unseen 4th. Tests true cross-athlete generalization.</p>
+           <p>Both report <strong>95% bootstrap confidence intervals</strong> for AUC and Brier score, with automatic <strong>low-confidence warnings</strong> when injury events are few or intervals are wide.</p>
+           <p>Four deterministic synthetic benchmark seasons (basketball, soccer, track, baseball) use a confounder-rich hazard model with cumulative fatigue, monotony, and sleep variability. The basketball guard ends the season in the red zone (ACWR above 1.5) for a live danger-zone demo.</p>`,
     action: { label: 'Open Injury Risk', tab: 'risk' },
   },
   {
