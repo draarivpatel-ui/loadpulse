@@ -31,12 +31,11 @@ const DEMO_STEPS = [
   },
   {
     title: 'Injury-Risk Model Validation',
-    body: `<p>A <strong>logistic regression</strong> maps ACWR to injury probability with a U-shaped risk curve: both under-training (ACWR &lt; 0.8) and over-training (ACWR &gt; 1.5) elevate risk.</p>
-           <p>LoadPulse validates the model with <strong>two complementary strategies</strong>:</p>
-           <p>&bull; <strong>Temporal Held-Out</strong>: trains on the earliest 60% of days, tests on the strictly future 40%. Zero future leakage, matching time-ordered validation best practices.<br>
-              &bull; <strong>Leave-One-Athlete-Out CV</strong>: trains on 3 athletes, tests on the completely unseen 4th. Tests true cross-athlete generalization.</p>
-           <p>Both report <strong>95% bootstrap confidence intervals</strong> for AUC and Brier score, with automatic <strong>low-confidence warnings</strong> when injury events are few or intervals are wide.</p>
-           <p>Four deterministic synthetic benchmark seasons (basketball, soccer, track, baseball) use a confounder-rich hazard model with cumulative fatigue, monotony, and sleep variability. The basketball guard ends the season in the red zone (ACWR above 1.5) for a live danger-zone demo.</p>`,
+    body: `<p>LoadPulse compares <strong>two logistic injury-risk models</strong> side by side, operationalizing Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance:</p>
+           <p>&bull; <strong>ACWR-Only Baseline</strong>: <code>[1, acwr-1, (acwr-1)^2]</code>.<br>
+              &bull; <strong>Multi-Feature Workload Model</strong>: strictly causal <code>[1, acwr-1, (acwr-1)^2, causalFatigue14-1, max(0, causalMonotony7-1.5)]</code> using causal 14-day fatigue and Foster (1998) training monotony (mean / SD).</p>
+           <p>Both are validated with <strong>Temporal Held-Out</strong> (train days 0-66, test days 67-111) and <strong>Leave-One-Athlete-Out CV</strong> (train on 3 athletes, test on the unseen 4th), reporting exact unmanipulated AUC, Brier score, and 95% bootstrap CIs with low-confidence warnings.</p>
+           <p>Synthetic seasons are a reproducible demonstration benchmark with unobserved sleep/recovery noise and non-quadratic thresholds; real-world predictive validity requires uploading real team medical CSVs.</p>`,
     action: { label: 'Open Injury Risk', tab: 'risk' },
   },
   {
@@ -48,9 +47,9 @@ const DEMO_STEPS = [
   },
   {
     title: 'Your Data, Your Export',
-    body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or download the template to get started.</p>
+    body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or sRPE mode (<code>date,duration_min,rpe,injury,notes</code>, where load = duration &times; RPE per Foster's method), or download the 35-day template to get started.</p>
            <p>Export the full analysis as <strong>CSV</strong> or <strong>JSON</strong> for offline review. The service worker caches every asset, so LoadPulse works fully offline after the first visit.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 300+ deterministic unit tests.</p>`,
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 400+ deterministic unit tests.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];

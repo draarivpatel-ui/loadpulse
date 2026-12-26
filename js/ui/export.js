@@ -33,7 +33,7 @@ export function downloadFile(content, filename, mimeType) {
  */
 export function buildReport(dataset, analysis) {
   const { dates, loads, injuries } = dataset;
-  const { ewma: ewmaArr, coupled, uncoupled, banister: ban, riskEval } = analysis;
+  const { ewma: ewmaArr, coupled, uncoupled, banister: ban, riskEval, multiRiskEval } = analysis;
 
   const rows = dates.map((date, i) => ({
     date,
@@ -46,6 +46,7 @@ export function buildReport(dataset, analysis) {
     fatigue: ban.fatigue[i].toFixed(2),
     readiness: ban.readiness[i].toFixed(2),
     injury_risk: riskEval ? (riskEval.fullPredicted ? riskEval.fullPredicted[i].toFixed(4) : riskEval.predicted[i]?.toFixed(4) ?? '') : '',
+    multi_feature_risk: multiRiskEval ? (multiRiskEval.fullPredicted ? multiRiskEval.fullPredicted[i].toFixed(4) : multiRiskEval.predicted[i]?.toFixed(4) ?? '') : '',
   }));
 
   return {
@@ -66,6 +67,8 @@ export function buildReport(dataset, analysis) {
       total_injuries: injuries.reduce((a, b) => a + b, 0),
       brier_score: riskEval ? riskEval.brier : null,
       roc_auc: riskEval ? riskEval.auc : null,
+      multi_feature_brier_score: multiRiskEval ? multiRiskEval.brier : null,
+      multi_feature_roc_auc: multiRiskEval ? multiRiskEval.auc : null,
     },
     daily: rows,
   };
@@ -79,7 +82,8 @@ export function exportCSV(report) {
   const csv = toCSV(report.daily);
   const header = `# LoadPulse Report: ${report.meta.athlete} (${report.meta.sport})\n` +
     `# Generated: ${report.meta.generated}\n` +
-    `# Brier: ${report.summary.brier_score?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.roc_auc?.toFixed(4) ?? 'N/A'}\n`;
+    `# ACWR-Only Brier: ${report.summary.brier_score?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.roc_auc?.toFixed(4) ?? 'N/A'}\n` +
+    `# Multi-Feature Brier: ${report.summary.multi_feature_brier_score?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.multi_feature_roc_auc?.toFixed(4) ?? 'N/A'}\n`;
   downloadFile(header + csv, `loadpulse-${report.meta.athlete.toLowerCase().replace(/\s+/g, '-')}.csv`, 'text/csv');
 }
 

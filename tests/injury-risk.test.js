@@ -6,7 +6,12 @@ import {
   fitLogisticRegression, trainTestSplit, baseRateBrier, predictRisks,
   acwrFeatures, evaluateModelHeldOut, bootstrapCI, loaoCrossValidate,
   mulberry32,
+  multiFeatures, buildMultiFeatureMatrix, multiFeatureRisk,
+  predictMultiFeatureRisks, fitMultiFeatureLogistic,
+  evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
 } from '../js/engine/injury-risk.js';
+import { ewmaACWR } from '../js/engine/ewma.js';
+import { computeFatigueSeries, computeMonotonySeries, getDataset } from '../js/engine/datasets.js';
 
 describe('sigmoid()', () => {
   test('sigmoid(0) = 0.5', () => {
@@ -891,6 +896,28 @@ describe('bootstrapCI()', () => {
     assert.ok(Math.abs(result.auc.point - rocAUC(predictions, labels)) < 1e-15);
     assert.ok(Math.abs(result.brier.point - brierScore(predictions, labels)) < 1e-15);
   });
+
+  test('skips single-class bootstrap resamples instead of pushing artificial 0.5 into AUC CI', () => {
+    // 19 negatives at 0.1 and 1 positive at 0.9: ~36% of resamples draw 0 positives.
+    // Every valid two-class resample has AUC = 1.0, so skipping single-class resamples
+    // keeps auc.low = 1.0 and auc.high = 1.0 instead of biasing auc.low down to 0.5.
+    const predictions = [...Array(19).fill(0.1), 0.9];
+    const labels = [...Array(19).fill(0), 1];
+    const result = bootstrapCI(predictions, labels, { iterations: 500, seed: 42 });
+    assert.equal(result.auc.point, 1.0);
+    assert.equal(result.auc.low, 1.0);
+    assert.equal(result.auc.high, 1.0);
+  });
+
+  test('falls back gracefully to point AUC when all resamples are single-class', () => {
+    const predictions = [0.1, 0.2, 0.3, 0.4, 0.5];
+    const labels = [0, 0, 0, 0, 0];
+    const result = bootstrapCI(predictions, labels, { iterations: 200, seed: 42 });
+    assert.equal(result.auc.point, 0.5);
+    assert.equal(result.auc.low, 0.5);
+    assert.equal(result.auc.high, 0.5);
+    assert.equal(result.lowConfidence, true);
+  });
 });
 
 describe('loaoCrossValidate()', () => {
@@ -1006,6 +1033,222 @@ describe('mulberry32() (in injury-risk.js)', () => {
     for (let i = 0; i < 1000; i++) {
       const v = rng();
       assert.ok(v >= 0 && v < 1);
+    }
+  });
+});
+
+describe('multiFeatures() and buildMultiFeatureMatrix()', () => {
+  test('returns [1, acwr-1, (acwr-1)^2, fatigue14-1, max(0, monotony7-1.5)]', () => {
+    const f = multiFeatures(1.5, 1.3, 2.5);
+    assert.equal(f.length, 5);
+    assert.equal(f[0], 1);
+    assert.ok(Math.abs(f[1] - 0.5) < 1e-15);
+    assert.ok(Math.abs(f[2] - 0.25) < 1e-15);
+    assert.ok(Math.abs(f[3] - 0.3) < 1e-15);
+    assert.ok(Math.abs(f[4] - 1.0) < 1e-15);
+  });
+
+  test('monotony hinge clamps values <= 1.5 to 0', () => {
+    assert.equal(multiFeatures(1.0, 1.0, 1.5)[4], 0);
+    assert.equal(multiFeatures(1.0, 1.0, 0.8)[4], 0);
+    assert.equal(multiFeatures(1.0, 1.0, 0)[4], 0);
+  });
+
+  test('buildMultiFeatureMatrix substitutes 1.0 for null ACWR and preserves length', () => {
+    const mat = buildMultiFeatureMatrix([null, 1.2], [1.0, 1.1], [0, 2.0]);
+    assert.equal(mat.length, 2);
+    assert.deepEqual(mat[0], [1, 0, 0, 0, 0]);
+    assert.equal(mat[1].length, 5);
+    assert.ok(Math.abs(mat[1][4] - 0.5) < 1e-15);
+  });
+
+  test('end-to-end causal check: changing load at day t+1 never alters feature matrix row t', () => {
+    const ds = getDataset('soccer-mid');
+    const baseMat = buildMultiFeatureMatrix(
+      ewmaACWR(ds.loads),
+      computeFatigueSeries(ds.loads),
+      computeMonotonySeries(ds.loads)
+    );
+    const t = 66;
+    const perturbedLoads = ds.loads.slice();
+    perturbedLoads[t + 1] = 99999;
+    const perturbedMat = buildMultiFeatureMatrix(
+      ewmaACWR(perturbedLoads),
+      computeFatigueSeries(perturbedLoads),
+      computeMonotonySeries(perturbedLoads)
+    );
+    for (let d = 0; d <= t; d++) {
+      assert.deepEqual(perturbedMat[d], baseMat[d], `future load at day ${t + 1} leaked into feature row ${d}`);
+    }
+  });
+});
+
+describe('multiFeatureRisk() and fitMultiFeatureLogistic()', () => {
+  test('zero weights give probability 0.5', () => {
+    const f = multiFeatures(1.4, 1.2, 2.2);
+    assert.equal(multiFeatureRisk(f, [0, 0, 0, 0, 0]), 0.5);
+  });
+
+  test('empty input returns 5 zero weights', () => {
+    assert.deepEqual(fitMultiFeatureLogistic([], []), [0, 0, 0, 0, 0]);
+  });
+
+  test('is deterministic: same input yields identical weights', () => {
+    const X = [
+      multiFeatures(0.9, 0.9, 1.2),
+      multiFeatures(1.0, 1.0, 1.4),
+      multiFeatures(1.5, 1.4, 2.5),
+      multiFeatures(1.7, 1.6, 3.0),
+    ];
+    const y = [0, 0, 1, 1];
+    const w1 = fitMultiFeatureLogistic(X, y);
+    const w2 = fitMultiFeatureLogistic(X, y);
+    assert.deepEqual(w1, w2);
+  });
+
+  test('L2 regularization shrinks non-intercept weights toward zero', () => {
+    const X = [
+      multiFeatures(0.8, 0.8, 1.0),
+      multiFeatures(1.0, 1.0, 1.5),
+      multiFeatures(1.4, 1.3, 2.2),
+      multiFeatures(1.8, 1.7, 3.0),
+    ];
+    const y = [0, 0, 1, 1];
+    const wNoReg = fitMultiFeatureLogistic(X, y, { l2: 0 });
+    const wHighReg = fitMultiFeatureLogistic(X, y, { l2: 1.0 });
+    const normNoReg = wNoReg.slice(1).reduce((s, v) => s + Math.abs(v), 0);
+    const normHighReg = wHighReg.slice(1).reduce((s, v) => s + Math.abs(v), 0);
+    assert.ok(normHighReg < normNoReg, 'L2 regularization should shrink non-intercept weights');
+  });
+
+  test('learns fatigue and monotony signal even when ACWR is constant', () => {
+    const X = [];
+    const y = [];
+    for (let i = 0; i < 40; i++) {
+      const high = i % 2 === 1;
+      X.push(multiFeatures(1.0, high ? 1.6 : 0.8, high ? 3.5 : 1.1));
+      y.push(high ? 1 : 0);
+    }
+    const w = fitMultiFeatureLogistic(X, y, { learningRate: 0.1, iterations: 2000, l2: 0.01 });
+    assert.ok(w[3] > 0, `fatigue weight ${w[3]} should be positive`);
+    assert.ok(w[4] > 0, `monotony weight ${w[4]} should be positive`);
+    const preds = predictMultiFeatureRisks(X, w);
+    assert.equal(rocAUC(preds, y), 1.0);
+  });
+});
+
+describe('evaluateMultiFeatureHeldOut()', () => {
+  const buildSeries = (n) => {
+    const X = [];
+    const y = [];
+    for (let i = 0; i < n; i++) {
+      const phase = Math.sin((i / (n - 1)) * 6 * Math.PI);
+      const acwr = 1.1 + 0.4 * phase;
+      const fat = 1.0 + 0.5 * phase;
+      const mon = 1.5 + 1.5 * Math.max(0, phase);
+      X.push(multiFeatures(acwr, fat, mon));
+      y.push(phase > 0.3 ? 1 : 0);
+    }
+    return { X, y };
+  };
+
+  test('returns all expected fields and modelType=multi-feature', () => {
+    const { X, y } = buildSeries(60);
+    const res = evaluateMultiFeatureHeldOut(X, y);
+    for (const key of [
+      'weights', 'predicted', 'actual', 'brier', 'brierCI', 'baselineBrier',
+      'beatsBaseline', 'auc', 'aucCI', 'nEvents', 'nSamples', 'lowConfidence',
+      'curve', 'bins', 'prAtThresholds', 'trainSize', 'testSize', 'splitType', 'modelType',
+    ]) {
+      assert.ok(key in res, `missing key ${key}`);
+    }
+    assert.equal(res.splitType, 'temporal');
+    assert.equal(res.modelType, 'multi-feature');
+    assert.equal(res.weights.length, 5);
+    assert.equal(res.trainSize + res.testSize, 60);
+    assert.equal(res.predicted.length, res.testSize);
+  });
+
+  test('strictly fits on training split only (perturbing test labels never changes weights)', () => {
+    const { X, y } = buildSeries(100);
+    const r1 = evaluateMultiFeatureHeldOut(X, y, { trainFraction: 0.6 });
+    const yFlipped = y.slice();
+    for (let i = 60; i < 100; i++) {
+      yFlipped[i] = 1 - yFlipped[i];
+    }
+    const r2 = evaluateMultiFeatureHeldOut(X, yFlipped, { trainFraction: 0.6 });
+    assert.deepEqual(r1.weights, r2.weights, 'test labels must never influence fitted weights');
+  });
+
+  test('is deterministic', () => {
+    const { X, y } = buildSeries(60);
+    const r1 = evaluateMultiFeatureHeldOut(X, y);
+    const r2 = evaluateMultiFeatureHeldOut(X, y);
+    assert.equal(r1.auc, r2.auc);
+    assert.equal(r1.brier, r2.brier);
+    assert.deepEqual(r1.weights, r2.weights);
+  });
+});
+
+describe('loaoCrossValidateMultiFeature()', () => {
+  const makeMultiAthlete = (name, offset) => {
+    const featureMatrix = [];
+    const labels = [];
+    for (let i = 0; i < 50; i++) {
+      const t = i / 49;
+      const acwr = 0.7 + t * 0.9 + offset;
+      const fat = 0.8 + t * 0.8;
+      const mon = 1.2 + t * 2.0;
+      featureMatrix.push(multiFeatures(acwr, fat, mon));
+      labels.push(t > 0.6 ? 1 : 0);
+    }
+    return { name, featureMatrix, labels };
+  };
+
+  test('returns one result per athlete with trainAthleteCount = n - 1', () => {
+    const athletes = [
+      makeMultiAthlete('A', 0.0),
+      makeMultiAthlete('B', 0.05),
+      makeMultiAthlete('C', -0.05),
+      makeMultiAthlete('D', 0.02),
+    ];
+    const results = loaoCrossValidateMultiFeature(athletes);
+    assert.equal(results.length, 4);
+    for (const r of results) {
+      assert.equal(r.trainAthleteCount, 3);
+      assert.equal(r.modelType, 'multi-feature');
+      assert.equal(r.weights.length, 5);
+      assert.ok('aucCI' in r && 'brierCI' in r && 'baselineBrier' in r);
+    }
+  });
+
+  test('zero leakage across athletes: flipping held-out athlete labels never alters its fold weights', () => {
+    const athletes = [
+      makeMultiAthlete('A', 0.0),
+      makeMultiAthlete('B', 0.05),
+      makeMultiAthlete('C', -0.05),
+      makeMultiAthlete('D', 0.02),
+    ];
+    const r1 = loaoCrossValidateMultiFeature(athletes);
+    const flipped = athletes.map((a, idx) =>
+      idx === 0 ? { ...a, labels: a.labels.map((l) => 1 - l) } : a
+    );
+    const r2 = loaoCrossValidateMultiFeature(flipped);
+    assert.deepEqual(r1[0].weights, r2[0].weights, 'held-out athlete labels must not affect its fold weights');
+  });
+
+  test('is deterministic', () => {
+    const athletes = [
+      makeMultiAthlete('A', 0.0),
+      makeMultiAthlete('B', 0.05),
+      makeMultiAthlete('C', -0.05),
+    ];
+    const r1 = loaoCrossValidateMultiFeature(athletes);
+    const r2 = loaoCrossValidateMultiFeature(athletes);
+    for (let i = 0; i < r1.length; i++) {
+      assert.equal(r1[i].auc, r2[i].auc);
+      assert.equal(r1[i].brier, r2[i].brier);
+      assert.deepEqual(r1[i].weights, r2[i].weights);
     }
   });
 });

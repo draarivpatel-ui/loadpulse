@@ -12,10 +12,15 @@ import {
   fitLogisticRegression, trainTestSplit, predictRisks,
   brierScore, rocAUC, rocCurve, calibrationBins, precisionRecallAtThreshold,
   baseRateBrier, bootstrapCI, loaoCrossValidate,
+  buildMultiFeatureMatrix, fitMultiFeatureLogistic, predictMultiFeatureRisks,
+  evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
 } from './engine/injury-risk.js';
-import { getAllDatasets, getDataset, SPORT_PROFILES } from './engine/datasets.js';
+import {
+  getAllDatasets, getDataset, SPORT_PROFILES,
+  computeFatigueSeries, computeMonotonySeries,
+} from './engine/datasets.js';
 import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
-import { suggestTaper, validatePlan, projectACWR, SWEET_SPOT_MIN, SWEET_SPOT_MAX } from './engine/optimizer.js';
+import { suggestTaper, validatePlan, projectACWR, evaluateCloseCall, SWEET_SPOT_MIN, SWEET_SPOT_MAX } from './engine/optimizer.js';
 import {
   renderACWRChart, renderFitnessFatigueChart, renderROCChart,
   renderCalibrationChart, renderRiskMatrix, renderRiskZoneChart,
@@ -38,7 +43,12 @@ const state = {
   currentTab: 'overview',
   pooledCoef: null,
   loaoResults: null,
+  pooledMultiWeights: null,
+  loaoMultiResults: null,
 };
+
+const ACWR_FIT_OPTS = { learningRate: 0.5, iterations: 3000, l2: 0.001 };
+const MULTI_FIT_OPTS = { learningRate: 0.1, iterations: 3000, l2: 0.01 };
 
 /* ============================================================
    Helpers
@@ -83,17 +93,33 @@ function fitPooledModel(datasets) {
     allTrainX.push(...trainX);
     allTrainY.push(...trainY);
   }
-  return fitLogisticRegression(allTrainX, allTrainY, {
-    learningRate: 0.5,
-    iterations: 3000,
-    l2: 0.001,
-  });
+  return fitLogisticRegression(allTrainX, allTrainY, ACWR_FIT_OPTS);
 }
 
 /**
- * Compute Leave-One-Athlete-Out Cross-Validation results across all datasets.
- * For each athlete, trains on the other 3 athletes and evaluates on the
- * completely unseen 4th athlete. Returns per-athlete metrics with CIs.
+ * Fit a pooled Multi-Feature Workload logistic model strictly on the
+ * earliest 60% of chronological days (days 0-66) across all athletes.
+ * Uses only strictly causal observable load features:
+ * [1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]
+ */
+function fitPooledMultiModel(datasets) {
+  const allTrainX = [];
+  const allTrainY = [];
+  for (const ds of datasets) {
+    const ewma = ewmaACWR(ds.loads);
+    const fat = computeFatigueSeries(ds.loads);
+    const mon = computeMonotonySeries(ds.loads);
+    const mat = buildMultiFeatureMatrix(ewma, fat, mon);
+    const { trainX, trainY } = trainTestSplit(mat, ds.injuries, 0.6);
+    allTrainX.push(...trainX);
+    allTrainY.push(...trainY);
+  }
+  return fitMultiFeatureLogistic(allTrainX, allTrainY, MULTI_FIT_OPTS);
+}
+
+/**
+ * Compute Leave-One-Athlete-Out Cross-Validation results across all datasets
+ * for the ACWR-Only Baseline.
  */
 function computeLOAOResults(datasets) {
   const athleteData = datasets.map((ds) => {
@@ -105,15 +131,37 @@ function computeLOAOResults(datasets) {
     };
   });
   return loaoCrossValidate(athleteData, {
-    fitOpts: { learningRate: 0.5, iterations: 3000, l2: 0.001 },
+    fitOpts: ACWR_FIT_OPTS,
     bootstrapIterations: 1000,
     bootstrapSeed: 42,
   });
 }
 
 /**
- * Evaluate the pooled model on a single dataset's temporal held-out
- * final 40% (strictly future days, zero leakage). Includes bootstrap CIs.
+ * Compute Leave-One-Athlete-Out Cross-Validation results across all datasets
+ * for the Multi-Feature Workload Logistic Model.
+ */
+function computeLOAOMultiResults(datasets) {
+  const athleteData = datasets.map((ds) => {
+    const ewma = ewmaACWR(ds.loads);
+    const fat = computeFatigueSeries(ds.loads);
+    const mon = computeMonotonySeries(ds.loads);
+    return {
+      name: ds.name,
+      featureMatrix: buildMultiFeatureMatrix(ewma, fat, mon),
+      labels: ds.injuries,
+    };
+  });
+  return loaoCrossValidateMultiFeature(athleteData, {
+    fitOpts: MULTI_FIT_OPTS,
+    bootstrapIterations: 1000,
+    bootstrapSeed: 42,
+  });
+}
+
+/**
+ * Evaluate the pooled ACWR-Only Baseline on a single dataset's temporal
+ * held-out final 40% (strictly future days, zero leakage).
  */
 function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
   const acwrFilled = ewma.map((v) => (v === null ? 1.0 : v));
@@ -148,16 +196,60 @@ function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
     trainSize,
     testSize,
     splitType: 'temporal',
+    modelType: 'acwr-only',
   };
 }
 
-function computeAnalysis(dataset, pooledCoef) {
+/**
+ * Evaluate the pooled Multi-Feature Workload Logistic Model on a single
+ * dataset's temporal held-out final 40% (strictly future days, zero leakage).
+ */
+function evaluateMultiHeldOut(ds, featureMatrix, weights, thresholds = [0.1, 0.2, 0.3]) {
+  const { testX, testY, trainSize, testSize } = trainTestSplit(featureMatrix, ds.injuries, 0.6);
+  const predicted = predictMultiFeatureRisks(testX, weights);
+  const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
+  const baselineBrier = baseRateBrier(testY);
+  const curve = rocCurve(predicted, testY);
+  const bins = calibrationBins(predicted, testY, 10);
+  const prAtThresholds = thresholds.map((t) => ({
+    threshold: t,
+    ...precisionRecallAtThreshold(predicted, testY, t),
+  }));
+  const fullPredicted = predictMultiFeatureRisks(featureMatrix, weights);
+  return {
+    weights,
+    predicted,
+    actual: testY,
+    fullPredicted,
+    brier: ci.brier.point,
+    brierCI: ci.brier,
+    baselineBrier,
+    beatsBaseline: ci.brier.point < baselineBrier,
+    auc: ci.auc.point,
+    aucCI: ci.auc,
+    nEvents: ci.nEvents,
+    nSamples: ci.nSamples,
+    lowConfidence: ci.lowConfidence,
+    curve,
+    bins,
+    prAtThresholds,
+    trainSize,
+    testSize,
+    splitType: 'temporal',
+    modelType: 'multi-feature',
+  };
+}
+
+function computeAnalysis(dataset, pooledCoef, pooledMultiWeights) {
   const { loads, injuries, dates } = dataset;
   const ewma = ewmaACWR(loads);
   const coupled = coupledACWR(loads);
   const uncoupled = uncoupledACWR(loads);
   const bias = couplingBias(loads);
   const ban = banister(loads);
+  const fatigue14 = computeFatigueSeries(loads);
+  const monotony7 = computeMonotonySeries(loads);
+  const featureMatrix = buildMultiFeatureMatrix(ewma, fatigue14, monotony7);
   const riskEval = pooledCoef
     ? evaluateHeldOut(dataset, ewma, pooledCoef)
     : evaluateModelHeldOut(
@@ -165,14 +257,24 @@ function computeAnalysis(dataset, pooledCoef) {
         injuries,
         { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, bootstrapIterations: 1000, bootstrapSeed: 42 }
       );
-  return { ewma, coupled, uncoupled, bias, banister: ban, riskEval, dates, loads, injuries };
+  const multiRiskEval = pooledMultiWeights
+    ? evaluateMultiHeldOut(dataset, featureMatrix, pooledMultiWeights)
+    : evaluateMultiFeatureHeldOut(
+        featureMatrix,
+        injuries,
+        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, fitOpts: MULTI_FIT_OPTS, bootstrapIterations: 1000, bootstrapSeed: 42 }
+      );
+  return {
+    ewma, coupled, uncoupled, bias, banister: ban,
+    fatigue14, monotony7, riskEval, multiRiskEval, dates, loads, injuries,
+  };
 }
 
 function getActiveAnalysis() {
   const ds = state.activeDataset;
   if (!ds) return null;
   if (!state.analyses[ds.id]) {
-    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef);
+    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights);
   }
   return state.analyses[ds.id];
 }
@@ -216,7 +318,7 @@ function renderOverview() {
   if (!statsEl) return;
 
   const athletes = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef));
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights));
     const lastIdx = ds.loads.length - 1;
     const acwr = a.ewma[lastIdx];
     const zone = acwrZone(acwr);
@@ -259,19 +361,17 @@ function renderComparisonTable() {
   if (!container) return;
 
   const rows = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef));
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights));
     const lastIdx = ds.loads.length - 1;
     const currentACWR = a.ewma[lastIdx];
     const currentUncoupled = a.uncoupled[lastIdx];
     const bias = a.bias[lastIdx];
     const zone = acwrZone(currentACWR);
     const risk = a.riskEval;
+    const multiRisk = a.multiRiskEval;
     const loao = state.loaoResults ? state.loaoResults.find((r) => r.name === ds.name) : null;
+    const loaoMulti = state.loaoMultiResults ? state.loaoMultiResults.find((r) => r.name === ds.name) : null;
 
-    // Forecast risk with CI (using pooled model on full series)
-    const forecastRisk = risk.fullPredicted ? risk.fullPredicted[lastIdx] : null;
-
-    // Recommended action based on zone
     let action = 'Maintain';
     let actionClass = 'sweet';
     if (zone === 'danger') { action = 'Taper Now'; actionClass = 'danger'; }
@@ -285,14 +385,23 @@ function renderComparisonTable() {
       currentUncoupled,
       bias,
       zone,
-      forecastRisk,
       temporalAUC: risk.auc,
       temporalAUCCI: risk.aucCI,
+      temporalBrier: risk.brier,
+      temporalBaseBrier: risk.baselineBrier,
+      multiTemporalAUC: multiRisk.auc,
+      multiTemporalAUCCI: multiRisk.aucCI,
+      multiTemporalBrier: multiRisk.brier,
       loaoAUC: loao ? loao.auc : null,
       loaoAUCCI: loao ? loao.aucCI : null,
+      loaoBrier: loao ? loao.brier : null,
+      loaoBaseBrier: loao ? loao.baselineBrier : null,
+      loaoMultiAUC: loaoMulti ? loaoMulti.auc : null,
+      loaoMultiAUCCI: loaoMulti ? loaoMulti.aucCI : null,
+      loaoMultiBrier: loaoMulti ? loaoMulti.brier : null,
       action,
       actionClass,
-      lowConfidence: risk.lowConfidence || (loao && loao.lowConfidence),
+      lowConfidence: risk.lowConfidence || multiRisk.lowConfidence || (loao && loao.lowConfidence) || (loaoMulti && loaoMulti.lowConfidence),
     };
   });
 
@@ -300,11 +409,9 @@ function renderComparisonTable() {
     <tr>
       <th>Athlete</th>
       <th>EWMA ACWR</th>
-      <th>Uncoupled ACWR</th>
       <th>Bias</th>
-      <th>Forecast Risk</th>
-      <th>Temporal AUC (95% CI)</th>
-      <th>LOAO AUC (95% CI)</th>
+      <th>ACWR-Only (AUC 95% CI / Brier)</th>
+      <th>Multi-Feature (AUC 95% CI / Brier)</th>
       <th>Action</th>
     </tr>`;
 
@@ -312,11 +419,9 @@ function renderComparisonTable() {
     <tr>
       <td><strong>${r.name}</strong><br><span class="comparison-sport">${r.sport}</span></td>
       <td>${fmt(r.currentACWR)} ${zoneBadge(r.zone)}</td>
-      <td>${fmt(r.currentUncoupled)}</td>
       <td>${fmt(r.bias, 3)}</td>
-      <td>${r.forecastRisk !== null ? fmt(r.forecastRisk, 3) : 'N/A'}</td>
-      <td>${fmtCI(r.temporalAUC, r.temporalAUCCI, 3)}</td>
-      <td>${r.loaoAUC !== null ? fmtCI(r.loaoAUC, r.loaoAUCCI, 3) : 'N/A'}</td>
+      <td>T: ${fmtCI(r.temporalAUC, r.temporalAUCCI, 3)} &middot; Brier ${fmt(r.temporalBrier, 4)} (base ${fmt(r.temporalBaseBrier, 4)})<br>L: ${r.loaoAUC !== null ? `${fmtCI(r.loaoAUC, r.loaoAUCCI, 3)} &middot; Brier ${fmt(r.loaoBrier, 4)} (base ${fmt(r.loaoBaseBrier, 4)})` : 'N/A'}</td>
+      <td>T: ${fmtCI(r.multiTemporalAUC, r.multiTemporalAUCCI, 3)} &middot; Brier ${fmt(r.multiTemporalBrier, 4)} (base ${fmt(r.temporalBaseBrier, 4)})<br>L: ${r.loaoMultiAUC !== null ? `${fmtCI(r.loaoMultiAUC, r.loaoMultiAUCCI, 3)} &middot; Brier ${fmt(r.loaoMultiBrier, 4)} (base ${fmt(r.loaoBaseBrier, 4)})` : 'N/A'}</td>
       <td><span class="action-badge ${r.actionClass}">${r.action}</span>${r.lowConfidence ? ' <span class="warning-badge low-confidence">Low Conf</span>' : ''}</td>
     </tr>`).join('');
 
@@ -324,7 +429,8 @@ function renderComparisonTable() {
     <table class="comparison-table">
       <thead>${header}</thead>
       <tbody>${body}</tbody>
-    </table>`;
+    </table>
+    <p class="card-sub" style="margin-top:8px;margin-bottom:0">T = Temporal Held-Out (train days 0-66, test days 67-111). L = Leave-One-Athlete-Out CV (train 3 athletes, test unseen 4th).</p>`;
 }
 
 /* ============================================================
@@ -457,21 +563,88 @@ function renderRiskPanel() {
   const ds = state.activeDataset;
   if (!analysis || !ds) return;
 
-  const { riskEval, ewma, injuries, dates } = analysis;
+  const { riskEval, multiRiskEval, ewma, injuries } = analysis;
   const threshold = parseFloat($('risk-threshold').value);
+  const modelMode = $('risk-model') ? $('risk-model').value : 'acwr';
+  const activeEval = modelMode === 'multi' ? multiRiskEval : riskEval;
+  const activeLabel = modelMode === 'multi' ? 'Multi-Feature Workload' : 'ACWR-Only Baseline';
 
-  // Find LOAO result for this athlete
   const loaoResult = state.loaoResults
     ? state.loaoResults.find((r) => r.name === ds.name)
     : null;
+  const loaoMultiResult = state.loaoMultiResults
+    ? state.loaoMultiResults.find((r) => r.name === ds.name)
+    : null;
+  const activeLoao = modelMode === 'multi' ? loaoMultiResult : loaoResult;
+
+  // Update chart titles to reflect selected model
+  const rocTitle = $('roc-chart-title');
+  if (rocTitle) rocTitle.textContent = `ROC Curve (${activeLabel})`;
+  const calTitle = $('cal-chart-title');
+  if (calTitle) calTitle.textContent = `Calibration Plot (${activeLabel})`;
 
   renderROCChart($('roc-chart'), {
-    fpr: riskEval.curve.fpr,
-    tpr: riskEval.curve.tpr,
-    auc: riskEval.auc,
+    fpr: activeEval.curve.fpr,
+    tpr: activeEval.curve.tpr,
+    auc: activeEval.auc,
   });
 
-  renderCalibrationChart($('calibration-chart'), { bins: riskEval.bins });
+  renderCalibrationChart($('calibration-chart'), { bins: activeEval.bins });
+
+  // Render side-by-side ACWR-Only vs Multi-Feature comparison table for this athlete
+  const compEl = $('model-comparison-table');
+  if (compEl) {
+    const tableRows = [
+      {
+        split: `Temporal Held-Out (days ${riskEval.trainSize}-${riskEval.trainSize + riskEval.testSize - 1})`,
+        model: 'ACWR-Only Baseline',
+        evalObj: riskEval,
+      },
+      {
+        split: `Temporal Held-Out (days ${multiRiskEval.trainSize}-${multiRiskEval.trainSize + multiRiskEval.testSize - 1})`,
+        model: 'Multi-Feature Workload',
+        evalObj: multiRiskEval,
+      },
+    ];
+    if (loaoResult) {
+      tableRows.push({
+        split: `LOAO-CV (${loaoResult.trainAthleteCount} train athletes)`,
+        model: 'ACWR-Only Baseline',
+        evalObj: loaoResult,
+      });
+    }
+    if (loaoMultiResult) {
+      tableRows.push({
+        split: `LOAO-CV (${loaoMultiResult.trainAthleteCount} train athletes)`,
+        model: 'Multi-Feature Workload',
+        evalObj: loaoMultiResult,
+      });
+    }
+    compEl.innerHTML = `
+      <table class="comparison-table">
+        <thead>
+          <tr>
+            <th>Validation Split</th>
+            <th>Model</th>
+            <th>AUC (95% CI)</th>
+            <th>Brier (95% CI)</th>
+            <th>Baseline Brier</th>
+            <th>Events</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tableRows.map((row) => `
+            <tr>
+              <td>${row.split}</td>
+              <td><strong>${row.model}</strong></td>
+              <td>${fmtCI(row.evalObj.auc, row.evalObj.aucCI, 4)}</td>
+              <td>${fmtCI(row.evalObj.brier, row.evalObj.brierCI, 4)}</td>
+              <td>${fmt(row.evalObj.baselineBrier, 4)}</td>
+              <td>${row.evalObj.nEvents}/${row.evalObj.nSamples}${row.evalObj.lowConfidence ? ' <span class="warning-badge low-confidence">Low Conf</span>' : ''}</td>
+            </tr>`).join('')}
+        </tbody>
+      </table>`;
+  }
 
   // Risk by zone
   const zoneData = { low: { count: 0, injuries: 0 }, sweet: { count: 0, injuries: 0 }, caution: { count: 0, injuries: 0 }, danger: { count: 0, injuries: 0 } };
@@ -494,38 +667,37 @@ function renderRiskPanel() {
     }));
   renderRiskZoneChart($('risk-zone-chart'), { zones });
 
-  // Stats: Temporal Held-Out Validation
-  const pr = riskEval.prAtThresholds.find((p) => p.threshold === threshold) || riskEval.prAtThresholds[1];
-  const baselineBrier = riskEval.baselineBrier ?? 0;
-  const beatsBaseline = riskEval.beatsBaseline ?? (riskEval.brier < baselineBrier);
+  // Stats for selected model
+  const pr = activeEval.prAtThresholds.find((p) => p.threshold === threshold) || activeEval.prAtThresholds[1];
+  const baselineBrier = activeEval.baselineBrier ?? 0;
+  const beatsBaseline = activeEval.beatsBaseline ?? (activeEval.brier < baselineBrier);
 
   const temporalCards = [
-    statCard('Temporal AUC', fmtCI(riskEval.auc, riskEval.aucCI, 4), `train days 0-${riskEval.trainSize - 1}, test days ${riskEval.trainSize}-${riskEval.trainSize + riskEval.testSize - 1}`, riskEval.auc > 0.8 ? 'sweet' : riskEval.auc > 0.7 ? 'caution' : 'danger'),
-    statCard('Temporal Brier', fmtCI(riskEval.brier, riskEval.brierCI, 4), `baseline: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
+    statCard('Temporal AUC', fmtCI(activeEval.auc, activeEval.aucCI, 4), `${activeLabel}: train 0-${activeEval.trainSize - 1}, test ${activeEval.trainSize}-${activeEval.trainSize + activeEval.testSize - 1}`, activeEval.auc > 0.8 ? 'sweet' : activeEval.auc > 0.7 ? 'caution' : 'danger'),
+    statCard('Temporal Brier', fmtCI(activeEval.brier, activeEval.brierCI, 4), `baseline: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
     statCard('Precision @ ' + threshold.toFixed(2), fmt(pr.precision, 3), `${pr.tp} TP / ${pr.fp} FP`, pr.precision > 0.3 ? 'sweet' : 'caution'),
     statCard('Recall @ ' + threshold.toFixed(2), fmt(pr.recall, 3), `${pr.tp} TP / ${pr.fn} FN`, pr.recall > 0.3 ? 'sweet' : 'caution'),
   ];
 
-  // LOAO-CV cards
   let loaoCards = [];
-  if (loaoResult) {
+  if (activeLoao) {
     loaoCards = [
-      statCard('LOAO AUC', fmtCI(loaoResult.auc, loaoResult.aucCI, 4), `trained on ${loaoResult.trainAthleteCount} other athletes, tested on unseen athlete`, loaoResult.auc > 0.8 ? 'sweet' : loaoResult.auc > 0.7 ? 'caution' : 'danger'),
-      statCard('LOAO Brier', fmtCI(loaoResult.brier, loaoResult.brierCI, 4), `baseline: ${fmt(loaoResult.baselineBrier, 4)}`, loaoResult.beatsBaseline ? 'sweet' : 'danger'),
+      statCard('LOAO AUC', fmtCI(activeLoao.auc, activeLoao.aucCI, 4), `${activeLabel}: trained on ${activeLoao.trainAthleteCount} other athletes`, activeLoao.auc > 0.8 ? 'sweet' : activeLoao.auc > 0.7 ? 'caution' : 'danger'),
+      statCard('LOAO Brier', fmtCI(activeLoao.brier, activeLoao.brierCI, 4), `baseline: ${fmt(activeLoao.baselineBrier, 4)}`, activeLoao.beatsBaseline ? 'sweet' : 'danger'),
     ];
   }
 
   const warningBadges = [
-    lowConfidenceBadge(riskEval.lowConfidence, riskEval.nEvents),
-    loaoResult ? lowConfidenceBadge(loaoResult.lowConfidence, loaoResult.nEvents) : '',
+    lowConfidenceBadge(activeEval.lowConfidence, activeEval.nEvents),
+    activeLoao ? lowConfidenceBadge(activeLoao.lowConfidence, activeLoao.nEvents) : '',
   ].filter(Boolean).join('');
 
   $('risk-stats').innerHTML =
     (warningBadges ? `<div class="warning-banner">${warningBadges}</div>` : '') +
-    `<h3 class="stat-section-header">Temporal Held-Out Validation (within-season forecasting)</h3>` +
+    `<h3 class="stat-section-header">${activeLabel}: Temporal Held-Out Validation (within-season forecasting)</h3>` +
     `<div class="stat-grid">${temporalCards.join('')}</div>` +
     (loaoCards.length > 0
-      ? `<h3 class="stat-section-header">Leave-One-Athlete-Out Cross-Validation (cross-athlete generalization)</h3><div class="stat-grid">${loaoCards.join('')}</div>`
+      ? `<h3 class="stat-section-header">${activeLabel}: Leave-One-Athlete-Out Cross-Validation (cross-athlete generalization)</h3><div class="stat-grid">${loaoCards.join('')}</div>`
       : '');
 }
 
@@ -629,23 +801,21 @@ function autoSuggestTaper() {
   renderOptimizerPlan();
   updateOptimizerProjection();
 
-  // Close-call warning: check if alternative target zones produce
-  // overlapping projected ACWR uncertainty bounds. When they do, the
-  // optimal choice is ambiguous and the coach should exercise judgment.
-  const altResult = suggestTaper(loads, {
-    days: 7,
-    targetMax: SWEET_SPOT_MAX + 0.1,
-    targetMin: SWEET_SPOT_MIN - 0.1,
+  // Close-call warning: trigger only when current ACWR sits within the
+  // +/-0.05 uncertainty band around the sweet-spot decision thresholds
+  // (0.80 or 1.30), so clearly red-zone and clearly safe athletes do not
+  // receive spurious ambiguity warnings.
+  const closeCallInfo = evaluateCloseCall(result.currentACWR, {
+    targetMin: SWEET_SPOT_MIN,
+    targetMax: SWEET_SPOT_MAX,
   });
-  const primaryFinal = result.finalACWR;
-  const altFinal = altResult.finalACWR;
-  const closeCall = primaryFinal !== null && altFinal !== null && Math.abs(primaryFinal - altFinal) < 0.15;
+  const closeCall = closeCallInfo.closeCall;
 
   const statusEl = $('optimizer-status');
   statusEl.className = `optimizer-status ${acwrZone(result.currentACWR)}`;
   let html = `${result.message}<br>Projected Day 7 ACWR: <strong>${fmt(result.finalACWR)}</strong> ${zoneBadge(acwrZone(result.finalACWR))} &middot; Fitness preserved: <strong>${result.fitnessPreserved ? 'Yes' : 'No'}</strong> (${fmt(result.currentFitness, 0)} &rarr; ${fmt(result.projectedFitness, 0)})`;
   if (closeCall) {
-    html += `<br><span class="warning-badge close-call">Close-Call Warning: alternative taper targets project overlapping ACWR ranges (${fmt(primaryFinal)} vs ${fmt(altFinal)}). Final decision requires coach judgment.</span>`;
+    html += `<br><span class="warning-badge close-call">Close-Call Warning: ${closeCallInfo.reason} Final decision requires coach judgment.</span>`;
   }
   statusEl.innerHTML = html;
 }
@@ -720,12 +890,14 @@ function handleCSVUpload(file) {
       else state.datasets.push(custom);
       state.activeDataset = custom;
       delete state.analyses['custom-upload'];
-      // Recompute pooled model and LOAO results with the new dataset included
+      // Recompute pooled models and LOAO results with the new dataset included
       state.pooledCoef = fitPooledModel(state.datasets);
       state.loaoResults = computeLOAOResults(state.datasets);
+      state.pooledMultiWeights = fitPooledMultiModel(state.datasets);
+      state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
       for (const ds of state.datasets) {
         delete state.analyses[ds.id];
-        state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef);
+        state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights);
       }
       populateAthleteSelects();
       setActiveDataset('custom-upload');
@@ -802,15 +974,17 @@ function init() {
   state.datasets = getAllDatasets();
   state.activeDataset = state.datasets[0];
 
-  // Fit pooled logistic regression on first 60% (chronological) of all athletes' data
+  // Fit pooled logistic models on first 60% (chronological) of all athletes' data
   state.pooledCoef = fitPooledModel(state.datasets);
+  state.pooledMultiWeights = fitPooledMultiModel(state.datasets);
 
-  // Compute Leave-One-Athlete-Out Cross-Validation results
+  // Compute Leave-One-Athlete-Out Cross-Validation results for both models
   state.loaoResults = computeLOAOResults(state.datasets);
+  state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
 
-  // Pre-compute analyses using the pooled model
+  // Pre-compute analyses using both pooled models
   for (const ds of state.datasets) {
-    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef);
+    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights);
   }
 
   // Theme
@@ -831,7 +1005,8 @@ function init() {
   // ACWR method select
   $('acwr-method').addEventListener('change', renderACWRPanel);
 
-  // Risk threshold select
+  // Risk model and threshold selects
+  if ($('risk-model')) $('risk-model').addEventListener('change', renderRiskPanel);
   $('risk-threshold').addEventListener('change', renderRiskPanel);
 
   // Optimizer buttons

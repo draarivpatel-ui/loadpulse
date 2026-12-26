@@ -17,13 +17,17 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
 
 2. **Banister Impulse-Response Model.** Separates training load into Fitness (tau = 42 days, k1 = 1.0) and Fatigue (tau = 7 days, k2 = 2.0). Daily Readiness = 50 + Fitness - Fatigue. Shows the supercompensation curve that peaks after a taper.
 
-3. **Logistic Injury-Risk Model with Dual Validation.** A U-shaped logistic model maps ACWR to injury probability, fitted via deterministic gradient descent with L2 regularization. Two complementary validation strategies report honest generalization metrics side by side:
+3. **Dual Injury-Risk Models with Dual Validation.** Compares two deterministic L2-regularized logistic models side by side:
+   - **ACWR-Only Baseline**: `[1, acwr - 1, (acwr - 1)^2]`.
+   - **Multi-Feature Workload Logistic Model**: strictly causal observable daily-load features `[1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]`, combining EWMA ACWR, causal 14-day cumulative fatigue EWMA (normalized by expanding causal mean over days 0..d, zero future leakage), and causal trailing 7-day Foster (1998) Training Monotony (`mean / SD`).
+   
+   Two complementary validation strategies fit strictly on training splits and report honest out-of-sample metrics side by side:
    - **Temporal Held-Out Validation**: trains on the earliest 60% of days (days 0-66), tests on the strictly future 40% (days 67-111). Zero future leakage, matching time-ordered validation best practices.
    - **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on 3 athletes, tests on the completely unseen 4th. Tests true cross-athlete generalization.
    
-   Both report **95% bootstrap confidence intervals** (1000 seeded iterations) for AUC and Brier score, with automatic **low-confidence warnings** when positive injury events fall below 10 or CI width exceeds 0.25. Additional metrics include precision/recall/F1 at configurable alert thresholds (0.10, 0.20, 0.30), ROC curve, and 10-bin calibration plot. Four deterministic synthetic multi-sport seasons provide reproducible benchmark data generated with a confounder-rich hazard model (non-quadratic ACWR thresholds, 14-day cumulative fatigue, weekly monotony, seeded sleep/recovery variability, 7-day warm-up). Custom CSV upload supports both raw load and sRPE (duration x RPE) input modes.
+   Both report **95% bootstrap confidence intervals** (1000 seeded iterations, skipping single-class AUC resamples to avoid artificial 0.5 bias) for AUC and Brier score, with automatic **low-confidence warnings** when positive injury events fall below 10 or CI width exceeds 0.25. Additional metrics include precision/recall/F1 at configurable alert thresholds (0.10, 0.20, 0.30), ROC curve, and 10-bin calibration plot. Four deterministic synthetic multi-sport seasons provide a reproducible demonstration benchmark whose hazard incorporates non-quadratic ACWR thresholds, causal 14-day cumulative fatigue, causal 7-day Foster (1998) training monotony, seeded sleep/recovery variability, and a 7-day warm-up. Custom CSV upload supports both raw load and sRPE (duration x RPE) input modes.
 
-4. **7-Day Load Taper Planner.** An interactive "What-If Next 7 Days" planner. Adjust any daily load and watch projected ACWR update in real time. Auto-Suggest Taper binary-searches daily loads to steer a red-zone athlete back into the 0.8 to 1.3 sweet spot while preserving at least 85% of current fitness. Daily load changes are capped at 35% day-over-day for smooth, realistic ramps. Every plan is validated against hard danger caps.
+4. **7-Day Load Taper Planner.** An interactive "What-If Next 7 Days" planner. Adjust any daily load and watch projected ACWR update in real time. Auto-Suggest Taper binary-searches daily loads to steer a red-zone athlete back into the 0.8 to 1.3 sweet spot while preserving at least 85% of current fitness. Daily load changes are capped at 35% day-over-day for smooth, realistic ramps, and monotonic load reduction applies while the current projected day remains above the 1.5 danger threshold so red-zone tapers settle inside the sweet spot instead of overshooting into undertraining. Every plan is validated against hard danger caps.
 
 A 6-step guided judge demo walks through every feature, opening on the red-zone basketball guard for immediate danger-zone detection.
 
@@ -37,8 +41,8 @@ A 6-step guided judge demo walks through every feature, opening on the red-zone 
 - **Responsive.** Zero horizontal overflow at 390px (mobile) and 1280px (desktop).
 - **CSV and JSON export.** Download full analysis reports for offline review.
 - **Custom CSV upload.** Drag and drop or file picker. Parses `date,load,injury,notes` format or sRPE mode `date,duration_min,rpe,injury,notes` (load = duration x RPE, Foster method) with full edge-case handling (quoted fields, embedded commas, CRLF, invalid rows). The downloadable template contains 35 days of sample data and passes the upload validator on round-trip.
-- **Side-by-side athlete comparison.** Roster table shows all athletes with current ACWR, coupling bias, forecast risk, temporal AUC with 95% CI, LOAO AUC with 95% CI, and recommended action.
-- **Close-call warnings.** The taper optimizer flags when alternative target schedules project overlapping ACWR ranges, signaling that final decisions require coach judgment.
+- **Side-by-side athlete comparison.** Roster table shows all athletes with current ACWR, coupling bias, ACWR-Only vs. Multi-Feature temporal and LOAO AUC (95% CI) with Brier vs. base-rate Brier, and recommended action.
+- **Close-call warnings.** The taper optimizer flags borderline athletes whose current ACWR sits within +/-0.05 of the 0.80 or 1.30 sweet-spot decision thresholds, signaling that final decisions require coach judgment without firing spuriously on clearly red-zone or clearly safe athletes.
 
 ## Project Structure
 
@@ -96,59 +100,87 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 364 deterministic unit tests (node --test)
+npm test        # Run 405 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 364 tests, 364 passed, 0 failed.**
+**Verified test count: 405 tests, 405 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
 - Coupled vs uncoupled ACWR math and coupling bias direction
 - Banister impulse response and steady-state convergence
-- Logistic regression fitting (gradient descent with L2 regularization)
+- Foster (1998) Training Monotony (`mean / SD` over causal trailing 7-day window: uniform loads -> high monotony, varied hard/easy loads -> low monotony)
+- Causal 14-day fatigue EWMA and strict zero-future-leakage regression tests (perturbing days 67-111 leaves days 0-66 `fatigueEWMA`, `weeklyMonotony`, and injury labels bit-identical)
+- ACWR-only baseline and multi-feature workload logistic regression fitting (L2-regularized gradient descent)
 - Chronological temporal train/test split with zero future leakage
-- Leave-One-Athlete-Out Cross-Validation (LOAO-CV)
-- Deterministic bootstrap 95% confidence intervals with low-confidence flags
+- Leave-One-Athlete-Out Cross-Validation (LOAO-CV) for both models
+- Deterministic bootstrap 95% confidence intervals (skipping single-class AUC resamples) with low-confidence flags
 - Held-out evaluation with base-rate Brier baseline comparison
 - ROC-AUC and Brier score exact values
 - CSV parser edge cases (quoted fields, embedded commas, CRLF, invalid rows)
 - sRPE CSV mode (duration_min x rpe = load, Foster method)
 - CSV template round-trip (35 rows, passes upload validator)
-- Tapering optimizer constraints (floor, cap, target ACWR, fitness preservation, smooth daily ramps)
+- Tapering optimizer constraints (floor, cap, target ACWR, fitness preservation, smooth daily ramps, projected-day danger-zone clamp without overshoot, non-degenerate close-call detection)
 - Synthetic dataset determinism and ending-zone differentiation (red-zone, sweet-spot, undertrained, caution)
 
 ## Validated Model Performance
 
-Exact per-athlete metrics computed from the deterministic engine (seeded, reproducible):
+Exact, unmanipulated per-athlete metrics computed from the deterministic engine (seeded, reproducible) for both the **ACWR-Only Baseline** (`[1, acwr-1, (acwr-1)^2]`) and the **Multi-Feature Workload Logistic Model** (`[1, acwr-1, (acwr-1)^2, causalFatigue14-1, max(0, causalMonotony7-1.5)]`):
 
 ### Temporal Held-Out Validation (train days 0-66, test days 67-111)
 
-| Athlete | AUC (95% CI) | Brier (95% CI) | Baseline Brier | Events |
-|---|---|---|---|---|
-| Varsity Basketball Guard | 0.9144 (0.7941 to 0.9924) | 0.1769 (0.1029 to 0.2597) | 0.1847 | 11/45 |
-| Soccer Midfielder | 0.6341 (0.2558 to 1.0000) | 0.0818 (0.0321 to 0.1480) | 0.0810 | 4/45 |
-| Track 800m Sprinter | 0.4037 (0.1926 to 0.6010) | 0.2014 (0.1158 to 0.3021) | 0.1847 | 11/45 |
-| Baseball Pitcher | 0.5771 (0.3872 to 0.7895) | 0.1800 (0.0985 to 0.2766) | 0.1728 | 10/45 |
-
-Temporal AUC range: **0.4037 to 0.9144**
-
-### Leave-One-Athlete-Out Cross-Validation
+#### ACWR-Only Baseline
 
 | Athlete | AUC (95% CI) | Brier (95% CI) | Baseline Brier | Events |
 |---|---|---|---|---|
-| Varsity Basketball Guard | 0.6414 (0.4693 to 0.7912) | 0.1402 (0.0968 to 0.1908) | 0.1578 | 22/112 |
-| Soccer Midfielder | 0.6292 (0.4167 to 0.8196) | 0.0902 (0.0543 to 0.1305) | 0.0886 | 11/112 |
-| Track 800m Sprinter | 0.4066 (0.2566 to 0.5573) | 0.1592 (0.1069 to 0.2178) | 0.1523 | 21/112 |
-| Baseball Pitcher | 0.5146 (0.3511 to 0.6549) | 0.1281 (0.0834 to 0.1766) | 0.1287 | 17/112 |
+| Varsity Basketball Guard | 0.8456 (0.6875 to 0.9712) | 0.2306 (0.1438 to 0.3160) | 0.2143 | 14/45 |
+| Soccer Midfielder | 0.5950 (0.2700 to 0.8409) | 0.1016 (0.0419 to 0.1761) | 0.0988 | 5/45 |
+| Track 800m Sprinter | 0.6043 (0.4101 to 0.8083) | 0.1898 (0.1159 to 0.2774) | 0.1847 | 11/45 |
+| Baseball Pitcher | 0.4585 (0.2727 to 0.6481) | 0.2359 (0.1465 to 0.3256) | 0.2143 | 14/45 |
 
-LOAO AUC range: **0.4066 to 0.6414**
+ACWR-Only Temporal AUC range: **0.4585 to 0.8456**
 
-Low-confidence warnings are displayed when positive events fall below 10 or CI width exceeds 0.25. These honest metrics reflect the confounder-rich synthetic hazard model: the ACWR-only logistic model cannot capture cumulative fatigue, monotony, or sleep variability, so performance varies by athlete and ending pattern.
+#### Multi-Feature Workload Logistic Model
+
+| Athlete | AUC (95% CI) | Brier (95% CI) | Baseline Brier | Events |
+|---|---|---|---|---|
+| Varsity Basketball Guard | 0.4516 (0.2740 to 0.6544) | 0.2421 (0.1505 to 0.3368) | 0.2143 | 14/45 |
+| Soccer Midfielder | 0.5400 (0.2619 to 0.7622) | 0.1108 (0.0599 to 0.1759) | 0.0988 | 5/45 |
+| Track 800m Sprinter | 0.3369 (0.1457 to 0.5441) | 0.2062 (0.1177 to 0.3084) | 0.1847 | 11/45 |
+| Baseball Pitcher | 0.4816 (0.3081 to 0.6587) | 0.2286 (0.1529 to 0.3140) | 0.2143 | 14/45 |
+
+Multi-Feature Temporal AUC range: **0.3369 to 0.5400**
+
+### Leave-One-Athlete-Out Cross-Validation (train on 3 athletes, test on unseen 4th)
+
+#### ACWR-Only Baseline
+
+| Athlete | AUC (95% CI) | Brier (95% CI) | Baseline Brier | Events |
+|---|---|---|---|---|
+| Varsity Basketball Guard | 0.6547 (0.5155 to 0.7995) | 0.1530 (0.1144 to 0.1968) | 0.1783 | 26/112 |
+| Soccer Midfielder | 0.5523 (0.4066 to 0.7051) | 0.1289 (0.0905 to 0.1685) | 0.1287 | 17/112 |
+| Track 800m Sprinter | 0.3939 (0.2299 to 0.5547) | 0.1434 (0.1000 to 0.1887) | 0.1409 | 19/112 |
+| Baseball Pitcher | 0.5519 (0.4180 to 0.6753) | 0.1801 (0.1297 to 0.2297) | 0.1783 | 26/112 |
+
+ACWR-Only LOAO AUC range: **0.3939 to 0.6547**
+
+#### Multi-Feature Workload Logistic Model
+
+| Athlete | AUC (95% CI) | Brier (95% CI) | Baseline Brier | Events |
+|---|---|---|---|---|
+| Varsity Basketball Guard | 0.6695 (0.5399 to 0.7808) | 0.1740 (0.1306 to 0.2251) | 0.1783 | 26/112 |
+| Soccer Midfielder | 0.7115 (0.6031 to 0.8192) | 0.1274 (0.0915 to 0.1626) | 0.1287 | 17/112 |
+| Track 800m Sprinter | 0.4188 (0.2507 to 0.5880) | 0.1463 (0.0957 to 0.2017) | 0.1409 | 19/112 |
+| Baseball Pitcher | 0.5957 (0.4505 to 0.7159) | 0.1780 (0.1308 to 0.2260) | 0.1783 | 26/112 |
+
+Multi-Feature LOAO AUC range: **0.4188 to 0.7115**
+
+Low-confidence warnings are displayed when positive events fall below 10 or CI width exceeds 0.25. Notice the honest contrast: across full-season cross-athlete generalization (LOAO-CV), adding causal 14-day fatigue and Foster (1998) monotony lifts AUC on all four athletes (e.g., Soccer Midfielder from 0.5523 to 0.7115), yet on the short temporal split (days 0-66 before late-season tournament spikes or shutdowns), the extra parameters overfit early-season monotony/warm-up patterns and underperform the simpler ACWR baseline (including sub-0.50 AUCs and wide CIs). Comparing ACWR-only vs. multi-feature workload directly operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance.
 
 ### Synthetic Data Limitation
 
-The four preset seasons are **reproducible synthetic benchmark data** generated by deterministic seeded algorithms. They differ from real team medical logs in that real injuries depend on contact events, prior injury history, biomechanics, playing surface, and other factors not modeled here. The synthetic hazard model incorporates non-quadratic ACWR thresholds, 14-day cumulative fatigue, weekly training monotony, and seeded sleep/recovery variability to avoid circular validation, but it remains a simplification. Coaches and judges are invited to upload real CSVs (raw load or sRPE format) to test the engine against their own data.
+The four preset seasons are a **reproducible demonstration benchmark** whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds (plus causal 14-day cumulative fatigue and causal trailing 7-day Foster 1998 training monotony), so real-world predictive validity requires uploading real team medical CSVs. Real injuries also depend on contact events, prior injury history, biomechanics, playing surface, and other factors not modeled here. Coaches and judges are invited to upload real CSVs (raw load or sRPE format) to test both models against their own data.
 
 ## Sports Science References
 
@@ -156,12 +188,13 @@ The four preset seasons are **reproducible synthetic benchmark data** generated 
 - Banister, E. W., et al. (1975). "A systems model of training for athletic performance." *Australian Journal of Sports Medicine*. Impulse-response Fitness-Fatigue model.
 - Gabbett, T. J. (2016). "The training-injury prevention paradox." *British Journal of Sports Medicine*. ACWR sweet spot (0.8 to 1.3) and danger zone (above 1.5).
 - Hulin, B. T., et al. (2014). "Spikes in acute workload are associated with increased injury risk in elite cricket fast bowlers." *British Journal of Sports Medicine*. Coupled vs uncoupled rolling average formulations.
-- Impellizzeri, F. M., Tenan, M. S., Kempton, T., Novak, A., & Coutts, A. J. (2020). "Acute:Chronic Workload Ratio: Conceptual Issues and Fundamental Pitfalls." *International Journal of Sports Physiology and Performance*, 15(6), 907-913. Methodological critique of ACWR: the ratio lacks a strong theoretical construct, introduces mathematical coupling, and can produce misleading interpretations. LoadPulse addresses these pitfalls by showing coupled and uncoupled formulations side by side and by validating with temporal and cross-athlete held-out strategies rather than relying on in-sample fit.
+- Impellizzeri, F. M., Tenan, M. S., Kempton, T., Novak, A., & Coutts, A. J. (2020). "Acute:Chronic Workload Ratio: Conceptual Issues and Fundamental Pitfalls." *International Journal of Sports Physiology and Performance*, 15(6), 907-913. Methodological critique of ACWR: the ratio lacks a strong theoretical construct, introduces mathematical coupling, and can produce misleading interpretations. LoadPulse operationalizes this critique by showing coupled and uncoupled formulations side by side, comparing an ACWR-only baseline against a causal multi-feature workload model, and reporting unmanipulated held-out temporal and LOAO validation metrics without overclaiming synthetic performance.
+- Foster, C. (1998). "Monitoring training in athletes with reference to overtraining syndrome." *Medicine & Science in Sports & Exercise*, 30(7), 1164-1168. Training Monotony (`mean / SD` over a 7-day window; high monotony > 2.0 elevates risk).
 - Foster, C., et al. (2001). "A new approach to monitoring exercise training." *Journal of Strength and Conditioning Research*. Session RPE (sRPE) method: load = duration x RPE.
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI assistance from Mistral Vibe (Mistral AI coding agent). The analytics engine, UI, test suite, and documentation were authored collaboratively with the AI agent under continuous human direction and review. An automated suite of 364 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI assistance from Mistral Vibe (Mistral AI coding agent). The analytics engine, UI, test suite, and documentation were authored collaboratively with the AI agent under continuous human direction and review. An automated suite of 405 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

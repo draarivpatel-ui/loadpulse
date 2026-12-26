@@ -7,11 +7,11 @@
  * (mulberry32) for full determinism.
  *
  * Injury labels are NOT generated from the same [1, x, x^2] logistic
- * form the validation model fits. The true hazard incorporates
- * non-quadratic ACWR threshold effects, 14-day cumulative fatigue,
- * weekly training monotony, and seeded sleep/recovery variability,
- * breaking circular validation. A 7-day warm-up period precedes
- * baseline injury risk.
+ * form the ACWR-only baseline fits. The true hazard incorporates
+ * non-quadratic ACWR threshold effects, causal 14-day cumulative fatigue,
+ * causal 7-day Foster (1998) training monotony (mean / SD), and seeded
+ * sleep/recovery variability, breaking circular validation. A 7-day
+ * warm-up period precedes baseline injury risk.
  *
  * These are reproducible synthetic benchmark seasons for demonstration.
  * They differ from real team medical logs in that real injuries depend
@@ -37,6 +37,153 @@ export function mulberry32(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/**
+ * Compute strictly causal trailing 7-day Foster (1998) Training Monotony.
+ * Formula: monotony = mean / SD over the causal trailing window (days max(0, d-6)..d),
+ * capped at 10 with SD floored at 10% of the window mean to avoid division by zero.
+ * High monotony (> 2.0) represents repetitive low-variation daily loads that elevate
+ * injury risk; low monotony (< 1.5) represents varied hard/easy days.
+ * Strictly causal: day d uses only loads[0..d], zero future leakage.
+ *
+ * @param {number[]} loads - daily training loads
+ * @returns {number[]} daily monotony series (same length as loads)
+ */
+export function computeMonotonySeries(loads) {
+  const n = loads.length;
+  const series = new Array(n);
+  for (let d = 0; d < n; d++) {
+    // Foster (1998) Training Monotony requires a full 7-day trailing window
+    if (d < 6) {
+      series[d] = 0;
+      continue;
+    }
+    const start = d - 6;
+    const count = 7;
+    let sum = 0;
+    for (let i = start; i <= d; i++) {
+      sum += loads[i];
+    }
+    const wMean = sum / count;
+    if (wMean <= 0) {
+      series[d] = 0;
+      continue;
+    }
+    let varSum = 0;
+    for (let i = start; i <= d; i++) {
+      const diff = loads[i] - wMean;
+      varSum += diff * diff;
+    }
+    const wVar = varSum / count;
+    const wStd = Math.sqrt(wVar);
+    series[d] = Math.min(10, wMean / Math.max(wStd, wMean * 0.1));
+  }
+  return series;
+}
+
+/**
+ * Compute strictly causal 14-day cumulative fatigue EWMA of normalized load.
+ * Each day's load is normalized by the causal expanding mean of days 0..d
+ * (never the full-season mean, preventing any future leakage).
+ * Decay constant: lambda = 2 / (14 + 1).
+ *
+ * @param {number[]} loads - daily training loads
+ * @returns {number[]} daily causal 14-day fatigue EWMA (same length as loads)
+ */
+export function computeFatigueSeries(loads) {
+  const n = loads.length;
+  const fatigueLambda = 2 / (14 + 1);
+  const series = new Array(n);
+  let cumSum = 0;
+  for (let d = 0; d < n; d++) {
+    cumSum += loads[d];
+    const runningMean = cumSum / (d + 1);
+    const normLoad = runningMean > 0 ? loads[d] / runningMean : 0;
+    series[d] = d === 0
+      ? normLoad
+      : fatigueLambda * normLoad + (1 - fatigueLambda) * series[d - 1];
+  }
+  return series;
+}
+
+/**
+ * Generate strictly causal daily injury labels from a load series and sport
+ * profile using a confounder-rich physiological hazard model:
+ *   1. Non-quadratic piecewise ACWR threshold hazard (< 0.8 linear, > 1.3 exponential)
+ *   2. Causal 14-day EWMA cumulative fatigue (expanding-mean normalized)
+ *   3. Causal trailing 7-day Foster (1998) training monotony (mean / SD)
+ *   4. Seeded daily sleep/recovery variability (unobserved confounder)
+ *   5. 7-day warm-up period with zero injuries
+ *
+ * Strictly causal: day d depends ONLY on loads[0..d] and PRNG draws up to day d.
+ * Modifying any future load at day > d never changes fatigue, monotony, or injury
+ * labels on days 0..d.
+ *
+ * @param {number[]} loads - daily training loads
+ * @param {{seed: number, injuryPropensity: number}} profile
+ * @param {(number|null)[]} [acwrSeries] - optional precomputed causal ewmaACWR(loads)
+ * @returns {{injuries: number[], fatigueEWMA: number[], monotonySeries: number[]}}
+ */
+export function generateInjuryLabels(loads, profile, acwrSeries = ewmaACWR(loads)) {
+  const days = loads.length;
+  const injuries = [];
+  const injuryRng = mulberry32(profile.seed + 999);
+  const sleepRng = mulberry32(profile.seed + 7777);
+
+  // Precompute strictly causal 14-day cumulative fatigue EWMA (days 0..d only)
+  const fatigueEWMA = computeFatigueSeries(loads);
+
+  // Precompute strictly causal trailing 7-day Foster (1998) Training Monotony
+  const monotonySeries = computeMonotonySeries(loads);
+
+  const WARMUP_DAYS = 7;
+
+  for (let d = 0; d < days; d++) {
+    if (d < WARMUP_DAYS) {
+      injuries.push(0);
+      continue;
+    }
+
+    const acwr = acwrSeries[d];
+    const effectiveAcwr = acwr === null ? 1.0 : acwr;
+
+    // Component 1: Non-quadratic piecewise threshold hazard
+    let thresholdHazard = 0;
+    if (effectiveAcwr < 0.8) {
+      // Undertraining: linear ramp as ACWR drops below 0.8
+      thresholdHazard = 0.30 * (0.8 - effectiveAcwr) / 0.8;
+    } else if (effectiveAcwr > 1.3) {
+      // Overtraining: exponential ramp above 1.3 (accelerating danger)
+      const excess = effectiveAcwr - 1.3;
+      thresholdHazard = 0.15 * Math.exp(2.5 * excess) - 0.15;
+    }
+    // Sweet spot (0.8-1.3): thresholdHazard stays near zero
+
+    // Component 2: Cumulative fatigue effect (causal 14-day EWMA, centered at 1.0)
+    const fatigueEffect = 0.20 * Math.max(0, fatigueEWMA[d] - 1.2);
+
+    // Component 3: Foster (1998) Training Monotony effect (mean / SD; > 2.0 elevates risk)
+    const monotonyEffect = 0.15 * Math.max(0, monotonySeries[d] - 2.0);
+
+    // Component 4: Sleep/recovery variability (seeded daily factor)
+    // Simulates nights of poor sleep or inadequate recovery between sessions
+    const sleepFactor = 0.5 + sleepRng(); // range [0.5, 1.5)
+    const recoveryMultiplier = sleepFactor < 0.8 ? 1.5 : sleepFactor > 1.2 ? 0.7 : 1.0;
+
+    // Baseline hazard after warm-up (non-zero risk even in sweet spot)
+    const baselineHazard = 0.08;
+
+    // Combine components multiplicatively with propensity
+    const rawRisk = (baselineHazard + thresholdHazard + fatigueEffect + monotonyEffect)
+      * recoveryMultiplier
+      * profile.injuryPropensity;
+
+    const risk = Math.min(0.95, Math.max(0, rawRisk));
+    injuries.push(injuryRng() < risk ? 1 : 0);
+  }
+
+  return { injuries, fatigueEWMA, monotonySeries };
 }
 
 /**
@@ -128,95 +275,12 @@ export function generateSeason(profile, days = 112) {
   // Compute EWMA ACWR for injury label generation
   const acwrSeries = ewmaACWR(loads);
 
-  // Generate injury labels with realistic physiological confounders.
-  // This BREAKS the [1, x, x^2] circularity: the true hazard model below
-  // uses a non-quadratic threshold function plus multi-day cumulative
-  // fatigue, weekly monotony, and seeded sleep/recovery variability.
-  // The logistic model being validated only sees same-day ACWR, so it
-  // cannot perfectly recover the generating process. This mirrors real
-  // team medical logs where injury risk depends on factors beyond a
-  // single ACWR value.
-  //
-  // Hazard components:
-  //   1. ACWR threshold hazard: piecewise hinge (NOT quadratic)
-  //      - Below 0.8: linear ramp as ACWR drops (undertraining risk)
-  //      - 0.8 to 1.3: near-zero baseline (sweet spot is protective)
-  //      - Above 1.3: exponential ramp (overtraining risk accelerates)
-  //   2. Cumulative fatigue: 14-day EWMA of normalized daily load,
-  //      a different timescale from the 7:28 ACWR windows
-  //   3. Monotony: within-week coefficient of variation of load
-  //      (Foster 1998 training monotony)
-  //   4. Sleep/recovery variability: seeded daily random factor
-  //      simulating variable recovery quality between sessions
-  //   5. 7-day warm-up: baseline risk applies after day 7, not day 28
-  const injuries = [];
-  const injuryRng = mulberry32(profile.seed + 999);
-  const sleepRng = mulberry32(profile.seed + 7777);
-
-  // Precompute 14-day cumulative fatigue EWMA (different from ACWR windows)
-  const fatigueLambda = 2 / (14 + 1);
-  const fatigueEWMA = [];
-  const meanLoad = loads.reduce((a, b) => a + b, 0) / loads.length;
-  for (let d = 0; d < days; d++) {
-    const normLoad = loads[d] / (meanLoad || 1);
-    fatigueEWMA.push(d === 0 ? normLoad : fatigueLambda * normLoad + (1 - fatigueLambda) * fatigueEWMA[d - 1]);
-  }
-
-  // Precompute weekly monotony (CV of load within each 7-day block)
-  const weeklyMonotony = [];
-  for (let d = 0; d < days; d++) {
-    const weekStart = Math.floor(d / 7) * 7;
-    const weekLoads = loads.slice(weekStart, Math.min(weekStart + 7, days));
-    const wMean = weekLoads.reduce((a, b) => a + b, 0) / weekLoads.length;
-    const wVar = weekLoads.reduce((s, l) => s + (l - wMean) * (l - wMean), 0) / weekLoads.length;
-    weeklyMonotony.push(wMean > 0 ? Math.sqrt(wVar) / wMean : 0);
-  }
-
-  const WARMUP_DAYS = 7;
-
-  for (let d = 0; d < days; d++) {
-    if (d < WARMUP_DAYS) {
-      injuries.push(0);
-      continue;
-    }
-
-    const acwr = acwrSeries[d];
-    const effectiveAcwr = acwr === null ? 1.0 : acwr;
-
-    // Component 1: Non-quadratic piecewise threshold hazard
-    let thresholdHazard = 0;
-    if (effectiveAcwr < 0.8) {
-      // Undertraining: linear ramp as ACWR drops below 0.8
-      thresholdHazard = 0.30 * (0.8 - effectiveAcwr) / 0.8;
-    } else if (effectiveAcwr > 1.3) {
-      // Overtraining: exponential ramp above 1.3 (accelerating danger)
-      const excess = effectiveAcwr - 1.3;
-      thresholdHazard = 0.15 * Math.exp(2.5 * excess) - 0.15;
-    }
-    // Sweet spot (0.8-1.3): thresholdHazard stays near zero
-
-    // Component 2: Cumulative fatigue effect (14-day EWMA, centered at 1.0)
-    const fatigueEffect = 0.20 * Math.max(0, fatigueEWMA[d] - 1.2);
-
-    // Component 3: Monotony effect (high within-week variance elevates risk)
-    const monotonyEffect = 0.15 * Math.max(0, weeklyMonotony[d] - 0.5);
-
-    // Component 4: Sleep/recovery variability (seeded daily factor)
-    // Simulates nights of poor sleep or inadequate recovery between sessions
-    const sleepFactor = 0.5 + sleepRng(); // range [0.5, 1.5)
-    const recoveryMultiplier = sleepFactor < 0.8 ? 1.5 : sleepFactor > 1.2 ? 0.7 : 1.0;
-
-    // Baseline hazard after warm-up (non-zero risk even in sweet spot)
-    const baselineHazard = 0.08;
-
-    // Combine components multiplicatively with propensity
-    const rawRisk = (baselineHazard + thresholdHazard + fatigueEffect + monotonyEffect)
-      * recoveryMultiplier
-      * profile.injuryPropensity;
-
-    const risk = Math.min(0.95, Math.max(0, rawRisk));
-    injuries.push(injuryRng() < risk ? 1 : 0);
-  }
+  // Generate strictly causal injury labels with physiological confounders
+  // (non-quadratic ACWR thresholds, causal 14-day fatigue, causal trailing
+  // 7-day Foster 1998 monotony, and unobserved sleep/recovery variability).
+  // The ACWR-only baseline sees only same-day ACWR; the multi-feature model
+  // adds causal fatigue and monotony, while neither sees sleep/recovery noise.
+  const { injuries } = generateInjuryLabels(loads, profile, acwrSeries);
 
   return {
     id: profile.id,

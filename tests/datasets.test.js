@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mulberry32, generateSeason, getAllDatasets, getDataset, SPORT_PROFILES,
+  computeMonotonySeries, computeFatigueSeries, generateInjuryLabels,
 } from '../js/engine/datasets.js';
 import { acwrZone } from '../js/engine/ewma.js';
 
@@ -366,5 +367,176 @@ describe('ending patterns', () => {
     const finalWeek = ds.loads.slice(-7);
     const finalAvg = finalWeek.reduce((a, b) => a + b, 0) / 7;
     assert.ok(finalAvg < profile.baseLoad * 0.5, `final week avg ${finalAvg} should be well below base ${profile.baseLoad}`);
+  });
+});
+
+describe('computeMonotonySeries() (Foster 1998)', () => {
+  test('empty array returns empty array', () => {
+    assert.deepEqual(computeMonotonySeries([]), []);
+  });
+
+  test('returns same length as input loads', () => {
+    const loads = [500, 600, 400, 700, 500, 300, 800, 500, 500, 500];
+    const mon = computeMonotonySeries(loads);
+    assert.equal(mon.length, loads.length);
+  });
+
+  test('days 0..5 return 0 (requires full 7-day trailing window)', () => {
+    const loads = Array(14).fill(500);
+    const mon = computeMonotonySeries(loads);
+    for (let d = 0; d < 6; d++) {
+      assert.equal(mon[d], 0, `day ${d} should be 0 before full 7-day window`);
+    }
+  });
+
+  test('uniform daily loads produce high Foster (1998) monotony (> 2.0, capped at 10)', () => {
+    const loads = Array(14).fill(500);
+    const mon = computeMonotonySeries(loads);
+    for (let d = 6; d < loads.length; d++) {
+      assert.ok(mon[d] > 2.0, `day ${d} uniform monotony ${mon[d]} should exceed 2.0`);
+      assert.equal(mon[d], 10, `day ${d} zero-SD uniform monotony should cap at 10`);
+    }
+  });
+
+  test('varied hard/easy daily loads produce low monotony (< 1.5)', () => {
+    const loads = [1000, 100, 1000, 100, 1000, 100, 1000, 100, 1000, 100, 1000, 100, 1000, 100];
+    const mon = computeMonotonySeries(loads);
+    for (let d = 6; d < loads.length; d++) {
+      assert.ok(mon[d] < 1.5, `day ${d} varied monotony ${mon[d]} should be < 1.5`);
+      assert.ok(mon[d] > 0, `day ${d} varied monotony ${mon[d]} should be > 0`);
+    }
+  });
+
+  test('uniform loads have strictly higher monotony than varied loads (correct Foster direction)', () => {
+    const uniform = [500, 500, 500, 500, 500, 500, 500];
+    const varied = [900, 100, 800, 200, 900, 100, 500];
+    const mUniform = computeMonotonySeries(uniform)[6];
+    const mVaried = computeMonotonySeries(varied)[6];
+    assert.ok(mUniform > mVaried, `uniform (${mUniform}) must exceed varied (${mVaried})`);
+  });
+
+  test('matches exact Foster (1998) mean / SD formula with 10% SD floor and cap at 10', () => {
+    const window = [400, 600, 500, 800, 300, 700, 500];
+    const wMean = window.reduce((a, b) => a + b, 0) / 7;
+    const wVar = window.reduce((s, l) => s + (l - wMean) * (l - wMean), 0) / 7;
+    const wStd = Math.sqrt(wVar);
+    const expected = Math.min(10, wMean / Math.max(wStd, wMean * 0.1));
+    const actual = computeMonotonySeries(window)[6];
+    assert.ok(Math.abs(actual - expected) < 1e-12, `expected ${expected}, got ${actual}`);
+  });
+
+  test('all-zero loads return all zeros without NaN or Infinity', () => {
+    const mon = computeMonotonySeries(Array(10).fill(0));
+    assert.deepEqual(mon, Array(10).fill(0));
+  });
+
+  test('strictly causal: changing day t+1 never alters day t monotony (zero future leakage)', () => {
+    const ds = getDataset('bball-guard');
+    const baseMon = computeMonotonySeries(ds.loads);
+    for (const t of [6, 15, 40, 66, 90]) {
+      const perturbed = ds.loads.slice();
+      perturbed[t + 1] = perturbed[t + 1] * 25 + 5000;
+      const perturbedMon = computeMonotonySeries(perturbed);
+      for (let d = 0; d <= t; d++) {
+        assert.equal(perturbedMon[d], baseMon[d], `future change at ${t + 1} leaked into day ${d}`);
+      }
+    }
+  });
+});
+
+describe('computeFatigueSeries()', () => {
+  test('empty array returns empty array', () => {
+    assert.deepEqual(computeFatigueSeries([]), []);
+  });
+
+  test('returns same length as input loads', () => {
+    const loads = [500, 600, 400, 700, 500];
+    assert.equal(computeFatigueSeries(loads).length, loads.length);
+  });
+
+  test('all-zero loads return all zeros', () => {
+    assert.deepEqual(computeFatigueSeries([0, 0, 0, 0, 0]), [0, 0, 0, 0, 0]);
+  });
+
+  test('constant positive loads produce fatigue = 1.0 on every day', () => {
+    const fat = computeFatigueSeries(Array(20).fill(600));
+    for (let d = 0; d < fat.length; d++) {
+      assert.ok(Math.abs(fat[d] - 1.0) < 1e-12, `day ${d} fatigue ${fat[d]} should be 1.0`);
+    }
+  });
+
+  test('sustained load spike raises causal fatigue above 1.0 and taper lowers it below 1.0', () => {
+    const loads = [
+      ...Array(20).fill(500),
+      ...Array(10).fill(1200),
+      ...Array(10).fill(150),
+    ];
+    const fat = computeFatigueSeries(loads);
+    assert.ok(fat[29] > 1.2, `post-spike fatigue ${fat[29]} should exceed 1.2`);
+    assert.ok(fat[39] < 0.9, `post-taper fatigue ${fat[39]} should drop below 0.9`);
+  });
+
+  test('strictly causal: changing day t+1 never alters day t fatigue (zero future leakage)', () => {
+    const ds = getDataset('bball-guard');
+    const baseFat = computeFatigueSeries(ds.loads);
+    for (const t of [0, 7, 30, 66, 100]) {
+      const perturbed = ds.loads.slice();
+      perturbed[t + 1] = perturbed[t + 1] * 50 + 10000;
+      const perturbedFat = computeFatigueSeries(perturbed);
+      for (let d = 0; d <= t; d++) {
+        assert.equal(perturbedFat[d], baseFat[d], `future change at ${t + 1} leaked into day ${d}`);
+      }
+    }
+  });
+});
+
+describe('Causality regression: zero future leakage across days 67..111', () => {
+  test('modifying days 67..111 produces bit-identical fatigueEWMA, weeklyMonotony, and injury labels on days 0..66 for all 4 athletes', () => {
+    for (const profile of SPORT_PROFILES) {
+      const ds = generateSeason(profile);
+      const base = generateInjuryLabels(ds.loads, profile);
+
+      // Verify generateInjuryLabels matches generateSeason exactly
+      assert.deepEqual(base.injuries, ds.injuries, `${profile.id}: injuries should match generateSeason`);
+
+      // Extreme perturbation across every single future day 67..111
+      const mutatedLoads = ds.loads.slice();
+      for (let d = 67; d < mutatedLoads.length; d++) {
+        mutatedLoads[d] = d % 2 === 0 ? 50000 : 0;
+      }
+      const mutated = generateInjuryLabels(mutatedLoads, profile);
+
+      for (let d = 0; d <= 66; d++) {
+        assert.ok(
+          Object.is(mutated.fatigueEWMA[d], base.fatigueEWMA[d]),
+          `${profile.id} day ${d}: fatigueEWMA leaked from future (${mutated.fatigueEWMA[d]} !== ${base.fatigueEWMA[d]})`
+        );
+        assert.ok(
+          Object.is(mutated.monotonySeries[d], base.monotonySeries[d]),
+          `${profile.id} day ${d}: weeklyMonotony leaked from future (${mutated.monotonySeries[d]} !== ${base.monotonySeries[d]})`
+        );
+        assert.strictEqual(
+          mutated.injuries[d],
+          base.injuries[d],
+          `${profile.id} day ${d}: injury label leaked from future (${mutated.injuries[d]} !== ${base.injuries[d]})`
+        );
+      }
+    }
+  });
+
+  test('changing endingPattern (days 98..111) leaves days 0..66 bit-identical in generateSeason()', () => {
+    const baseProfile = SPORT_PROFILES[0];
+    const baseSeason = generateSeason({ ...baseProfile, endingPattern: 'red-zone' });
+    const altSeason = generateSeason({ ...baseProfile, endingPattern: 'undertrained' });
+    const baseFat = computeFatigueSeries(baseSeason.loads);
+    const altFat = computeFatigueSeries(altSeason.loads);
+    const baseMon = computeMonotonySeries(baseSeason.loads);
+    const altMon = computeMonotonySeries(altSeason.loads);
+
+    for (let d = 0; d <= 66; d++) {
+      assert.ok(Object.is(altFat[d], baseFat[d]), `day ${d}: fatigueEWMA differed across endingPattern`);
+      assert.ok(Object.is(altMon[d], baseMon[d]), `day ${d}: weeklyMonotony differed across endingPattern`);
+      assert.strictEqual(altSeason.injuries[d], baseSeason.injuries[d], `day ${d}: injury differed across endingPattern`);
+    }
   });
 });

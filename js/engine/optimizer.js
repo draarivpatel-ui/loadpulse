@@ -187,14 +187,17 @@ export function suggestTaper(historicalLoads, opts = {}) {
 
     let suggestedLoad = Math.max(smoothMin, Math.min(smoothMax, bestLoad));
 
-    // When in danger zone (ACWR > DANGER_ZONE), enforce monotonic reduction:
-    // each day's load must not exceed the previous day's load.
-    if (currentACWR !== null && currentACWR > DANGER_ZONE) {
+    // When the current projected ACWR is in the danger zone (> DANGER_ZONE),
+    // enforce monotonic reduction so load does not increase while still in danger.
+    // Once projected ACWR drops to or below DANGER_ZONE, allow the binary search
+    // to stabilize load inside the sweet spot without overshooting into undertraining.
+    const currentProjectedACWR = projectedChronic === 0 ? null : projectedAcute / projectedChronic;
+    if (currentProjectedACWR !== null && currentProjectedACWR > DANGER_ZONE) {
       suggestedLoad = Math.min(suggestedLoad, prevLoad);
     }
 
-    // Round to 1 decimal for practicality
-    suggestedLoad = Math.max(loadFloor, Math.min(absMax, Math.round(suggestedLoad * 10) / 10));
+    // Clamp to [loadFloor, absMax] and round to 1 decimal for practicality
+    suggestedLoad = Math.round(Math.max(loadFloor, Math.min(absMax, suggestedLoad)) * 10) / 10;
 
     // Update projected states
     projectedAcute = LAMBDA_ACUTE * suggestedLoad + (1 - LAMBDA_ACUTE) * projectedAcute;
@@ -238,6 +241,8 @@ export function suggestTaper(historicalLoads, opts = {}) {
     message = `Athlete is in the sweet spot (ACWR ${currentACWR.toFixed(2)}). Maintain current loading pattern.`;
   }
 
+  const closeCallDetail = evaluateCloseCall(currentACWR, { targetMin, targetMax });
+
   return {
     plan,
     currentACWR,
@@ -245,8 +250,54 @@ export function suggestTaper(historicalLoads, opts = {}) {
     fitnessPreserved,
     currentFitness,
     projectedFitness: finalFitness,
+    closeCall: closeCallDetail.closeCall,
+    closeCallDetail,
     message,
   };
+}
+
+/**
+ * Determine whether an athlete's current ACWR sits within the uncertainty
+ * margin of a sweet-spot decision threshold (targetMin or targetMax),
+ * making the taper/build-vs-maintain call genuinely borderline.
+ *
+ * Clearly red-zone (> DANGER_ZONE), clearly safe (well inside sweet spot),
+ * and clearly undertrained (well below targetMin) athletes return closeCall=false.
+ *
+ * @param {number|null} currentACWR
+ * @param {object} [opts]
+ * @param {number} [opts.targetMin=SWEET_SPOT_MIN]
+ * @param {number} [opts.targetMax=SWEET_SPOT_MAX]
+ * @param {number} [opts.margin=0.05] - half-width of decision-threshold uncertainty band
+ * @returns {{closeCall: boolean, nearestThreshold: number|null, distance: number|null, reason: string}}
+ */
+export function evaluateCloseCall(currentACWR, opts = {}) {
+  const {
+    targetMin = SWEET_SPOT_MIN,
+    targetMax = SWEET_SPOT_MAX,
+    margin = 0.05,
+  } = opts;
+
+  if (currentACWR === null || currentACWR === undefined || Number.isNaN(currentACWR)) {
+    return {
+      closeCall: false,
+      nearestThreshold: null,
+      distance: null,
+      reason: 'Insufficient ACWR data to evaluate threshold margin.',
+    };
+  }
+
+  const distMin = Math.abs(currentACWR - targetMin);
+  const distMax = Math.abs(currentACWR - targetMax);
+  const nearestThreshold = distMin <= distMax ? targetMin : targetMax;
+  const distance = Math.min(distMin, distMax);
+  const closeCall = distance <= margin;
+
+  const reason = closeCall
+    ? `Current ACWR (${currentACWR.toFixed(2)}) is within +/-${margin.toFixed(2)} of the ${nearestThreshold.toFixed(2)} sweet-spot threshold (margin ${distance.toFixed(3)}).`
+    : `Current ACWR (${currentACWR.toFixed(2)}) is clearly separated from sweet-spot thresholds (${targetMin.toFixed(2)} / ${targetMax.toFixed(2)}).`;
+
+  return { closeCall, nearestThreshold, distance, reason };
 }
 
 /**

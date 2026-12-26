@@ -1,10 +1,15 @@
 /**
- * Logistic Injury-Risk Model + Calibration Validator
+ * Logistic Injury-Risk Models + Calibration Validator
  *
- * Fits/evaluates a logistic risk model on (ACWR, injury) pairs and
- * computes Brier score, ROC-AUC, and precision/recall at configurable
- * alert thresholds. Supports deterministic gradient-descent fitting
- * with L2 regularization and held-out (out-of-sample) evaluation.
+ * Fits/evaluates two logistic injury-risk models:
+ *   1. ACWR-Only Baseline: [1, acwr - 1, (acwr - 1)^2]
+ *   2. Multi-Feature Workload Model:
+ *      [1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]
+ *
+ * Computes Brier score, ROC-AUC, 95% bootstrap CIs, and precision/recall
+ * at configurable alert thresholds. Supports deterministic gradient-descent
+ * fitting with L2 regularization, chronological temporal held-out evaluation,
+ * and Leave-One-Athlete-Out cross-validation (LOAO-CV).
  *
  * Pure deterministic JS. Zero external dependencies.
  */
@@ -172,13 +177,21 @@ export function bootstrapCI(predictions, labels, opts = {}) {
   const brierSamples = [];
 
   for (let it = 0; it < iterations; it++) {
-    const idx = [];
+    const bootPred = new Array(n);
+    const bootLabels = new Array(n);
+    let posCount = 0;
     for (let i = 0; i < n; i++) {
-      idx.push(Math.floor(rng() * n));
+      const k = Math.floor(rng() * n);
+      bootPred[i] = predictions[k];
+      const lbl = labels[k];
+      bootLabels[i] = lbl;
+      if (lbl === 1) posCount++;
     }
-    const bootPred = idx.map((i) => predictions[i]);
-    const bootLabels = idx.map((i) => labels[i]);
-    aucSamples.push(rocAUC(bootPred, bootLabels));
+    // Skip single-class resamples for AUC (ROC-AUC is undefined when a resample
+    // contains only positives or only negatives; pushing 0.5 biases the CI).
+    if (posCount > 0 && posCount < n) {
+      aucSamples.push(rocAUC(bootPred, bootLabels));
+    }
     brierSamples.push(brierScore(bootPred, bootLabels));
   }
 
@@ -186,13 +199,20 @@ export function bootstrapCI(predictions, labels, opts = {}) {
   brierSamples.sort((a, b) => a - b);
 
   const alpha = (1 - level) / 2;
-  const loIdx = Math.floor(alpha * iterations);
-  const hiIdx = Math.min(iterations - 1, Math.ceil((1 - alpha) * iterations) - 1);
 
-  const aucLow = aucSamples[loIdx];
-  const aucHigh = aucSamples[hiIdx];
-  const brierLow = brierSamples[loIdx];
-  const brierHigh = brierSamples[hiIdx];
+  let aucLow = pointAuc;
+  let aucHigh = pointAuc;
+  if (aucSamples.length > 0) {
+    const aucLoIdx = Math.floor(alpha * aucSamples.length);
+    const aucHiIdx = Math.min(aucSamples.length - 1, Math.ceil((1 - alpha) * aucSamples.length) - 1);
+    aucLow = aucSamples[aucLoIdx];
+    aucHigh = aucSamples[aucHiIdx];
+  }
+
+  const brierLoIdx = Math.floor(alpha * brierSamples.length);
+  const brierHiIdx = Math.min(brierSamples.length - 1, Math.ceil((1 - alpha) * brierSamples.length) - 1);
+  const brierLow = brierSamples[brierLoIdx];
+  const brierHigh = brierSamples[brierHiIdx];
 
   // Low-confidence flag: fewer than 10 positive events OR AUC CI width > 0.25
   const lowConfidence = nEvents < 10 || (aucHigh - aucLow) > 0.25;
@@ -538,4 +558,241 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     testSize,
     splitType: 'temporal',
   };
+}
+
+/* ============================================================
+   Multi-Feature Workload Logistic Model
+   Strictly causal features:
+     [1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]
+   ============================================================ */
+
+/**
+ * Build the 5-element multi-feature workload vector for a single day.
+ * All inputs must be strictly causal (computed using only days 0..d).
+ *
+ * @param {number} acwr - causal EWMA ACWR
+ * @param {number} fatigue14 - causal 14-day EWMA of normalized load
+ * @param {number} monotony7 - causal trailing 7-day Foster (1998) training monotony
+ * @returns {number[]} [1, acwr - 1, (acwr - 1)^2, fatigue14 - 1, max(0, monotony7 - 1.5)]
+ */
+export function multiFeatures(acwr, fatigue14, monotony7) {
+  const x = acwr - 1.0;
+  return [1, x, x * x, fatigue14 - 1.0, Math.max(0, monotony7 - 1.5)];
+}
+
+/**
+ * Build a full daily feature matrix from causal ACWR, 14-day fatigue,
+ * and 7-day Foster (1998) monotony series.
+ *
+ * @param {(number|null)[]} acwrSeries
+ * @param {number[]} fatigueSeries
+ * @param {number[]} monotonySeries
+ * @returns {number[][]} feature matrix (n x 5)
+ */
+export function buildMultiFeatureMatrix(acwrSeries, fatigueSeries, monotonySeries) {
+  const n = acwrSeries.length;
+  const matrix = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const acwr = acwrSeries[i] === null ? 1.0 : acwrSeries[i];
+    matrix[i] = multiFeatures(acwr, fatigueSeries[i], monotonySeries[i]);
+  }
+  return matrix;
+}
+
+/**
+ * Predict injury probability for a single feature vector given weight vector.
+ *
+ * @param {number[]} features
+ * @param {number[]} weights
+ * @returns {number} probability in (0, 1)
+ */
+export function multiFeatureRisk(features, weights) {
+  let z = 0;
+  for (let j = 0; j < features.length; j++) {
+    z += weights[j] * features[j];
+  }
+  return sigmoid(z);
+}
+
+/**
+ * Predict injury probabilities for a matrix of feature vectors.
+ *
+ * @param {number[][]} featureMatrix
+ * @param {number[]} weights
+ * @returns {number[]}
+ */
+export function predictMultiFeatureRisks(featureMatrix, weights) {
+  return featureMatrix.map((row) => multiFeatureRisk(row, weights));
+}
+
+/**
+ * Deterministic L2-regularized batch gradient descent for multi-feature
+ * logistic regression. Does not regularize the intercept term w[0].
+ *
+ * @param {number[][]} featureMatrix - n x p matrix (row[0] should be bias 1)
+ * @param {number[]} labels - binary injury labels (0/1)
+ * @param {object} [opts]
+ * @param {number} [opts.learningRate=0.1]
+ * @param {number} [opts.iterations=2000]
+ * @param {number} [opts.l2=0.01]
+ * @returns {number[]} fitted weight vector of length p
+ */
+export function fitMultiFeatureLogistic(featureMatrix, labels, opts = {}) {
+  const { learningRate = 0.1, iterations = 2000, l2 = 0.01 } = opts;
+  const n = featureMatrix.length;
+  if (n === 0 || n !== labels.length) {
+    return [0, 0, 0, 0, 0];
+  }
+  const p = featureMatrix[0].length;
+  const w = new Array(p).fill(0);
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const grad = new Array(p).fill(0);
+    for (let i = 0; i < n; i++) {
+      const row = featureMatrix[i];
+      let z = 0;
+      for (let j = 0; j < p; j++) {
+        z += w[j] * row[j];
+      }
+      const err = sigmoid(z) - labels[i];
+      for (let j = 0; j < p; j++) {
+        grad[j] += err * row[j];
+      }
+    }
+    // Average gradient + L2 regularization (skip intercept w[0])
+    w[0] -= learningRate * (grad[0] / n);
+    for (let j = 1; j < p; j++) {
+      w[j] -= learningRate * (grad[j] / n + l2 * w[j]);
+    }
+  }
+
+  return w;
+}
+
+/**
+ * Temporal held-out evaluation for the Multi-Feature Workload Logistic Model.
+ * Fits ONLY on the earliest `trainFraction` chronological days (zero future
+ * leakage), then evaluates strictly out-of-sample on future days with
+ * deterministic 95% bootstrap confidence intervals.
+ *
+ * @param {number[][]} featureMatrix - chronological n x p feature matrix
+ * @param {number[]} injuryLabels - chronological binary labels (0/1)
+ * @param {object} [opts]
+ * @param {number[]} [opts.thresholds=[0.1, 0.2, 0.3]]
+ * @param {number} [opts.trainFraction=0.6]
+ * @param {object} [opts.fitOpts]
+ * @param {number} [opts.bootstrapIterations=1000]
+ * @param {number} [opts.bootstrapSeed=42]
+ * @returns {object} evaluation metrics with bootstrap CIs
+ */
+export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = {}) {
+  const {
+    thresholds = [0.1, 0.2, 0.3],
+    trainFraction = 0.6,
+    fitOpts = {},
+    bootstrapIterations = 1000,
+    bootstrapSeed = 42,
+  } = opts;
+
+  const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(
+    featureMatrix,
+    injuryLabels,
+    trainFraction
+  );
+
+  const weights = fitMultiFeatureLogistic(trainX, trainY, fitOpts);
+  const predicted = predictMultiFeatureRisks(testX, weights);
+  const ci = bootstrapCI(predicted, testY, {
+    iterations: bootstrapIterations,
+    seed: bootstrapSeed,
+  });
+  const baselineBrier = baseRateBrier(testY);
+  const curve = rocCurve(predicted, testY);
+  const bins = calibrationBins(predicted, testY, 10);
+  const prAtThresholds = thresholds.map((t) => ({
+    threshold: t,
+    ...precisionRecallAtThreshold(predicted, testY, t),
+  }));
+
+  return {
+    weights,
+    predicted,
+    actual: testY,
+    brier: ci.brier.point,
+    brierCI: ci.brier,
+    baselineBrier,
+    beatsBaseline: ci.brier.point < baselineBrier,
+    auc: ci.auc.point,
+    aucCI: ci.auc,
+    nEvents: ci.nEvents,
+    nSamples: ci.nSamples,
+    lowConfidence: ci.lowConfidence,
+    curve,
+    bins,
+    prAtThresholds,
+    trainSize,
+    testSize,
+    splitType: 'temporal',
+    modelType: 'multi-feature',
+  };
+}
+
+/**
+ * Leave-One-Athlete-Out Cross-Validation (LOAO-CV) for the Multi-Feature
+ * Workload Logistic Model. For each athlete, fits strictly on the other
+ * athletes' causal feature matrices and labels, then evaluates on the
+ * completely unseen held-out athlete.
+ *
+ * @param {object[]} athleteData - array of { featureMatrix: number[][], labels: number[], name?: string }
+ * @param {object} [opts]
+ * @param {object} [opts.fitOpts]
+ * @param {number} [opts.bootstrapIterations=1000]
+ * @param {number} [opts.bootstrapSeed=42]
+ * @returns {object[]} per-athlete LOAO results with bootstrap CIs
+ */
+export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
+  const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42 } = opts;
+  const results = [];
+
+  for (let i = 0; i < athleteData.length; i++) {
+    const testAthlete = athleteData[i];
+    const trainAthletes = athleteData.filter((_, j) => j !== i);
+
+    const trainX = [];
+    const trainY = [];
+    for (const a of trainAthletes) {
+      trainX.push(...a.featureMatrix);
+      trainY.push(...a.labels);
+    }
+
+    const weights = fitMultiFeatureLogistic(trainX, trainY, fitOpts);
+    const predicted = predictMultiFeatureRisks(testAthlete.featureMatrix, weights);
+    const labels = testAthlete.labels;
+
+    const ci = bootstrapCI(predicted, labels, {
+      iterations: bootstrapIterations,
+      seed: bootstrapSeed + i,
+    });
+    const baselineBrier = baseRateBrier(labels);
+
+    results.push({
+      name: testAthlete.name || `Athlete ${i + 1}`,
+      weights,
+      predicted,
+      actual: labels,
+      auc: ci.auc.point,
+      aucCI: ci.auc,
+      brier: ci.brier.point,
+      brierCI: ci.brier,
+      baselineBrier,
+      beatsBaseline: ci.brier.point < baselineBrier,
+      nEvents: ci.nEvents,
+      nSamples: ci.nSamples,
+      lowConfidence: ci.lowConfidence,
+      trainAthleteCount: trainAthletes.length,
+      modelType: 'multi-feature',
+    });
+  }
+
+  return results;
 }

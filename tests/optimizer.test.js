@@ -1,9 +1,10 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  projectACWR, projectBanister, suggestTaper, validatePlan,
+  projectACWR, projectBanister, suggestTaper, validatePlan, evaluateCloseCall,
   SWEET_SPOT_MIN, SWEET_SPOT_MAX, DANGER_ZONE,
 } from '../js/engine/optimizer.js';
+import { getDataset, getAllDatasets } from '../js/engine/datasets.js';
 
 // Helper: build a constant-load history
 function constantHistory(load, days) {
@@ -401,17 +402,47 @@ describe('suggestTaper() smoothness constraints', () => {
     }
   });
 
-  test('danger-zone athlete gets monotonically non-increasing loads', () => {
-    // Build a history that ends in the danger zone
+  test('danger-zone athlete reduces load monotonically while projected ACWR remains above DANGER_ZONE without overshooting into undertraining', () => {
+    // Build a history that ends in the danger zone (ACWR > 1.5)
     const hist = spikeHistory(500, 2000, 35, 7);
     const result = suggestTaper(hist);
     assert.ok(result.currentACWR > DANGER_ZONE, `current ACWR ${result.currentACWR} should be > ${DANGER_ZONE}`);
+    // Day 1 starts from currentACWR > DANGER_ZONE so load must not exceed last historical load
+    assert.ok(
+      result.plan[0].suggestedLoad <= hist[hist.length - 1] + 0.1,
+      `Day 1 load ${result.plan[0].suggestedLoad} exceeded last historical load ${hist[hist.length - 1]}`
+    );
+    // For every subsequent day where the preceding day's projected ACWR is still > DANGER_ZONE,
+    // load must remain monotonically non-increasing.
     for (let i = 1; i < result.plan.length; i++) {
-      assert.ok(
-        result.plan[i].suggestedLoad <= result.plan[i - 1].suggestedLoad + 0.1,
-        `Day ${i + 1} load ${result.plan[i].suggestedLoad} > Day ${i} load ${result.plan[i - 1].suggestedLoad}`
-      );
+      if (result.plan[i - 1].projectedACWR > DANGER_ZONE) {
+        assert.ok(
+          result.plan[i].suggestedLoad <= result.plan[i - 1].suggestedLoad + 0.1,
+          `Day ${i + 1} load ${result.plan[i].suggestedLoad} > Day ${i} load ${result.plan[i - 1].suggestedLoad} while still in danger`
+        );
+      }
     }
+    // Final ACWR should stabilize inside the sweet spot, never overshooting below 0.8
+    assert.ok(
+      result.finalACWR >= SWEET_SPOT_MIN && result.finalACWR <= SWEET_SPOT_MAX,
+      `final ACWR ${result.finalACWR} should land in [${SWEET_SPOT_MIN}, ${SWEET_SPOT_MAX}]`
+    );
+  });
+
+  test('Varsity Basketball Guard (red-zone 1.523) tapers smoothly into sweet spot without overshooting undertrained', () => {
+    const ds = getDataset('bball-guard');
+    const result = suggestTaper(ds.loads, {
+      days: 7,
+      targetMax: SWEET_SPOT_MAX,
+      targetMin: SWEET_SPOT_MIN,
+    });
+    assert.ok(result.currentACWR > DANGER_ZONE, `expected currentACWR > 1.5, got ${result.currentACWR}`);
+    assert.ok(
+      result.finalACWR >= SWEET_SPOT_MIN && result.finalACWR <= SWEET_SPOT_MAX,
+      `Varsity Basketball Guard Day-7 ACWR ${result.finalACWR} must land in sweet spot [0.8, 1.3], not overshoot`
+    );
+    assert.equal(result.plan[6].zone, 'sweet');
+    assert.equal(result.fitnessPreserved, true);
   });
 
   test('no jarring jump from last historical load to Day 1', () => {
@@ -470,5 +501,46 @@ describe('suggestTaper() smoothness constraints', () => {
       assert.ok(change <= 0.25, `change ${change} exceeds 0.2 cap (+rounding)`);
       prevLoad = day.suggestedLoad;
     }
+  });
+});
+
+describe('evaluateCloseCall()', () => {
+  test('returns false for clearly red-zone athlete (ACWR 1.523)', () => {
+    const res = evaluateCloseCall(1.5233);
+    assert.equal(res.closeCall, false);
+    assert.equal(res.nearestThreshold, SWEET_SPOT_MAX);
+  });
+
+  test('returns false for clearly safe athlete well inside sweet spot (ACWR 1.00 and 0.883)', () => {
+    assert.equal(evaluateCloseCall(1.0).closeCall, false);
+    assert.equal(evaluateCloseCall(0.883).closeCall, false);
+  });
+
+  test('returns false for clearly undertrained athlete (ACWR 0.26)', () => {
+    assert.equal(evaluateCloseCall(0.2605).closeCall, false);
+  });
+
+  test('returns true for borderline athletes near 1.30 or 0.80 thresholds', () => {
+    assert.equal(evaluateCloseCall(1.3071).closeCall, true);
+    assert.equal(evaluateCloseCall(1.28).closeCall, true);
+    assert.equal(evaluateCloseCall(0.82).closeCall, true);
+    assert.equal(evaluateCloseCall(0.77).closeCall, true);
+  });
+
+  test('returns false for null or NaN ACWR', () => {
+    assert.equal(evaluateCloseCall(null).closeCall, false);
+    assert.equal(evaluateCloseCall(NaN).closeCall, false);
+  });
+
+  test('preset roster produces non-degenerate closeCall flags (only borderline Baseball Pitcher is true)', () => {
+    const results = getAllDatasets().map((ds) => {
+      const taper = suggestTaper(ds.loads);
+      return { id: ds.id, currentACWR: taper.currentACWR, closeCall: taper.closeCall };
+    });
+    const byId = Object.fromEntries(results.map((r) => [r.id, r]));
+    assert.equal(byId['bball-guard'].closeCall, false, 'red-zone bball-guard must not be a close call');
+    assert.equal(byId['soccer-mid'].closeCall, false, 'safe soccer-mid must not be a close call');
+    assert.equal(byId['track-800m'].closeCall, false, 'undertrained track-800m must not be a close call');
+    assert.equal(byId['baseball-pitcher'].closeCall, true, 'borderline baseball-pitcher (1.307) must be a close call');
   });
 });
