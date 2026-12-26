@@ -5,7 +5,7 @@
  */
 
 import { toCSV } from '../engine/csv.js';
-import { computeSafeDailyLoadCeiling } from '../engine/optimizer.js';
+import { computeSafeDailyLoadCeiling, describeGaps, TARGET_RISK } from '../engine/optimizer.js';
 
 /**
  * Trigger a file download in the browser.
@@ -53,7 +53,7 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
   // Compute Safe Daily Load Ceiling for next 7 days
   const ceilingResult = computeSafeDailyLoadCeiling(loads, {
     days: 7,
-    targetRisk: 0.20,
+    targetRisk: TARGET_RISK,
     modelType: 'multi',
     weights: pooledMultiWeights || [0, 0, 0, 0, 0],
     coef: pooledCoef || { b0: -2.5, b1: 0, b2: 3.0 },
@@ -91,12 +91,15 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
       model_type: ceilingResult.modelType,
       avg_ceiling_au: ceilingResult.avgCeiling,
       all_within_target: ceilingResult.allWithinTarget,
+      note: ceilingResult.message,
       daily_ceilings: ceilingResult.ceilings.map((c) => ({
         day: c.day,
         ceiling_load_au: c.ceilingLoad,
         predicted_risk: c.predictedRisk,
         predicted_risk_upper_95ci: c.predictedRiskUpper95,
         projected_acwr: c.projectedACWR,
+        within_target: c.withinTarget,
+        excluded_lower_loads: describeGaps(c),
       })),
     },
     daily: rows,
@@ -112,14 +115,15 @@ export function exportCSV(report) {
   const ceiling = report.safe_daily_load_ceiling;
   const ceilingLines = ceiling && ceiling.daily_ceilings
     ? ceiling.daily_ceilings.map((c) =>
-        `#   Day ${c.day}: ceiling ${c.ceiling_load_au.toFixed(0)} AU | risk ${(c.predicted_risk * 100).toFixed(1)}% (upper 95% CI ${(c.predicted_risk_upper_95ci * 100).toFixed(1)}%) | ACWR ${c.projected_acwr?.toFixed(2) ?? 'N/A'}`
+        `#   Day ${c.day}: ${c.within_target ? 'ceiling' : 'NO LOAD MEETS THE LIMITS, minimum tested'} ${Math.floor(c.ceiling_load_au)} AU | risk ${(c.predicted_risk * 100).toFixed(1)}% (upper 95% CI ${(c.predicted_risk_upper_95ci * 100).toFixed(1)}%) | ACWR ${c.projected_acwr?.toFixed(2) ?? 'N/A'}`
       ).join('\n') + '\n'
     : '';
   const header = `# LoadPulse Report: ${report.meta.athlete} (${report.meta.sport})\n` +
     `# Generated: ${report.meta.generated}\n` +
     `# ACWR-Only Brier: ${report.summary.brier_score?.toFixed(4) ?? 'N/A'} | BSS: ${report.summary.brier_skill_score?.toFixed(4) ?? 'N/A'} | ECE: ${report.summary.ece?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.roc_auc?.toFixed(4) ?? 'N/A'}\n` +
     `# Multi-Feature Brier: ${report.summary.multi_feature_brier_score?.toFixed(4) ?? 'N/A'} | BSS: ${report.summary.multi_feature_brier_skill_score?.toFixed(4) ?? 'N/A'} | ECE: ${report.summary.multi_feature_ece?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.multi_feature_roc_auc?.toFixed(4) ?? 'N/A'}\n` +
-    `# Safe Daily Load Ceiling (target risk ${((ceiling?.target_risk ?? 0.2) * 100).toFixed(0)}%):\n` +
+    `# Daily Load Ceiling (target risk ${((ceiling?.target_risk ?? 0.2) * 100).toFixed(0)}%):\n` +
+    (ceiling?.note ? `# ${ceiling.note}\n` : '') +
     ceilingLines;
   downloadFile(header + csv, `loadpulse-${report.meta.athlete.toLowerCase().replace(/\s+/g, '-')}.csv`, 'text/csv');
 }

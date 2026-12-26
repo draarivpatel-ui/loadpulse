@@ -22,7 +22,8 @@ import {
   computeFatigueSeries, computeMonotonySeries,
 } from './engine/datasets.js';
 import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
-import { suggestTaper, validatePlan, projectACWR, evaluateCloseCall, computeSafeDailyLoadCeiling, SWEET_SPOT_MIN, SWEET_SPOT_MAX } from './engine/optimizer.js';
+import { validatePlan, projectACWR, evaluateCloseCall, computeSafeDailyLoadCeiling, describeShortfall, SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK } from './engine/optimizer.js';
+import { PlanSession } from './engine/plan-session.js';
 import { computeHeadToHead } from './engine/compare.js';
 import { computeTriage, formatVerdict, formatCeiling, ZONE_LABELS } from './engine/triage.js';
 import {
@@ -43,7 +44,7 @@ const state = {
   activeDataset: null,
   customDataset: null,
   analyses: {},
-  optimizerLoads: [],
+  plan: new PlanSession(),
   currentTab: 'overview',
   pooledCoef: null,
   pooledTrainY: null,
@@ -404,11 +405,14 @@ function renderVerdict(triage) {
     'verdict-uncoupled-detail': v.uncoupledDetail,
     'verdict-risk7': v.risk,
     'verdict-baseline': v.baseline,
+    'verdict-ceiling-label': v.ceilingLabel,
     'verdict-ceiling': v.ceiling,
     'verdict-ceiling-detail': v.ceilingDetail,
+    'verdict-warning': v.warning,
     'verdict-note': v.note,
   };
   for (const [id, value] of Object.entries(text)) $(id).textContent = value;
+  $('verdict-warning').hidden = !v.warning;
   $('verdict-acwr').dataset.zone = v.zone;
   $('verdict-uncoupled').dataset.zone = v.uncoupledZone;
 }
@@ -416,13 +420,12 @@ function renderVerdict(triage) {
 /** Jump from the board to the flagged athlete's planner or risk view. */
 function openVerdictAthlete(tab) {
   const id = $('sideline-verdict').dataset.athlete;
-  // Keep a plan the coach already edited; otherwise start from the suggested taper.
-  const freshPlan = state.optimizerDatasetId !== id;
   state.activeDataset = state.datasets.find((d) => d.id === id);
   populateAthleteSelects();
   setActiveDataset(id);
   switchTab(tab);
-  if (tab === 'optimizer' && freshPlan) autoSuggestTaper();
+  // Keep a plan the coach edited by hand; otherwise open on the optimized taper.
+  if (tab === 'optimizer' && !state.plan.hasEdits(id)) autoSuggestTaper();
   window.scrollTo(0, 0);
   $(`tab-${tab}`).focus({ preventScroll: true });
   $(`tab-${tab}`).scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -550,7 +553,7 @@ function renderComparisonTable() {
       <thead>${header}</thead>
       <tbody>${body}</tbody>
     </table>
-    <p class="card-sub" style="margin-top:8px;margin-bottom:0">T = Temporal Held-Out (train post-warm-up days 7-66, test days 67-111). L = Leave-One-Athlete-Out CV (days 7-111: train 3 athletes, test unseen 4th). Reference Brier uses causal training-set prevalence.</p>`;
+    <p class="table-note">T = Temporal Held-Out (train post-warm-up days 7-66, test days 67-111). L = Leave-One-Athlete-Out CV (days 7-111: train 3 athletes, test unseen 4th). Reference Brier uses causal training-set prevalence.</p>`;
 }
 
 /* ============================================================
@@ -856,24 +859,27 @@ function renderOptimizerPanel() {
   const ds = state.activeDataset;
   if (!ds) return;
 
-  const analysis = getActiveAnalysis();
-  const { dates, loads, ewma } = analysis;
-
-  // Initialize optimizer loads if not set or dataset changed
-  if (state.optimizerLoads.length !== 7 || state.optimizerDatasetId !== ds.id) {
-    const recentAvg = loads.slice(-7).reduce((a, b) => a + b, 0) / 7;
-    state.optimizerLoads = Array(7).fill(Math.round(recentAvg));
-    state.optimizerDatasetId = ds.id;
-  }
+  state.plan.ensure(ds.id, ds.loads);
 
   renderOptimizerPlan();
   updateOptimizerProjection();
 }
 
+/** Risk-model options shared by the ceiling, the auto-taper and plan validation. */
+function riskLimits() {
+  return {
+    targetRisk: TARGET_RISK,
+    modelType: 'multi',
+    weights: state.pooledMultiWeights || [0, 0, 0, 0, 0],
+    trainingFeatures: state.pooledTrainMultiX,
+    l2: MULTI_FIT_OPTS.l2,
+  };
+}
+
 function renderOptimizerPlan() {
   const container = $('optimizer-plan');
   const dayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  container.innerHTML = state.optimizerLoads.map((load, i) => `
+  container.innerHTML = state.plan.loads.map((load, i) => `
     <div class="plan-day">
       <div class="plan-day-label">Day ${i + 1} (${dayNames[i]})</div>
       <input type="number" class="plan-day-input" data-day="${i}"
@@ -885,7 +891,7 @@ function renderOptimizerPlan() {
   container.querySelectorAll('.plan-day-input').forEach((input) => {
     input.addEventListener('input', (e) => {
       const day = parseInt(e.target.getAttribute('data-day'), 10);
-      state.optimizerLoads[day] = parseFloat(e.target.value) || 0;
+      state.plan.edit(day, parseFloat(e.target.value));
       updateOptimizerProjection();
     });
   });
@@ -897,7 +903,7 @@ function updateOptimizerProjection() {
   const analysis = getActiveAnalysis();
   const { dates, loads, ewma } = analysis;
 
-  const projected = projectACWR(loads, state.optimizerLoads);
+  const projected = projectACWR(loads, state.plan.loads);
 
   // Update per-day ACWR labels
   for (let i = 0; i < 7; i++) {
@@ -926,42 +932,38 @@ function updateOptimizerProjection() {
   });
 
   // Validation
-  const validation = validatePlan(loads, state.optimizerLoads);
+  const validation = validatePlan(loads, state.plan.loads, { limits: riskLimits() });
   const valEl = $('optimizer-validation');
   if (validation.valid) {
     valEl.className = 'validation-box valid visible';
-    valEl.innerHTML = '<strong>Plan valid.</strong> All 7 days project within safe ACWR bounds.';
+    valEl.innerHTML = '<strong>Plan valid.</strong> All 7 days project at or below 1.30 ACWR and 20% modeled daily risk.';
   } else {
     valEl.className = 'validation-box invalid visible';
     valEl.innerHTML = `<strong>${validation.violations.length} violation(s):</strong><ul>${validation.violations.map((v) => `<li>${v}</li>`).join('')}</ul>`;
   }
 
-  // Safe Daily Load Ceiling
+  // Daily load ceiling
   const ceilingEl = $('optimizer-ceiling');
   if (ceilingEl) {
     const ceilingResult = computeSafeDailyLoadCeiling(loads, {
       days: 7,
-      targetRisk: 0.20,
-      modelType: 'multi',
-      weights: state.pooledMultiWeights || [0, 0, 0, 0, 0],
-      coef: state.pooledCoef || { b0: -2.5, b1: 0, b2: 3.0 },
-      trainingFeatures: state.pooledTrainMultiX,
-      l2: MULTI_FIT_OPTS.l2,
+      ...riskLimits(),
     });
 
     if (ceilingResult.ceilings.length > 0) {
       const rows = ceilingResult.ceilings.map((c) => `
         <tr>
           <td>Day ${c.day}</td>
-          <td><strong>${formatCeiling(c.ceilingLoad)} AU</strong></td>
+          <td>${c.withinTarget ? `<strong>${formatCeiling(c.ceilingLoad)} AU</strong>` : `<strong>None</strong> (minimum tested ${formatCeiling(c.ceilingLoad)} AU)`}</td>
           <td>${(c.predictedRisk * 100).toFixed(1)}%</td>
           <td>${(c.predictedRiskUpper95 * 100).toFixed(1)}%</td>
           <td>${fmt(c.projectedACWR)} ${zoneBadge(acwrZone(c.projectedACWR))}</td>
         </tr>`).join('');
 
       ceilingEl.innerHTML = `
-        <h3 class="stat-section-header">Safe Daily Load Ceiling (AU)</h3>
-        <p class="card-sub">${ceilingResult.message}</p>
+        <h3 class="stat-section-header">${ceilingResult.allWithinTarget ? 'Safe Daily Load Ceiling (AU)' : 'Daily Load Ceiling (AU): limits not met every day'}</h3>
+        <p class="ceiling-note${ceilingResult.allWithinTarget ? '' : ' over-limit'}">${ceilingResult.message}</p>
+        <p class="ceiling-note">Each day's ceiling assumes the earlier days were trained at the loads in this table, so later days can differ from the plan above.</p>
         <table class="comparison-table">
           <thead>
             <tr>
@@ -987,8 +989,7 @@ function autoSuggestTaper() {
   const analysis = getActiveAnalysis();
   const { loads } = analysis;
 
-  const result = suggestTaper(loads, { days: 7, targetMax: SWEET_SPOT_MAX, targetMin: SWEET_SPOT_MIN });
-  state.optimizerLoads = result.plan.map((p) => p.suggestedLoad);
+  const result = state.plan.optimize(ds.id, loads, riskLimits());
   renderOptimizerPlan();
   updateOptimizerProjection();
 
@@ -1005,6 +1006,10 @@ function autoSuggestTaper() {
   const statusEl = $('optimizer-status');
   statusEl.className = `optimizer-status ${acwrZone(result.currentACWR)}`;
   let html = `${result.message}<br>Projected Day 7 ACWR: <strong>${fmt(result.finalACWR)}</strong> ${zoneBadge(acwrZone(result.finalACWR))} &middot; Fitness preserved: <strong>${result.fitnessPreserved ? 'Yes' : 'No'}</strong> (${fmt(result.currentFitness, 0)} &rarr; ${fmt(result.projectedFitness, 0)})`;
+  for (const s of result.shortfalls) {
+    const advice = s.recoveryLoad === 0 ? 'full rest' : `recovery only (${s.recoveryLoad} AU)`;
+    html += `<br>Day ${s.day} is ${advice}: ${describeShortfall(s)}`;
+  }
   if (closeCall) {
     html += `<br><span class="warning-badge close-call">Close-Call Warning: ${closeCallInfo.reason} Final decision requires coach judgment.</span>`;
   }
@@ -1014,9 +1019,7 @@ function autoSuggestTaper() {
 function resetOptimizer() {
   const ds = state.activeDataset;
   if (!ds) return;
-  const analysis = getActiveAnalysis();
-  const recentAvg = analysis.loads.slice(-7).reduce((a, b) => a + b, 0) / 7;
-  state.optimizerLoads = Array(7).fill(Math.round(recentAvg));
+  state.plan.reset(ds.id, ds.loads);
   renderOptimizerPlan();
   updateOptimizerProjection();
 }
@@ -1224,7 +1227,7 @@ function handleCSVUpload(file) {
       else state.datasets.push(custom);
       state.activeDataset = custom;
       delete state.analyses['custom-upload'];
-      state.optimizerDatasetId = null; // new log, so any old 7-day plan is stale
+      state.plan.clear(); // new log, so any old 7-day plan is stale
       // Recompute pooled models and LOAO results with the new dataset included
       const pooledAcwr = fitPooledModel(state.datasets);
       state.pooledCoef = pooledAcwr.coef;
@@ -1242,7 +1245,7 @@ function handleCSVUpload(file) {
       populateAthleteSelects();
       setActiveDataset('custom-upload');
       statusEl.className = 'upload-status success';
-      statusEl.textContent = `Loaded ${loads.length} days of data. ${errors.length > 0 ? errors.length + ' row(s) skipped.' : ''}`;
+      statusEl.textContent = `Loaded ${loads.length} days of data. ${errors.length > 0 ? `${errors.length} row(s) skipped: ${errors.slice(0, 3).join('; ')}` : ''}`;
       switchTab('overview');
     } catch (err) {
       statusEl.className = 'upload-status error';
@@ -1277,6 +1280,7 @@ function setActiveDataset(id) {
   const ds = state.datasets.find((d) => d.id === id);
   if (!ds) return;
   state.activeDataset = ds;
+  state.plan.selectAthlete(id);
   // Sync all selects
   for (const sid of ['acwr-athlete', 'ff-athlete', 'risk-athlete', 'opt-athlete']) {
     const sel = $(sid);
@@ -1337,7 +1341,8 @@ function init() {
   initTheme(() => renderCurrentTab());
 
   // Guided demo: opens on the live verdict, and any manual navigation ends it
-  const demo = new GuidedDemo((tab) => switchTab(tab), {
+  // The planner step opens the flagged athlete's taper, same as the board button
+  const demo = new GuidedDemo((tab) => (tab === 'optimizer' ? openVerdictAthlete(tab) : switchTab(tab)), {
     highlight: $('sideline-verdict'),
     getVerdict: () => formatVerdict(getTriage()),
   });

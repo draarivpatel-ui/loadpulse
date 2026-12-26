@@ -21,6 +21,17 @@ function findHeader(headers, candidates) {
 }
 
 /**
+ * Parse a load, duration or RPE cell. Loads are physical quantities, so NaN,
+ * Infinity (including overflow such as 1e999) and negatives are all invalid.
+ * @param {*} raw
+ * @returns {number|null} finite value >= 0, or null
+ */
+function parseQuantity(raw) {
+  const v = parseFloat(raw);
+  return Number.isFinite(v) && v >= 0 ? Math.abs(v) : null;
+}
+
+/**
  * Parse a CSV string into an array of objects.
  * Handles quoted fields, embedded commas, embedded newlines, and escaped quotes.
  *
@@ -107,22 +118,25 @@ export function parseCSV(text) {
     const rpeKey = findHeader(headers, ['rpe', 'session_rpe', 'srpe']);
 
     if (loadKey) {
-      const lv = parseFloat(row[loadKey]);
-      if (Number.isNaN(lv)) {
-        errors.push(`Row ${i + 1}: invalid load value "${row[loadKey]}"`);
+      const lv = parseQuantity(row[loadKey]);
+      if (lv === null) {
+        errors.push(`Row ${i + 1}: invalid load value "${row[loadKey]}" (needs a finite number, 0 or more)`);
         hasError = true;
       } else {
         row[loadKey] = lv;
       }
     } else if (durationKey && rpeKey) {
       // sRPE mode: compute load = duration * rpe (Foster method)
-      const dur = parseFloat(row[durationKey]);
-      const rpe = parseFloat(row[rpeKey]);
-      if (Number.isNaN(dur)) {
-        errors.push(`Row ${i + 1}: invalid duration value "${row[durationKey]}"`);
+      const dur = parseQuantity(row[durationKey]);
+      const rpe = parseQuantity(row[rpeKey]);
+      if (dur === null) {
+        errors.push(`Row ${i + 1}: invalid duration value "${row[durationKey]}" (needs a finite number, 0 or more)`);
         hasError = true;
-      } else if (Number.isNaN(rpe)) {
-        errors.push(`Row ${i + 1}: invalid rpe value "${row[rpeKey]}"`);
+      } else if (rpe === null) {
+        errors.push(`Row ${i + 1}: invalid rpe value "${row[rpeKey]}" (needs a finite number, 0 or more)`);
+        hasError = true;
+      } else if (!Number.isFinite(dur * rpe)) {
+        errors.push(`Row ${i + 1}: duration x rpe is too large`);
         hasError = true;
       } else {
         row._computedLoad = dur * rpe;
@@ -161,6 +175,7 @@ export function rowsToLoadSeries(rows) {
     } else {
       continue;
     }
+    if (!Number.isFinite(loadValue) || loadValue < 0) continue;
 
     loads.push(loadValue);
     if (injuryKey) {

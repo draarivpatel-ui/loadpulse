@@ -42,15 +42,15 @@ const DEMO_STEPS = [
   {
     title: '7-Day Load Taper Planner',
     body: `<p>The <strong>What-If planner</strong> projects your next 7 days. Adjust any daily load and watch the projected ACWR update in real time.</p>
-           <p>Click <strong>Auto-Suggest Taper</strong> and the optimizer binary-searches the maximum safe load for each day to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness. Daily load changes are capped for smooth, realistic ramps.</p>
-           <p>Every plan is validated against hard danger caps, and the <strong>Safe Daily Load Ceiling</strong> scans non-monotonic risk surfaces to prescribe daily load limits keeping predicted risk &le; 20% and ACWR &le; 1.30 with Fisher-information 95% upper CIs.</p>`,
+           <p>The planner opens on an optimized plan for the athlete on the board. <strong>Auto-Suggest Taper</strong> searches each day's load to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness. Daily increases are capped for smooth, realistic ramps, and no day goes over that day's load ceiling.</p>
+           <p>The <strong>Safe Daily Load Ceiling</strong> scans the risk curve for the highest load with predicted risk &le; 20% and ACWR &le; 1.30, with Fisher-information 95% upper CIs. If no load meets both limits, LoadPulse says so and calls for rest or recovery.</p>`,
     action: { label: 'Open Taper Planner', tab: 'optimizer' },
   },
   {
     title: 'Your Data, Your Export',
     body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or sRPE mode (<code>date,duration_min,rpe,injury,notes</code>, where load = duration &times; RPE per Foster's method), or download the 35-day template to get started.</p>
-           <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and calibrated risk trajectories with metric deltas and a plain-language priority action, then export the full analysis (including Safe Daily Load Ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 491 deterministic unit tests.</p>`,
+           <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and calibrated risk trajectories with metric deltas and a plain-language priority action, then export the full analysis (including daily load ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 518 deterministic unit tests.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];

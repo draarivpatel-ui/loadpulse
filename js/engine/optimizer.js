@@ -12,13 +12,19 @@
 import { ewma, ewmaACWR, LAMBDA_ACUTE, LAMBDA_CHRONIC } from './ewma.js';
 import { banister } from './banister.js';
 import {
-  sigmoid, acwrFeatures, multiFeatures,
+  sigmoid, acwrFeatures, multiFeatures, buildMultiFeatureMatrix, predictMultiFeatureRisks,
 } from './injury-risk.js';
 import { computeFatigueSeries, computeMonotonySeries } from './datasets.js';
 
 export const SWEET_SPOT_MIN = 0.8;
 export const SWEET_SPOT_MAX = 1.3;
 export const DANGER_ZONE = 1.5;
+export const TARGET_RISK = 0.20;
+
+/** Format a load in AU, always rounding down so display never exceeds a limit. */
+export function formatCeiling(load) {
+  return typeof load === 'number' && Number.isFinite(load) ? Math.floor(load).toLocaleString('en-US') : 'N/A';
+}
 
 /**
  * Project EWMA ACWR forward given existing loads and planned future loads.
@@ -80,7 +86,13 @@ export function projectBanister(historicalLoads, plannedLoads, opts = {}) {
  * @param {number} [opts.floorPct=0.3] - min load as fraction of recent avg
  * @param {number} [opts.maxCap] - absolute max daily load cap
  * @param {number} [opts.maxDailyChangePct=0.35] - max day-over-day load change (smoothness cap)
- * @returns {{plan: object[], finalACWR: number|null, fitnessPreserved: boolean, message: string}}
+ * @param {object} [opts.limits] - risk-model options for computeSafeDailyLoadCeiling.
+ *   When given, every planned day also respects that day's ceiling, so Day 1 can
+ *   never exceed the ceiling shown on the triage board. The ceiling wins over the
+ *   smooth-ramp rule and the load floor. If no load meets the limits on a day, the
+ *   plan uses the recovery load closest to them and lists the day in `shortfalls`.
+ * @param {number} [opts.paceACWR] - steer toward this ACWR instead of the default target
+ * @returns {{plan: object[], finalACWR: number|null, fitnessPreserved: boolean, message: string, shortfalls: object[]}}
  */
 export function suggestTaper(historicalLoads, opts = {}) {
   const {
@@ -90,6 +102,8 @@ export function suggestTaper(historicalLoads, opts = {}) {
     floorPct = 0.3,
     maxCap,
     maxDailyChangePct = 0.35,
+    limits = null,
+    paceACWR = null,
   } = opts;
 
   if (!Array.isArray(historicalLoads) || historicalLoads.length === 0) {
@@ -97,6 +111,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
       plan: [],
       finalACWR: null,
       fitnessPreserved: false,
+      shortfalls: [],
       message: 'No historical load data provided.',
     };
   }
@@ -155,8 +170,10 @@ export function suggestTaper(historicalLoads, opts = {}) {
     // Inside sweet spot: maintain current ACWR
     targetACWR = currentACWR;
   }
+  if (paceACWR !== null) targetACWR = paceACWR;
 
   const plan = [];
+  const shortfalls = [];
   let projectedAcute = acuteState;
   let projectedChronic = chronicState;
   let prevLoad = lastLoad;
@@ -203,6 +220,14 @@ export function suggestTaper(historicalLoads, opts = {}) {
     // Clamp to [loadFloor, absMax] and round to 1 decimal for practicality
     suggestedLoad = Math.round(Math.max(loadFloor, Math.min(absMax, suggestedLoad)) * 10) / 10;
 
+    if (limits) {
+      const [limit] = computeSafeDailyLoadCeiling(
+        [...historicalLoads, ...plan.map((p) => p.suggestedLoad)], { ...limits, days: 1 }
+      ).ceilings;
+      suggestedLoad = nearestLoadWithinLimit(suggestedLoad, limit);
+      if (!limit.withinTarget) shortfalls.push({ ...limit, day: d + 1 });
+    }
+
     // Update projected states
     projectedAcute = LAMBDA_ACUTE * suggestedLoad + (1 - LAMBDA_ACUTE) * projectedAcute;
     projectedChronic = LAMBDA_CHRONIC * suggestedLoad + (1 - LAMBDA_CHRONIC) * projectedChronic;
@@ -219,7 +244,8 @@ export function suggestTaper(historicalLoads, opts = {}) {
         : 'danger',
     });
 
-    prevLoad = suggestedLoad;
+    // After a rest day, ramp from the load floor instead of staying stuck at zero
+    prevLoad = Math.max(suggestedLoad, loadFloor);
   }
 
   const finalACWR = plan.length > 0 ? plan[plan.length - 1].projectedACWR : currentACWR;
@@ -247,6 +273,19 @@ export function suggestTaper(historicalLoads, opts = {}) {
 
   const closeCallDetail = evaluateCloseCall(currentACWR, { targetMin, targetMax });
 
+  // Risk limits can squeeze the last days so hard that the plan leaves the sweet
+  // spot. If so, retry with nearby pacing targets and keep the closest that lands.
+  const lands = (acwr) => acwr !== null && acwr >= targetMin && acwr <= targetMax;
+  if (limits && paceACWR === null && !lands(finalACWR)) {
+    const paces = [];
+    for (let i = 1; targetMin + i * 0.05 < targetMax - 1e-9; i++) paces.push(targetMin + i * 0.05);
+    paces.sort((a, b) => Math.abs(a - targetACWR) - Math.abs(b - targetACWR));
+    for (const pace of paces) {
+      const retry = suggestTaper(historicalLoads, { ...opts, paceACWR: pace });
+      if (lands(retry.finalACWR) && retry.fitnessPreserved && retry.shortfalls.length <= shortfalls.length) return retry;
+    }
+  }
+
   return {
     plan,
     currentACWR,
@@ -256,6 +295,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
     projectedFitness: finalFitness,
     closeCall: closeCallDetail.closeCall,
     closeCallDetail,
+    shortfalls,
     message,
   };
 }
@@ -310,10 +350,13 @@ export function evaluateCloseCall(currentACWR, opts = {}) {
  * @param {number[]} historicalLoads
  * @param {number[]} plannedLoads - user's proposed loads for next 7 days
  * @param {object} [opts]
+ * @param {object} [opts.limits] - risk-model options (weights, targetRisk, ...). When
+ *   given, days above the modeled risk target are violations too, and a zero-load day
+ *   is accepted when that day's limits call for full rest.
  * @returns {{valid: boolean, violations: string[], projectedACWR: number[]}}
  */
 export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
-  const { targetMax = SWEET_SPOT_MAX, hardCap = DANGER_ZONE } = opts;
+  const { targetMax = SWEET_SPOT_MAX, hardCap = DANGER_ZONE, limits = null } = opts;
   const violations = [];
   const projectedACWR = projectACWR(historicalLoads, plannedLoads);
 
@@ -323,13 +366,22 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
     if (a > hardCap) {
       violations.push(`Day ${i + 1}: projected ACWR ${a.toFixed(2)} exceeds hard danger cap ${hardCap}`);
     } else if (a > targetMax) {
-      violations.push(`Day ${i + 1}: projected ACWR ${a.toFixed(2)} above sweet spot max ${targetMax}`);
+      violations.push(`Day ${i + 1}: projected ACWR ${fmtOver(a, targetMax, 2)} above sweet spot max ${targetMax}`);
     }
+  }
+
+  if (limits && Array.isArray(limits.weights)) {
+    const { weights, targetRisk = TARGET_RISK } = limits;
+    projectDailyRisk(historicalLoads, plannedLoads, weights).forEach((p, i) => {
+      if (p > targetRisk) {
+        violations.push(`Day ${i + 1}: modeled injury risk ${fmtOver(p * 100, targetRisk * 100, 1)}% above the ${(targetRisk * 100).toFixed(0)}% target`);
+      }
+    });
   }
 
   // Check for zero-load days (complete rest is rarely optimal mid-taper)
   for (let i = 0; i < plannedLoads.length; i++) {
-    if (plannedLoads[i] <= 0) {
+    if (plannedLoads[i] <= 0 && !(limits && restIsPrescribed(historicalLoads, plannedLoads.slice(0, i), limits))) {
       violations.push(`Day ${i + 1}: zero load day may accelerate fitness decay`);
     }
   }
@@ -341,9 +393,57 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
   };
 }
 
+/** Modeled daily injury risk for each planned day (multi-feature model). */
+export function projectDailyRisk(historicalLoads, plannedLoads, weights) {
+  const all = [...historicalLoads, ...plannedLoads];
+  const matrix = buildMultiFeatureMatrix(ewmaACWR(all), computeFatigueSeries(all), computeMonotonySeries(all));
+  return predictMultiFeatureRisks(matrix.slice(historicalLoads.length), weights);
+}
+
+/** Format a value that breaks a limit without rounding it back onto the limit. */
+function fmtOver(value, limit, decimals) {
+  let text = value.toFixed(decimals);
+  for (let d = decimals + 1; value > limit && Number(text) <= limit && d <= 6; d++) text = value.toFixed(d);
+  return text;
+}
+
+/** True when the limits leave no better option than full rest on the next day. */
+function restIsPrescribed(historicalLoads, earlierPlan, limits) {
+  const [limit] = computeSafeDailyLoadCeiling([...historicalLoads, ...earlierPlan], { ...limits, days: 1 }).ceilings;
+  return limit.withinTarget ? limit.ceilingLoad < 1 : limit.recoveryLoad === 0;
+}
+
+/**
+ * Move a planned load onto the nearest load that meets one day's limits.
+ * Prefers stepping down; only steps up when every lower load breaks the limits.
+ */
+function nearestLoadWithinLimit(load, limit) {
+  if (!limit.withinTarget) return limit.recoveryLoad;
+  if (load >= limit.ceilingLoad) return limit.ceilingLoad;
+  const gap = limit.gaps.find((g) => load > (g.below ?? -1) && load < g.above);
+  return gap ? gap.below ?? gap.above : load;
+}
+
 /* ============================================================
    Safe Daily Load Ceiling Prescription
    ============================================================ */
+
+/** Plain-language reason a day has no acceptable load. Shared by board, planner and exports. */
+export function describeShortfall(c, { targetRisk = TARGET_RISK, maxSafeACWR = SWEET_SPOT_MAX } = {}) {
+  const reading = (risk, acwr) => `${fmtOver(risk * 100, targetRisk * 100, 1)}% risk, ACWR ${acwr === null ? 'N/A' : fmtOver(acwr, maxSafeACWR, 2)}`;
+  return `no load meets \u2264 ${(targetRisk * 100).toFixed(0)}% risk and ACWR \u2264 ${maxSafeACWR.toFixed(2)}. `
+    + `The minimum tested ${formatCeiling(c.ceilingLoad)} AU still yields ${reading(c.predictedRisk, c.projectedACWR)}; `
+    + `full rest yields ${reading(c.restRisk, c.restACWR)}.`;
+}
+
+/** Whole-AU ranges below the ceiling that break the limits, e.g. "550 to 1,197 AU"; '' if none. */
+export function describeGaps(c) {
+  return (c.gaps ?? [])
+    .map((g) => [g.below === null ? 0 : Math.floor(g.below) + 1, Math.ceil(g.above) - 1])
+    .filter(([low, high]) => high >= low)
+    .map(([low, high]) => `${formatCeiling(low)} to ${formatCeiling(high)} AU`)
+    .join(' and ');
+}
 
 const FATIGUE_LAMBDA = 2 / (14 + 1);
 const Z_975 = 1.96;
@@ -493,6 +593,42 @@ function fosterMonotony7(window7) {
 }
 
 /**
+ * Find load ranges in [0, ceiling] that break the limits. Edges are bisected and
+ * quantized to 0.1 AU on the acceptable side.
+ *
+ * @param {number} ceiling - a load known to meet the limits
+ * @param {(load: number) => boolean} meetsLimits
+ * @returns {{below: number|null, above: number}[]} last acceptable load under each
+ *   gap (null when the gap starts at full rest) and first acceptable load over it
+ */
+function findGaps(ceiling, meetsLimits) {
+  const STEPS = 400;
+  const edge = (good, bad) => {
+    for (let i = 0; i < 30; i++) {
+      const mid = (good + bad) / 2;
+      if (meetsLimits(mid)) good = mid;
+      else bad = mid;
+    }
+    return good;
+  };
+  const gaps = [];
+  let open = null;
+  let prev = 0;
+  for (let i = 0; i <= STEPS; i++) {
+    const load = i === STEPS ? ceiling : (ceiling * i) / STEPS;
+    const ok = meetsLimits(load);
+    if (!ok && !open) {
+      open = { below: i === 0 ? null : Math.max(0, Math.floor(edge(prev, load) * 10) / 10) };
+    } else if (ok && open) {
+      gaps.push({ ...open, above: Math.min(ceiling, Math.ceil(edge(load, prev) * 10) / 10) });
+      open = null;
+    }
+    prev = load;
+  }
+  return gaps;
+}
+
+/**
  * Compute the Safe Daily Load Ceiling (AU) for the next N days.
  *
  * Uses a deterministic dense grid scan + local refinement (NOT naive binary
@@ -504,6 +640,13 @@ function fosterMonotony7(window7) {
  *
  * Quantizes chosen loads with Math.floor(load * 10) / 10 so rounding never
  * nudges predicted risk above targetRisk.
+ *
+ * The ceiling is the HIGHEST load meeting both limits, not a promise about every
+ * lower load: `gaps` lists the ranges below it that break the limits. Loads under
+ * the floor (down to full rest) are searched only when nothing above it qualifies,
+ * so `withinTarget: false` means no load at all meets both limits. In that case
+ * `ceilingLoad` is the least-bad load tested, and `recoveryLoad` is whichever of
+ * that load or full rest sits closer to the limits.
  *
  * Computes a statistically valid, deterministic 95% upper confidence bound
  * via the penalized Fisher-information / delta-method logit standard error:
@@ -527,7 +670,7 @@ function fosterMonotony7(window7) {
 export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   const {
     days = 7,
-    targetRisk = 0.20,
+    targetRisk = TARGET_RISK,
     maxSafeACWR = SWEET_SPOT_MAX,
     modelType = 'acwr',
     coef = { b0: -2.5, b1: 0, b2: 3.0 },
@@ -650,9 +793,10 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
       };
     };
 
-    // Build deterministic dense grid over [minSafeLoad, maxSearchLoad],
+    // Build deterministic dense grid over [searchMin, maxSearchLoad],
     // explicitly including the closed-form ACWR = maxSafeACWR boundary load.
-    const gridLoads = [];
+    let searchMin = minSafeLoad;
+    let gridLoads = [];
     const span = maxSearchLoad - minSafeLoad;
     for (let i = 0; i <= GRID_STEPS; i++) {
       gridLoads.push(minSafeLoad + (span * i) / GRID_STEPS);
@@ -670,12 +814,25 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     }
     gridLoads.sort((a, b) => a - b);
 
-    const gridEvals = gridLoads.map((l) => evaluateCandidate(l));
+    let gridEvals = gridLoads.map((l) => evaluateCandidate(l));
 
     // Find highest index satisfying BOTH risk <= targetRisk AND acwr <= maxSafeACWR
     let bestFeasibleIdx = -1;
     for (let i = 0; i < gridEvals.length; i++) {
       if (gridEvals[i].feasible) bestFeasibleIdx = i;
+    }
+
+    // Nothing at or above the floor qualifies: look below it, down to full rest.
+    if (bestFeasibleIdx < 0) {
+      const lowLoads = Array.from({ length: GRID_STEPS + 1 }, (_, i) => (minSafeLoad * i) / GRID_STEPS);
+      const lowEvals = lowLoads.map((l) => evaluateCandidate(l));
+      const lowBest = lowEvals.findLastIndex((e) => e.feasible);
+      if (lowBest >= 0) {
+        searchMin = 0;
+        gridLoads = lowLoads;
+        gridEvals = lowEvals;
+        bestFeasibleIdx = lowBest;
+      }
     }
 
     let chosenLoad;
@@ -692,14 +849,14 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
         }
       }
       // Floor to 0.1 AU (never round up!) so rounding never pushes risk > targetRisk
-      chosenLoad = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(bestCont * 10) / 10));
+      chosenLoad = Math.max(searchMin, Math.min(maxSearchLoad, Math.floor(bestCont * 10) / 10));
       let checkEv = evaluateCandidate(chosenLoad);
       if (!checkEv.feasible) {
         // Step down by 0.1 AU within the local bracket if needed, else scan quantized feasible loads
         let found = false;
         for (let step = 1; step <= 20; step++) {
           const down = Math.round((chosenLoad - step * 0.1) * 10) / 10;
-          if (down < minSafeLoad) break;
+          if (down < searchMin) break;
           const ev = evaluateCandidate(down);
           if (ev.feasible) {
             chosenLoad = down;
@@ -711,7 +868,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
           // Check quantized grid loads from highest feasible downward
           for (let i = bestFeasibleIdx; i >= 0; i--) {
             if (!gridEvals[i].feasible) continue;
-            const q = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(gridLoads[i] * 10) / 10));
+            const q = Math.max(searchMin, Math.min(maxSearchLoad, Math.floor(gridLoads[i] * 10) / 10));
             if (evaluateCandidate(q).feasible) {
               chosenLoad = q;
               found = true;
@@ -765,6 +922,8 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     }
 
     const finalEv = evaluateCandidate(chosenLoad);
+    const restEv = evaluateCandidate(0);
+    const excess = (e) => Math.max(0, e.risk / targetRisk - 1) + Math.max(0, (e.acwr ?? 0) / maxSafeACWR - 1);
 
     ceilings.push({
       day: d + 1,
@@ -773,6 +932,10 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
       predictedRiskUpper95: finalEv.upper95,
       projectedACWR: finalEv.acwr,
       withinTarget: finalEv.feasible,
+      gaps: finalEv.feasible ? findGaps(chosenLoad, (load) => evaluateCandidate(load).feasible) : [],
+      restRisk: restEv.risk,
+      restACWR: restEv.acwr,
+      recoveryLoad: finalEv.feasible || excess(finalEv) <= excess(restEv) ? chosenLoad : 0,
     });
 
     // Advance causal state for next day
@@ -787,11 +950,23 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   const avgCeiling = ceilings.reduce((s, c) => s + c.ceilingLoad, 0) / ceilings.length;
   const allWithin = ceilings.every((c) => c.withinTarget);
 
+  const missed = ceilings.filter((c) => !c.withinTarget);
+
   let message;
   if (allWithin) {
-    message = `Safe Daily Load Ceiling: avg ${avgCeiling.toFixed(0)} AU/day keeps predicted risk at or below ${(targetRisk * 100).toFixed(0)}% and ACWR at or below ${maxSafeACWR.toFixed(2)} for all ${days} days.`;
+    message = `Training each day at its ceiling (average ${avgCeiling.toFixed(0)} AU) keeps predicted daily risk at or below ${(targetRisk * 100).toFixed(0)}% and ACWR at or below ${maxSafeACWR.toFixed(2)} for all ${days} days.`;
   } else {
-    message = `Warning: even at minimum safe load, some days exceed the ${(targetRisk * 100).toFixed(0)}% risk target or ${maxSafeACWR.toFixed(2)} ACWR ceiling. Consider rest days.`;
+    message = missed.map((c) => {
+      const earlier = c.day > 1 ? ', after training earlier days at the loads below' : '';
+      return `Rest / recovery needed on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR })}`;
+    }).join(' ');
+  }
+  const gapDays = ceilings
+    .map((c) => [c.day, describeGaps(c)])
+    .filter(([, text]) => text)
+    .map(([day, text]) => `Day ${day}, ${text}`);
+  if (gapDays.length > 0) {
+    message += ` Not every load below a ceiling qualifies. These ranges break the limits: ${gapDays.join('; ')}.`;
   }
 
   return {

@@ -259,6 +259,7 @@ strong, b { font-weight: 700; }
 .board-value[data-zone="caution"] { color: var(--board-caution); }
 .board-value[data-zone="sweet"] { color: var(--board-sweet); }
 .board-value[data-zone="low"] { color: var(--board-low); }
+.triage-caveat { padding: 12px 24px 0; font-size: 1rem; font-weight: 600; color: var(--board-text); }
 .board-note { padding: 10px 24px 12px; font-size: 0.875rem; color: var(--board-muted); }
 
 .demo-highlight {
@@ -346,7 +347,7 @@ strong, b { font-weight: 700; }
 /* ---------- Sections ---------- */
 .card { border-top: 2px solid var(--text); padding-top: 10px; margin-bottom: 36px; min-width: 0; }
 .card h2 { font-family: var(--font-data); font-size: 1.5rem; font-weight: 700; line-height: 1.2; margin-bottom: 8px; }
-.card-sub { font-size: 0.875rem; color: var(--text-muted); margin-bottom: 16px; }
+.table-note { font-size: 0.875rem; color: var(--text-muted); margin-top: 8px; }
 .card code { font-family: var(--font-mono); font-size: 0.8125rem; background: var(--bg-subtle); padding: 2px 5px; overflow-wrap: anywhere; }
 
 /* ---------- Readings ---------- */
@@ -694,6 +695,8 @@ strong, b { font-weight: 700; }
   background: var(--bg-subtle);
 }
 .ceiling-box td { white-space: nowrap; }
+.ceiling-note { font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 16px; }
+.ceiling-note.over-limit { font-weight: 600; color: var(--danger); }
 .ceiling-box[hidden] { display: none; }
 
 /* ---------- Priority action box ---------- */
@@ -760,6 +763,7 @@ strong, b { font-weight: 700; }
   .board-cta .btn { flex: 1; }
   .board-lanes > div { padding: 10px 10px 12px 16px; }
   .board-lanes .board-value { font-size: 2.5rem; }
+  .triage-caveat { padding: 12px 16px 0; }
   .board-note { padding: 10px 16px 14px; }
 
   .lanes thead { display: none; }

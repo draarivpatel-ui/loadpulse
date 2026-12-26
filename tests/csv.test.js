@@ -132,10 +132,30 @@ describe('parseCSV()', () => {
     assert.equal(rows[0].load, 123.456);
   });
 
-  test('handles negative loads', () => {
-    const text = 'date,load\n2026-01-01,-100';
-    const { rows } = parseCSV(text);
-    assert.equal(rows[0].load, -100);
+  for (const bad of ['-100', '-0.5', 'Infinity', '-Infinity', 'NaN', '1e999', '']) {
+    test(`rejects load "${bad}" with a row error and keeps the valid rows`, () => {
+      const { rows, errors } = parseCSV(`date,load\n2026-01-01,${bad}\n2026-01-02,300`);
+      assert.deepEqual(rows.map((r) => r.load), [300]);
+      assert.equal(errors.length, 1);
+      assert.match(errors[0], /^Row 2: invalid load value .*finite number, 0 or more/);
+      assert.deepEqual(rowsToLoadSeries(rows).loads, [300]);
+    });
+  }
+
+  test('rejects negative, infinite and overflowing sRPE inputs', () => {
+    const { rows, errors } = parseCSV(
+      'date,duration_min,rpe\nd1,-60,-5\nd2,60,-5\nd3,Infinity,5\nd4,60,NaN\nd5,1e200,1e200\nd6,60,5'
+    );
+    assert.deepEqual(rowsToLoadSeries(rows).loads, [300]);
+    assert.equal(errors.length, 5);
+  });
+
+  test('rowsToLoadSeries drops negative and infinite loads passed in directly', () => {
+    const { loads, dates } = rowsToLoadSeries([
+      { date: 'a', load: Infinity }, { date: 'b', load: -1 }, { date: 'c', load: NaN }, { date: 'd', load: 5 },
+    ]);
+    assert.deepEqual(loads, [5]);
+    assert.deepEqual(dates, ['d']);
   });
 
   test('handles zero load', () => {

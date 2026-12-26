@@ -192,6 +192,7 @@ const required = [
   'js/engine/optimizer.js',
   'js/engine/compare.js',
   'js/engine/triage.js',
+  'js/engine/plan-session.js',
   'js/charts/charts.js',
   'js/ui/theme.js',
   'js/ui/demo.js',

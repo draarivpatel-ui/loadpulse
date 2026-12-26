@@ -103,7 +103,7 @@ export function renderACWRChart(container, opts) {
     // Zero reference line (prominent)
     el('line', {
       x1: margin.left, y1: y(0), x2: W - margin.right, y2: y(0),
-      stroke: cssVar('--chart-axis'), 'stroke-width': 1.5, opacity: 0.8,
+      stroke: cssVar('--chart-axis'), 'stroke-width': 1.5, 'data-role': 'zero-line',
     }, svg);
     el('text', {
       x: W - margin.right + 4, y: y(0) + 3,
@@ -634,7 +634,7 @@ export function renderReliabilityDiagram(container, opts) {
       const r = Math.max(4, Math.min(14, Math.sqrt(b.count) * 1.8));
       const circle = el('circle', {
         cx, cy, r,
-        fill: series.color, opacity: 0.55,
+        fill: series.color, opacity: 0.8, 'data-role': 'reliability-dot',
         stroke: series.color, 'stroke-width': 2,
       }, svg);
       circle.addEventListener('mousemove', (evt) => {
@@ -659,7 +659,7 @@ export function renderReliabilityDiagram(container, opts) {
   for (const series of [seriesA, seriesB]) {
     if (!series) continue;
     el('line', { x1: legendX, y1: 14, x2: legendX + 20, y2: 14, stroke: series.color, 'stroke-width': 3 }, svg);
-    el('circle', { cx: legendX + 10, cy: 14, r: 4, fill: series.color, opacity: 0.55, stroke: series.color, 'stroke-width': 1.5 }, svg);
+    el('circle', { cx: legendX + 10, cy: 14, r: 4, fill: series.color, opacity: 0.8, stroke: series.color, 'stroke-width': 1.5 }, svg);
     el('text', { x: legendX + 26, y: 17, 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = series.label;
     legendX += 26 + series.label.length * 5.5 + 20;
   }

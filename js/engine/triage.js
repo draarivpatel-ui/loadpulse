@@ -3,8 +3,9 @@
  *
  * Ranks the active roster with the same priority score the head-to-head
  * comparison uses, then builds the verdict for the athlete who needs action
- * first: ACWR, 7-day injury risk against the squad baseline, and the Safe
- * Daily Load Ceiling that steers them back toward the sweet spot.
+ * first: ACWR, 7-day injury risk against the cohort baseline, and tomorrow's
+ * load ceiling. When no load meets the risk and ACWR limits, the verdict says
+ * so and calls for rest or recovery instead of presenting a ceiling as safe.
  *
  * 7-day risk compounds the multi-feature model's daily probabilities over the
  * next 7 days, assuming the last 7 logged loads repeat in order:
@@ -19,10 +20,12 @@ import { ewmaACWR, acwrZone } from './ewma.js';
 import { computeFatigueSeries, computeMonotonySeries } from './datasets.js';
 import { buildMultiFeatureMatrix, predictMultiFeatureRisks } from './injury-risk.js';
 import {
-  computeSafeDailyLoadCeiling, evaluateCloseCall, SWEET_SPOT_MIN, SWEET_SPOT_MAX,
+  computeSafeDailyLoadCeiling, evaluateCloseCall, describeShortfall, describeGaps, formatCeiling,
+  SWEET_SPOT_MIN, SWEET_SPOT_MAX, TARGET_RISK,
 } from './optimizer.js';
 import { priorityScore } from './compare.js';
 
+export { formatCeiling };
 export const HORIZON_DAYS = 7;
 
 export const ZONE_LABELS = {
@@ -99,7 +102,7 @@ export function computeTriage(athletes, model = {}) {
   const recent = top.loads.slice(-HORIZON_DAYS);
   const { ceilings, avgCeiling } = Array.isArray(weights)
     ? computeSafeDailyLoadCeiling(top.loads, {
-      days: HORIZON_DAYS, targetRisk: 0.20, modelType: 'multi', weights, trainingFeatures, l2,
+      days: HORIZON_DAYS, targetRisk: TARGET_RISK, modelType: 'multi', weights, trainingFeatures, l2,
     })
     : { ceilings: [], avgCeiling: null };
   const back = ceilings.find((c) => c.projectedACWR >= SWEET_SPOT_MIN && c.projectedACWR <= SWEET_SPOT_MAX);
@@ -113,6 +116,8 @@ export function computeTriage(athletes, model = {}) {
       ...top,
       recentAvg: recent.reduce((a, b) => a + b, 0) / recent.length,
       ceilingNext: ceilings[0]?.ceilingLoad ?? null,
+      limit: ceilings[0] ?? null,
+      missedDays: ceilings.filter((c) => !c.withinTarget).length,
       ceilingAvg: ceilings.length > 0 ? avgCeiling : null,
       sweetSpotDay: back?.day ?? null,
     },
@@ -122,15 +127,18 @@ export function computeTriage(athletes, model = {}) {
   };
 }
 
-/** Format a load limit in AU, always rounding down so display never exceeds it. */
-export function formatCeiling(load) {
-  return isNum(load) ? Math.floor(load).toLocaleString('en-US') : 'N/A';
-}
-
 /** Format a probability; near-certain model output is never shown as 100%. */
 export function formatPct(p) {
   if (!isNum(p)) return 'N/A';
   return p > 0.999 ? '>99.9%' : `${(p * 100).toFixed(1)}%`;
+}
+
+function ceilingDetail(lead, noSafeLoad) {
+  if (noSafeLoad) return 'over the limits, not a target';
+  const average = lead.missedDays > 0
+    ? `no qualifying load on ${lead.missedDays} of ${HORIZON_DAYS} days`
+    : `7-day average ${formatCeiling(lead.ceilingAvg)}`;
+  return `${average}, last week ${formatCeiling(lead.recentAvg)}`;
 }
 
 /**
@@ -143,15 +151,24 @@ export function formatVerdict(triage) {
   if (!triage) return null;
   const { lead, baseline, topRisk } = triage;
   const cap = formatCeiling(lead.ceilingNext);
+  const noSafeLoad = lead.limit?.withinTarget === false;
+  const gaps = noSafeLoad ? '' : describeGaps(lead.limit ?? {});
+  const verb = { low: 'Build, ', sweet: 'Hold, ' }[lead.zone];
 
   let action;
   if (lead.zone === 'unknown' || lead.ceilingNext === null) action = 'Log more sessions';
-  else if (lead.zone === 'low') action = `Build, up to ${cap} AU tomorrow`;
-  else if (lead.zone === 'sweet') action = `Hold, up to ${cap} AU tomorrow`;
+  else if (noSafeLoad) action = lead.limit.recoveryLoad === 0 ? 'Full rest tomorrow' : 'Recovery only tomorrow';
+  else if (lead.ceilingNext < 1) action = 'Full rest tomorrow';
+  else if (gaps) action = `${verb ?? ''}${verb ? 'ceiling' : 'Ceiling'} ${cap} AU tomorrow`;
+  else if (verb) action = `${verb}up to ${cap} AU tomorrow`;
   else action = `Cap tomorrow at ${cap} AU`;
 
+  let warning = '';
+  if (noSafeLoad) warning = `Rest / recovery needed: ${describeShortfall(lead.limit)}`;
+  else if (gaps) warning = `${cap} AU is the highest load that meets the limits, but not every lower load does: ${gaps} would exceed ${(TARGET_RISK * 100).toFixed(0)}% modeled daily risk.`;
+
   const notes = [];
-  if (lead.zone !== 'sweet' && lead.zone !== 'unknown' && lead.ceilingNext !== null) {
+  if (!noSafeLoad && lead.zone !== 'sweet' && lead.zone !== 'unknown' && lead.ceilingNext !== null) {
     const range = `${SWEET_SPOT_MIN} to ${SWEET_SPOT_MAX} sweet spot`;
     notes.push(lead.sweetSpotDay !== null
       ? `At the daily ceiling, ACWR is back in the ${range} on day ${lead.sweetSpotDay}.`
@@ -180,9 +197,12 @@ export function formatVerdict(triage) {
     uncoupledZone: acwrZone(lead.uncoupled),
     uncoupledDetail: isNum(lead.uncoupled) ? 'rolling 7:28, no overlap' : 'needs 35 logged days',
     risk: formatPct(lead.risk7),
-    baseline: `if last week repeats, baseline ${formatPct(baseline)}`,
+    baseline: `Projected if last week repeats. Cohort baseline: ${formatPct(baseline)}.`,
+    noSafeLoad,
+    ceilingLabel: noSafeLoad ? 'Minimum load tested' : gaps ? 'Highest load on target' : 'Safe daily load ceiling',
     ceiling: cap,
-    ceilingDetail: `7-day average ${formatCeiling(lead.ceilingAvg)}, last week ${formatCeiling(lead.recentAvg)}`,
+    ceilingDetail: ceilingDetail(lead, noSafeLoad),
+    warning,
     note: notes.join(' '),
   };
 }

@@ -87,8 +87,11 @@ test('formatPct: near-certain risk is never shown as 100%', () => {
 
 test('formatVerdict: action wording follows the zone', () => {
   const action = (loads) => formatVerdict(computeTriage([athlete('x', loads)], MODEL)).action;
-  assert.match(action(spiked), /^Cap tomorrow at [\d,]+ AU$/);
-  assert.match(action(rested), /^Build, up to [\d,]+ AU tomorrow$/);
+  assert.match(action([...varied(42), ...varied(7, 2)]), /^Cap tomorrow at [\d,]+ AU$/);
+  assert.equal(action(spiked), 'Full rest tomorrow');
+  assert.match(action(rested), /^Build, ceiling [\d,]+ AU tomorrow$/, 'lower loads break the target here');
+  const steady = { ...MODEL, weights: [-4, 0, 0, 0, 0] };
+  assert.match(formatVerdict(computeTriage([athlete('x', rested)], steady)).action, /^Build, up to [\d,]+ AU tomorrow$/);
   assert.match(action(varied(49)), /^Hold, up to [\d,]+ AU tomorrow$/);
   assert.equal(action(new Array(40).fill(0)), 'Log more sessions');
 });
@@ -112,4 +115,9 @@ test('formatVerdict: short logs show N/A for uncoupled ACWR, never NaN', () => {
   assert.equal(v.uncoupledDetail, 'needs 35 logged days');
   assert.doesNotMatch(JSON.stringify(v), /NaN|undefined/);
   assert.equal(formatVerdict(null), null);
+});
+
+test('formatVerdict: baseline reads as a separate cohort figure', () => {
+  const v = formatVerdict(computeTriage([athlete('a', varied(49))], MODEL));
+  assert.match(v.baseline, /^Projected if last week repeats\. Cohort baseline: \d+\.\d%\.$/);
 });
