@@ -22,8 +22,8 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
    - **Multi-Feature Workload Logistic Model**: strictly causal observable daily-load features `[1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]`, combining EWMA ACWR, causal 14-day cumulative fatigue EWMA (normalized by expanding causal mean over days 0..d, zero future leakage), and causal trailing 7-day Foster (1998) Training Monotony (`mean / SD`).
    
    Two complementary validation strategies fit strictly on post-warm-up training splits and report honest out-of-sample metrics side by side:
-   - **Temporal Held-Out Validation**: trains on post-warm-up earliest 60% of days (days 7-66, excluding hard-coded zero-injury warm-up days 0-6), tests on the strictly future 40% (days 67-111). Zero future leakage, matching time-ordered validation best practices.
-   - **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on post-warm-up days 7-111 of 3 athletes, tests on post-warm-up days 7-111 of the completely unseen 4th. Tests true cross-athlete generalization.
+   - **Temporal Held-Out Validation**: fits on a pool of all athletes' post-warm-up days 7-66 (excluding hard-coded zero-injury warm-up days 0-6), then evaluates each athlete's strictly future days 67-111. Zero future leakage, matching time-ordered validation best practices. This tests within-season forecasting with cross-athlete training data.
+   - **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on post-warm-up days 7-111 of 3 athletes, tests on post-warm-up days 7-111 of the completely unseen 4th held out entirely. Tests pure cross-athlete generalization.
    
    Both report **95% bootstrap confidence intervals** (1000 seeded iterations, skipping single-class AUC resamples to avoid artificial 0.5 bias) for AUC and Brier score, **causal training-prevalence Brier Skill Score (BSS)**, and **Expected Calibration Error (ECE)**, with automatic **low-confidence warnings** when positive injury events fall below 10 or CI width exceeds 0.25. Additional metrics include precision/recall/F1 at configurable alert thresholds (0.10, 0.20, 0.30), ROC curve, and a dual-model Reliability Diagram with an optional single-model 10-bin breakdown. Four deterministic synthetic multi-sport seasons provide a reproducible demonstration benchmark whose hazard incorporates non-quadratic ACWR thresholds, causal 14-day cumulative fatigue, causal 7-day Foster (1998) training monotony, seeded sleep/recovery variability, and a 7-day warm-up. Custom CSV upload supports both raw load and sRPE (duration x RPE) input modes.
 
@@ -44,7 +44,7 @@ A 6-step guided judge demo walks through every feature, opening on the red-zone 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v9`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v10`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
 - **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, and optimizer projection chart.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
@@ -75,6 +75,7 @@ loadpulse-aqx/
 │   │   ├── ewma.js            # EWMA and rolling ACWR
 │   │   ├── banister.js        # Fitness-Fatigue model
 │   │   ├── injury-risk.js     # Logistic risk + calibration + fitting
+│   │   ├── ablation.js        # Deterministic 4-variant feature ablation study
 │   │   ├── datasets.js        # 4 synthetic seasons (seeded PRNG)
 │   │   ├── csv.js             # CSV parser and formatter
 │   │   ├── optimizer.js       # Tapering optimizer + safe load ceiling
@@ -91,6 +92,7 @@ loadpulse-aqx/
 │   ├── ewma.test.js
 │   ├── banister.test.js
 │   ├── injury-risk.test.js
+│   ├── ablation.test.js
 │   ├── csv.test.js
 │   ├── optimizer.test.js
 │   ├── datasets.test.js
@@ -120,11 +122,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 529 deterministic unit tests (node --test)
+npm test        # Run 560 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 529 tests, 529 passed, 0 failed.**
+**Verified test count: 560 tests, 560 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -143,6 +145,8 @@ Tests cover:
 - Expected Calibration Error (`expectedCalibrationError`) bounded in [0, 1] with perfect-calibration zero
 - Causal BSS/ECE integration in temporal held-out and LOAO-CV results for both models
 - CSV parser edge cases (quoted thousands such as `"1,000"`, embedded commas, CRLF, malformed grouping, trailing text, invalid rows, negative, `NaN`, `Infinity` and overflowing loads)
+- HTML escaping (`escapeHtml`) neutralizing XSS payloads (`<img src=x onerror=alert(1)>`, `<script>`) in CSV date fields at every HTML sink, with raw data arrays staying clean for exports
+- Deterministic 4-variant feature ablation study: exact feature vector shapes, determinism, zero-future-leakage causality, exact known AUC values, and empirical invariants (fatigue hurts temporal, monotony helps LOAO, ACWR-only beats full on temporal, full beats ACWR-only on LOAO)
 - sRPE CSV mode (duration_min x rpe = load, Foster method)
 - CSV template round-trip (35 rows, passes upload validator)
 - Tapering optimizer constraints (floor, cap, target ACWR, fitness preservation, smooth daily ramps, projected-day danger-zone clamp without overshoot, non-degenerate close-call detection)
@@ -205,7 +209,20 @@ Multi-Feature LOAO AUC range: **0.4119 to 0.6858**
 
 **Causal BSS & Late-Season Regime Note:** Brier Skill Score is computed strictly against the causal training-set prevalence reference `p_train` (`BS_ref = mean((p_train - testY)^2)` excluding hard-coded zero-injury warm-up days 0-6) rather than an oracle future test-set base rate. Held-out days 67-111 deliberately span late-season ending regimes (tournament crunches and post-season shutdowns), so base-rate shift and small event counts naturally produce modest or negative BSS and wide bootstrap CIs.
 
-Low-confidence warnings are displayed when positive events fall below 10 or CI width exceeds 0.25. Notice the honest contrast: across full-season cross-athlete generalization (LOAO-CV), adding causal 14-day fatigue and Foster (1998) monotony lifts AUC on three of four athletes (e.g., Soccer Midfielder from 0.5622 to 0.6858) and achieves positive causal BSS on three of four athletes, yet on the short temporal split (days 7-66 before late-season tournament spikes or shutdowns), the extra parameters overfit early-season monotony patterns and underperform the simpler ACWR baseline (which achieves positive causal BSS on all four athletes). Comparing ACWR-only vs. multi-feature workload directly operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance.
+Low-confidence warnings are displayed when positive events fall below 10 or CI width exceeds 0.25.
+
+### Feature Ablation Study (deterministic, 4 variants)
+
+To diagnose exactly which feature helps or hurts on each validation split, LoadPulse computes a deterministic 4-variant ablation study live in the Validation panel. Both validation strategies are evaluated for each variant:
+
+| Feature Set | Temporal AUC (mean) | Temporal Brier (mean) | LOAO AUC (mean) | LOAO Brier (mean) |
+|---|---|---|---|---|
+| ACWR-only `[1, x, x^2]` | **0.6352** | **0.1870** | 0.5446 | **0.1588** |
+| ACWR + fatigue `[1, x, x^2, fatigue14-1]` | 0.4044 | 0.1915 | 0.5282 | 0.1648 |
+| ACWR + monotony `[1, x, x^2, max(0, monotony7-1.5)]` | 0.4657 | 0.1931 | 0.5742 | 0.1651 |
+| Full multi-feature `[1, x, x^2, fatigue14-1, max(0, monotony7-1.5)]` | 0.4421 | 0.1950 | **0.5757** | 0.1650 |
+
+**Measured result (not hypothesis):** The ablation isolates the cause of the multi-feature model's temporal underperformance. Adding **causal 14-day fatigue alone drops temporal mean AUC from 0.6352 to 0.4044** (the largest single-feature regression) and also slightly hurts LOAO (0.5446 to 0.5282), making fatigue a net negative on both splits. Adding **Foster (1998) monotony alone drops temporal mean AUC to 0.4657** but **lifts LOAO mean AUC to 0.5742** (above ACWR-only's 0.5446). The full model's LOAO advantage (0.5757 vs 0.5446) is therefore entirely attributable to monotony, while its temporal deficit (0.4421 vs 0.6352) is driven by both extra features, with fatigue the worse offender. In short: monotony helps cross-athlete generalization but hurts within-season temporal forecasting; fatigue hurts both. This empirical decomposition replaces the earlier unverified overfitting hypothesis and directly operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance.
 
 ### Synthetic Data Limitation
 
@@ -223,7 +240,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 529 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 560 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

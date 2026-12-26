@@ -828,7 +828,10 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     if (bestFeasibleIdx < 0) {
       const lowLoads = Array.from({ length: GRID_STEPS + 1 }, (_, i) => (minSafeLoad * i) / GRID_STEPS);
       const lowEvals = lowLoads.map((l) => evaluateCandidate(l));
-      const lowBest = lowEvals.findLastIndex((e) => e.feasible);
+      let lowBest = -1;
+      for (let i = lowEvals.length - 1; i >= 0; i--) {
+        if (lowEvals[i].feasible) { lowBest = i; break; }
+      }
       if (lowBest >= 0) {
         searchMin = 0;
         gridLoads = lowLoads;

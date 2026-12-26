@@ -31,7 +31,22 @@ function parseQuantity(raw) {
   const token = String(raw).trim();
   if (!/^[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(token)) return null;
   const v = Number(token.replaceAll(',', ''));
-  return Number.isFinite(v) && v >= 0 ? Math.abs(v) : null;
+  // v >= 0 already excludes negatives; -0 passes and is correctly returned as -0 (== 0).
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+/**
+ * Escape a string for safe insertion into HTML.
+ * Prevents XSS when user-supplied CSV strings (dates, notes, athlete names)
+ * flow into innerHTML sinks. Applied at HTML sinks, not on raw data arrays,
+ * so CSV exports and analytics stay clean.
+ * @param {*} s
+ * @returns {string}
+ */
+export function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[c]);
 }
 
 /**

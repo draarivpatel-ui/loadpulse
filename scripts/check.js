@@ -187,6 +187,7 @@ const required = [
   'js/engine/ewma.js',
   'js/engine/banister.js',
   'js/engine/injury-risk.js',
+  'js/engine/ablation.js',
   'js/engine/datasets.js',
   'js/engine/csv.js',
   'js/engine/optimizer.js',

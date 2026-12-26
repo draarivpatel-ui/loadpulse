@@ -4,7 +4,7 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v9';
+const CACHE_NAME = 'loadpulse-v10';
 const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [
@@ -15,6 +15,7 @@ const ASSETS = [
   'js/engine/ewma.js',
   'js/engine/banister.js',
   'js/engine/injury-risk.js',
+  'js/engine/ablation.js',
   'js/engine/datasets.js',
   'js/engine/csv.js',
   'js/engine/optimizer.js',

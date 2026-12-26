@@ -5,6 +5,7 @@
  */
 
 import { ZONE_LABELS, formatPct } from '../engine/triage.js';
+import { escapeHtml } from '../engine/csv.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -222,14 +223,14 @@ export function renderACWRChart(container, opts) {
     hoverLine.setAttribute('x2', x(i));
     hoverLine.setAttribute('opacity', 0.4);
 
-    let html = `<strong>${dates[i]}</strong><br>`;
+    let html = `<strong>${escapeHtml(dates[i])}</strong><br>`;
     series.forEach((s, si) => {
       const v = s.values[i];
       if (v !== null && !Number.isNaN(v)) {
         hoverDots[si].setAttribute('cx', x(i));
         hoverDots[si].setAttribute('cy', y(v));
         hoverDots[si].setAttribute('opacity', 1);
-        html += `<span style="color:${s.color}">&#9679;</span> ${s.name}: <strong>${fmt(v)}</strong><br>`;
+        html += `<span style="color:${s.color}">&#9679;</span> ${escapeHtml(s.name)}: <strong>${fmt(v)}</strong><br>`;
       } else {
         hoverDots[si].setAttribute('opacity', 0);
       }
@@ -380,12 +381,12 @@ export function renderFitnessFatigueChart(container, opts) {
     hoverLine.setAttribute('x2', x(i));
     hoverLine.setAttribute('opacity', 0.4);
 
-    let html = `<strong>${dates[i]}</strong><br>`;
+    let html = `<strong>${escapeHtml(dates[i])}</strong><br>`;
     seriesDefs.forEach((s, si) => {
       hoverDots[si].setAttribute('cx', x(i));
       hoverDots[si].setAttribute('cy', y(s.values[i]));
       hoverDots[si].setAttribute('opacity', 1);
-      html += `<span style="color:${s.color}">&#9679;</span> ${s.name}: <strong>${fmt(s.values[i], 1)}</strong><br>`;
+      html += `<span style="color:${s.color}">&#9679;</span> ${escapeHtml(s.name)}: <strong>${fmt(s.values[i], 1)}</strong><br>`;
     });
     showTooltip(evt, html);
   });
@@ -828,13 +829,13 @@ export function renderHeadToHeadChart(container, opts) {
     hoverLine.setAttribute('x2', x(i));
     hoverLine.setAttribute('opacity', 0.4);
 
-    let html = `<strong>${dates[i] || `Day ${i + 1}`}</strong><br>`;
+    let html = `<strong>${escapeHtml(dates[i] || `Day ${i + 1}`)}</strong><br>`;
     for (const athlete of [athleteA, athleteB]) {
       const a = athlete.acwr && i < athlete.acwr.length ? athlete.acwr[i] : null;
       const r = athlete.risk && i < athlete.risk.length ? athlete.risk[i] : null;
       const acwrText = (a !== null && a !== undefined && Number.isFinite(a)) ? fmt(a) : 'N/A';
       const riskText = (r !== null && r !== undefined && Number.isFinite(r)) ? (r * 100).toFixed(1) + '%' : 'N/A';
-      html += `<span style="color:${athlete.color}">&#9679;</span> <strong>${athlete.name}</strong><br>`;
+      html += `<span style="color:${athlete.color}">&#9679;</span> <strong>${escapeHtml(athlete.name)}</strong><br>`;
       html += `&nbsp;&nbsp;ACWR: ${acwrText}<br>`;
       html += `&nbsp;&nbsp;Risk: ${riskText}<br>`;
     }
@@ -874,7 +875,7 @@ export function renderRiskMatrix(container, athletes) {
   const rows = athletes.map((a, i) => `
     <tr>
       <td class="lane-no">${i + 1}</td>
-      <th scope="row"><strong>${a.name}</strong> <span class="lane-sport">${a.sport}</span></th>
+      <th scope="row"><strong>${escapeHtml(a.name)}</strong> <span class="lane-sport">${escapeHtml(a.sport)}</span></th>
       <td class="lane-acwr zone-${a.zone}" data-label="ACWR">${fmt(a.acwr)}</td>
       <td class="lane-track-cell" aria-hidden="true">
         <div class="lane-track">${bands}${a.acwr === null ? '' : `<b class="lane-marker ${a.zone}" style="left:${pct(a.acwr)}"></b>`}</div>

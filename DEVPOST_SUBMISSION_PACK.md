@@ -17,7 +17,7 @@ Zero-backend athlete workload and injury-risk workbench
 
 ## Elevator Pitch (280 chars)
 
-Zero-backend athlete workload workbench: EWMA and rolling ACWR with coupling bias, Banister Fitness-Fatigue, dual injury-risk validation (causal BSS, ECE, reliability diagram), 7-day taper + safe load ceiling, and head-to-head comparison. Fully offline, 529 tests.
+Zero-backend athlete workload workbench: EWMA and rolling ACWR with coupling bias, Banister Fitness-Fatigue, dual injury-risk validation (causal BSS, ECE, reliability diagram), deterministic feature ablation study, 7-day taper + safe load ceiling, and head-to-head comparison. Fully offline, 560 tests.
 
 ---
 
@@ -50,8 +50,10 @@ LoadPulse is a static web app that runs entirely in the browser with zero backen
 - **ACWR-Only Baseline**: `risk = sigmoid(b0 + b1*(ACWR-1.0) + b2*(ACWR-1.0)^2)` kept intact so coaches and judges can inspect the single-ratio baseline directly.
 - **Multi-Feature Workload Logistic Model**: strictly causal observable daily-load features `[1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]`, combining EWMA ACWR, causal 14-day cumulative fatigue EWMA (normalized by expanding causal mean over days 0..d, zero future leakage), and causal trailing 7-day Foster (1998) Training Monotony (`mean / SD`, capped at 10 with SD floored at 10% of window mean).
 - **Deterministic fitting**: batch gradient descent with L2 regularization fitted strictly on post-warm-up training splits (days 7-66 for Temporal Held-Out; post-warm-up days 7-111 of 3 training athletes for LOAO-CV).
-- **Temporal Held-Out Validation**: trains on the post-warm-up earliest 60% of days (days 7-66, excluding hard-coded zero-injury warm-up days 0-6), tests on the strictly future 40% (days 67-111). Zero future leakage, matching time-ordered validation best practices.
-- **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on post-warm-up days 7-111 of 3 athletes, tests on post-warm-up days 7-111 of the completely unseen 4th. Tests true cross-athlete generalization.
+- **Temporal Held-Out Validation**: fits on a pool of all athletes' post-warm-up days 7-66 (excluding hard-coded zero-injury warm-up days 0-6), then evaluates each athlete's strictly future days 67-111. Zero future leakage. This tests within-season forecasting with cross-athlete training data.
+- **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on post-warm-up days 7-111 of 3 athletes, tests on post-warm-up days 7-111 of the completely unseen 4th held out entirely. Tests pure cross-athlete generalization.
+- **Cross-athlete pooling disclosure**: Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111, while LOAO-CV holds out one athlete entirely. The two strategies are complementary: temporal tests within-season forecasting with cross-athlete training data; LOAO-CV tests pure cross-athlete generalization.
+- **Deterministic Feature Ablation Study**: a live-computed 4-variant ablation table in the Validation panel isolates exactly which feature helps or hurts on each split (see Validated Model Performance below for exact measured numbers).
 - **95% Bootstrap Confidence Intervals**: 1000 seeded bootstrap iterations (skipping single-class AUC resamples to avoid artificial 0.5 bias) for both AUC and Brier score, displayed alongside point estimates for both models.
 - **Low-Confidence Warnings**: automatic badges when positive injury events fall below 10 or CI width exceeds 0.25, honestly flagging unreliable metrics.
 - **Brier score** with causal training-prevalence reference comparison: model is only marked green when it beats the causal training-prevalence baseline `BS_ref = mean((p_train - testY)^2)`.
@@ -100,8 +102,8 @@ A 6-step interactive walkthrough covers: (1) who needs action first, read from t
 | Frontend | Vanilla JS (ES modules) | Zero frameworks, zero build step |
 | Charts | Hand-rolled SVG | Interactive tooltips, responsive viewBox |
 | Styling | CSS custom properties | Light/dark theme, system preference detection |
-| Offline | Service worker (cache-first) | Cache `loadpulse-v9`, all 16 asset files cached; cleanup scoped to loadpulse- prefix |
-| Tests | node:test (built-in) | 529 deterministic unit tests |
+| Offline | Service worker (cache-first) | Cache `loadpulse-v10`, 18 cached entries (17 files plus navigation root); cleanup scoped to loadpulse- prefix |
+| Tests | node:test (built-in) | 560 deterministic unit tests |
 | Checks | Custom Node script | Syntax, zero external URLs, .nojekyll |
 | Hosting | GitHub Pages / static | .nojekyll for zero-config deployment |
 
@@ -117,7 +119,7 @@ All computation is pure deterministic JavaScript. The synthetic data generator u
 
 ## Testing
 
-**Verified test count: 529 tests, 529 passed, 0 failed, 0 skipped.**
+**Verified test count: 560 tests, 560 passed, 0 failed, 0 skipped.**
 
 ```bash
 npm test        # node --test tests/*.test.js
@@ -131,7 +133,8 @@ npm run check   # syntax + zero external URLs + .nojekyll
 | ewma.js | 46 | Decay constants, recurrence relation, coupled vs uncoupled math, coupling bias direction, zone classification boundaries |
 | banister.js | 33 | Impulse response decay rates, steady-state convergence, readiness formula, taper supercompensation, normalization |
 | injury-risk.js | 167 | Sigmoid properties, U-shaped risk curve, ACWR-only and multi-feature logistic regression fitting (gradient descent + L2), chronological temporal split with zero future leakage, LOAO-CV for both models, deterministic bootstrap 95% CIs (skipping single-class AUC resamples) with low-confidence flags, held-out evaluation, causal training-prevalence reference Brier (`causalReferenceBrier`) and post-warm-up filtering, exact Brier scores, exact ROC-AUC values, precision/recall at thresholds, calibration bins, publication-grade calibration curve with bin edges and ECE, Brier Skill Score exact values and edge cases, Expected Calibration Error bounded in [0,1], causal BSS/ECE integration in temporal and LOAO results for both models |
-| csv.js | 83 | Quoted thousands, strict numeric cells, quoted fields, embedded commas, escaped quotes, CRLF/CR line endings, invalid rows, round-trip integrity, 35-row template validity, upload validator round-trip, sRPE mode (duration_min x rpe), rejection of negative, `NaN`, `Infinity` and overflowing loads |
+| ablation.js | 24 | Deterministic 4-variant feature ablation: exact feature vector shapes for all 4 variants, determinism (same input produces identical output), zero-future-leakage causality (perturbing test-period loads leaves training features bit-identical), exact known AUC values matching documented results, empirical invariants (fatigue hurts temporal, monotony helps LOAO, ACWR-only beats full on temporal, full beats ACWR-only on LOAO), fit-opt constants |
+| csv.js | 90 | Quoted thousands, strict numeric cells, quoted fields, embedded commas, escaped quotes, CRLF/CR line endings, invalid rows, round-trip integrity, 35-row template validity, upload validator round-trip, sRPE mode (duration_min x rpe), rejection of negative, `NaN`, `Infinity` and overflowing loads, HTML escaping (`escapeHtml`) neutralizing XSS payloads in CSV date fields at HTML sinks with raw data arrays staying clean |
 | optimizer.js | 86 | Projection accuracy, taper constraints (floor, cap, target), smooth daily ramp caps, projected-day danger-zone monotonic reduction without undertraining overshoot, Varsity Basketball Guard sweet-spot taper, non-degenerate close-call detection, zero-load trap fix, plan validation, determinism, fitness preservation, Safe Daily Load Ceiling (dense grid scan + local refinement on non-monotonic monotony and U-shaped ACWR curves, joint risk <= targetRisk and ACWR <= 1.30, floor quantization, Varsity Basketball Guard red-zone regression, penalized Fisher-information / delta-method upper 95% CI, short histories including exact 28-day and 7-day histories with zero NaN, determinism, both model types) |
 | datasets.js | 62 | PRNG determinism, uniform distribution, profile integrity, season generation, date consecutiveness, injury label validity, 7-day warm-up period, Foster (1998) causal monotony (`mean / SD`), causal 14-day fatigue EWMA, zero-future-leakage causality regression across days 67-111, ending-zone differentiation (red-zone > 1.5, sweet-spot 0.8-1.3, undertrained < 0.8, caution 1.3-1.5) |
 | compare.js | 18 | Head-to-head metric deltas (ACWR, monotony, strain, readiness, calibrated risk), priority action sentence generation, identical and tied selection guards, null calibratedRisk N/A formatting, mismatched season length handling (28d vs 112d), zone classification, close-call flags, determinism, red-zone priority detection |
@@ -142,7 +145,7 @@ npm run check   # syntax + zero external URLs + .nojekyll
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 529 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 560 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
 
 ---
 
@@ -150,7 +153,7 @@ This project was developed by a solo developer with AI coding assistants. The an
 
 1. **Coupling bias made visible.** Most ACWR tools hide the mathematical coupling problem. LoadPulse shows coupled and uncoupled side by side with a dedicated zero-centered bias chart, educating coaches about why the choice of formula matters.
 
-2. **Dual validation with uncertainty quantification and calibration metrics, not just discrimination.** The injury-risk module validates with two complementary strategies: temporal held-out (train on past, test on strictly future days with zero leakage) and Leave-One-Athlete-Out CV (train on 3 athletes, test on the unseen 4th). Both report 95% bootstrap confidence intervals, Brier Skill Score vs climatology, Expected Calibration Error, and automatic low-confidence warnings for small samples. A publication-grade dual-model reliability diagram makes calibration visually inspectable. A model that ranks well but predicts poorly calibrated probabilities, or that cannot generalize to unseen athletes, is dangerous in practice.
+2. **Dual validation with uncertainty quantification, calibration metrics, and a deterministic feature ablation study, not just discrimination.** The injury-risk module validates with two complementary strategies: temporal held-out (fit on a pool of all athletes' post-warm-up days 7-66, test on each athlete's strictly future days 67-111 with zero leakage) and Leave-One-Athlete-Out CV (train on 3 athletes, test on the unseen 4th held out entirely). Both report 95% bootstrap confidence intervals, Brier Skill Score vs climatology, Expected Calibration Error, and automatic low-confidence warnings for small samples. A deterministic 4-variant ablation study computed live in the Validation panel isolates exactly which feature helps cross-athlete generalization (monotony) versus which hurts within-season forecasting (fatigue and monotony). A publication-grade dual-model reliability diagram makes calibration visually inspectable. A model that ranks well but predicts poorly calibrated probabilities, or that cannot generalize to unseen athletes, is dangerous in practice.
 
 3. **Daily targets and limits.** The taper planner checks fitness preservation and applies daily risk and ACWR limits after the ramp rule. The Safe Daily Load Ceiling searches up to 2.5x the starting chronic load average for the highest tested load with predicted injury risk <= 20% and projected ACWR <= 1.30. When no tested load meets both limits it calls for rest or recovery. Each figure carries a penalized Fisher-information / delta-method upper 95% CI.
 
@@ -215,6 +218,17 @@ ACWR-Only LOAO AUC range: 0.4015 to 0.6694
 Multi-Feature LOAO AUC range: 0.4119 to 0.6858
 
 **Causal BSS & Late-Season Regime Note:** Brier Skill Score is computed strictly against the causal training-set prevalence reference `p_train` (`BS_ref = mean((p_train - testY)^2)` excluding hard-coded zero-injury warm-up days 0-6) rather than an oracle future test-set base rate. Held-out days 67-111 deliberately span late-season ending regimes (tournament crunches and post-season shutdowns), so base-rate shift and small event counts naturally produce modest or negative BSS and wide bootstrap CIs.
+
+### Feature Ablation Study (deterministic, 4 variants, live-computed in the Validation panel)
+
+| Feature Set | Temporal AUC (mean) | Temporal Brier (mean) | LOAO AUC (mean) | LOAO Brier (mean) |
+|---|---|---|---|---|
+| ACWR-only `[1, x, x^2]` | **0.6352** | **0.1870** | 0.5446 | **0.1588** |
+| ACWR + fatigue `[1, x, x^2, fatigue14-1]` | 0.4044 | 0.1915 | 0.5282 | 0.1648 |
+| ACWR + monotony `[1, x, x^2, max(0, monotony7-1.5)]` | 0.4657 | 0.1931 | 0.5742 | 0.1651 |
+| Full multi-feature `[1, x, x^2, fatigue14-1, max(0, monotony7-1.5)]` | 0.4421 | 0.1950 | **0.5757** | 0.1650 |
+
+**Measured result:** Adding causal 14-day fatigue alone drops temporal mean AUC from 0.6352 to 0.4044 (the largest single-feature regression) and also slightly hurts LOAO (0.5446 to 0.5282), making fatigue a net negative on both splits. Adding Foster (1998) monotony alone drops temporal mean AUC to 0.4657 but lifts LOAO mean AUC to 0.5742 (above ACWR-only's 0.5446). The full model's LOAO advantage (0.5757 vs 0.5446) is entirely attributable to monotony, while its temporal deficit (0.4421 vs 0.6352) is driven by both extra features, with fatigue the worse offender. Monotony helps cross-athlete generalization but hurts within-season temporal forecasting; fatigue hurts both.
 
 **Scientific Honesty and Synthetic Benchmark Scope:** Synthetic seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. Comparing ACWR-only vs. multi-feature workload operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance: all held-out metrics, including sub-0.50 AUCs and wide confidence intervals, are reported as observed.
 

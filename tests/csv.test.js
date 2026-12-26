@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCSV, rowsToLoadSeries, toCSV, csvTemplate } from '../js/engine/csv.js';
+import { parseCSV, rowsToLoadSeries, toCSV, csvTemplate, escapeHtml } from '../js/engine/csv.js';
 
 describe('parseCSV()', () => {
   test('parses simple CSV with header', () => {
@@ -538,5 +538,60 @@ describe('sRPE mode (duration_min * rpe)', () => {
     const { rows } = parseCSV(text);
     const { loads } = rowsToLoadSeries(rows);
     assert.deepEqual(loads, [0]);
+  });
+});
+
+describe('escapeHtml()', () => {
+  test('escapes all five HTML-special characters', () => {
+    assert.equal(escapeHtml(`&<>"'`), '&amp;&lt;&gt;&quot;&#39;');
+  });
+
+  test('leaves safe strings unchanged', () => {
+    assert.equal(escapeHtml('2026-01-05'), '2026-01-05');
+    assert.equal(escapeHtml('Varsity Basketball Guard'), 'Varsity Basketball Guard');
+    assert.equal(escapeHtml(''), '');
+  });
+
+  test('neutralizes an img onerror XSS payload in a CSV date field', () => {
+    const payload = '<img src=x onerror=alert(1)>';
+    const escaped = escapeHtml(payload);
+    assert.equal(escaped, '&lt;img src=x onerror=alert(1)&gt;');
+    assert.ok(!escaped.includes('<img'), 'escaped output must not contain a raw <img tag');
+    assert.ok(!escaped.includes('<'), 'escaped output must not contain any raw < character');
+  });
+
+  test('neutralizes a script tag XSS payload', () => {
+    const escaped = escapeHtml('<script>alert(1)</script>');
+    assert.ok(!escaped.includes('<script'), 'must not contain a raw <script tag');
+    assert.ok(escaped.includes('&lt;script&gt;'));
+  });
+
+  test('CSV with XSS payload in date column: raw data stays clean, escapeHtml neutralizes at sink', () => {
+    // Raw data arrays must stay unmodified so CSV exports and analytics stay clean.
+    const text = 'date,load,injury\n<img src=x onerror=alert(1)>,500,0\n2026-01-02,600,1';
+    const { rows } = parseCSV(text);
+    const { dates } = rowsToLoadSeries(rows);
+    // Raw date string is preserved as-is (not mutated at the source)
+    assert.equal(dates[0], '<img src=x onerror=alert(1)>');
+    // But escapeHtml at the HTML sink neutralizes it
+    const sunk = `<tr><td>${escapeHtml(dates[0])}</td></tr>`;
+    assert.ok(sunk.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    assert.ok(!sunk.includes('<img'), 'HTML sink must not contain a raw <img tag');
+  });
+
+  test('escapeHtml handles non-string inputs safely', () => {
+    assert.equal(escapeHtml(null), 'null');
+    assert.equal(escapeHtml(undefined), 'undefined');
+    assert.equal(escapeHtml(42), '42');
+    assert.equal(escapeHtml(0), '0');
+  });
+
+  test('double-escaping is idempotent-safe: already-escaped entities are re-escaped', () => {
+    // escapeHtml escapes & first, so pre-escaped input gets & re-encoded.
+    // This is correct behavior: the function is applied exactly once at each sink.
+    const once = escapeHtml('<b>');
+    assert.equal(once, '&lt;b&gt;');
+    const twice = escapeHtml(once);
+    assert.equal(twice, '&amp;lt;b&amp;gt;');
   });
 });

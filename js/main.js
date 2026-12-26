@@ -21,7 +21,8 @@ import {
   getAllDatasets, getDataset, SPORT_PROFILES,
   computeFatigueSeries, computeMonotonySeries,
 } from './engine/datasets.js';
-import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
+import { parseCSV, rowsToLoadSeries, csvTemplate, escapeHtml } from './engine/csv.js';
+import { computeAblationStudy } from './engine/ablation.js';
 import { validatePlan, projectACWR, computeSafeDailyLoadCeiling, describeShortfall, TARGET_RISK } from './engine/optimizer.js';
 import { PlanSession } from './engine/plan-session.js';
 import { computeHeadToHead } from './engine/compare.js';
@@ -53,6 +54,7 @@ const state = {
   pooledMultiWeights: null,
   pooledTrainMultiX: null,
   loaoMultiResults: null,
+  ablationResults: null,
   compareAthleteA: null,
   compareAthleteB: null,
 };
@@ -515,6 +517,7 @@ function renderComparisonTable() {
       multiTemporalAUC: multiRisk.auc,
       multiTemporalAUCCI: multiRisk.aucCI,
       multiTemporalBrier: multiRisk.brier,
+      multiTemporalBaseBrier: multiRisk.baselineBrier,
       loaoAUC: loao ? loao.auc : null,
       loaoAUCCI: loao ? loao.aucCI : null,
       loaoBrier: loao ? loao.brier : null,
@@ -540,11 +543,11 @@ function renderComparisonTable() {
 
   const body = rows.map((r) => `
     <tr>
-      <td><strong>${r.name}</strong><br><span class="comparison-sport">${r.sport}</span></td>
+      <td><strong>${escapeHtml(r.name)}</strong><br><span class="comparison-sport">${escapeHtml(r.sport)}</span></td>
       <td>${fmt(r.currentACWR)} ${zoneBadge(r.zone)}</td>
       <td>${fmt(r.bias, 3)}</td>
       <td>T: ${fmtCI(r.temporalAUC, r.temporalAUCCI, 3)} &middot; Brier ${fmt(r.temporalBrier, 4)} (base ${fmt(r.temporalBaseBrier, 4)})<br>L: ${r.loaoAUC !== null ? `${fmtCI(r.loaoAUC, r.loaoAUCCI, 3)} &middot; Brier ${fmt(r.loaoBrier, 4)} (base ${fmt(r.loaoBaseBrier, 4)})` : 'N/A'}</td>
-      <td>T: ${fmtCI(r.multiTemporalAUC, r.multiTemporalAUCCI, 3)} &middot; Brier ${fmt(r.multiTemporalBrier, 4)} (base ${fmt(r.temporalBaseBrier, 4)})<br>L: ${r.loaoMultiAUC !== null ? `${fmtCI(r.loaoMultiAUC, r.loaoMultiAUCCI, 3)} &middot; Brier ${fmt(r.loaoMultiBrier, 4)} (base ${fmt(r.loaoBaseBrier, 4)})` : 'N/A'}</td>
+      <td>T: ${fmtCI(r.multiTemporalAUC, r.multiTemporalAUCCI, 3)} &middot; Brier ${fmt(r.multiTemporalBrier, 4)} (base ${fmt(r.multiTemporalBaseBrier, 4)})<br>L: ${r.loaoMultiAUC !== null ? `${fmtCI(r.loaoMultiAUC, r.loaoMultiAUCCI, 3)} &middot; Brier ${fmt(r.loaoMultiBrier, 4)} (base ${fmt(r.loaoBaseBrier, 4)})` : 'N/A'}</td>
       <td><span class="action-badge ${r.actionClass}">${r.action}</span>${r.lowConfidence ? ' <span class="warning-badge low-confidence">Low Conf</span>' : ''}</td>
     </tr>`).join('');
 
@@ -553,7 +556,7 @@ function renderComparisonTable() {
       <thead>${header}</thead>
       <tbody>${body}</tbody>
     </table>
-    <p class="table-note">T = Temporal Held-Out (train post-warm-up days 7-66, test days 67-111). L = Leave-One-Athlete-Out CV (days 7-111: train 3 athletes, test unseen 4th). Reference Brier uses causal training-set prevalence.</p>`;
+    <p class="table-note">T = Temporal Held-Out: fits on a pool of all athletes' post-warm-up days 7-66, then evaluates each athlete's strictly future days 67-111. L = Leave-One-Athlete-Out CV (days 7-111: train 3 athletes, test unseen 4th held out entirely). Reference Brier uses causal training-set prevalence.</p>`;
 }
 
 /* ============================================================
@@ -654,7 +657,7 @@ function renderFitnessPanel() {
     statCard('Fitness', fmt(curFit, 1), 'tau = 42 days', 'sweet'),
     statCard('Fatigue', fmt(curFat, 1), 'tau = 7 days', curFat > curFit ? 'danger' : 'caution'),
     statCard('Readiness', fmt(curReady, 1), 'base 50 + fit - fat', curReady > 50 ? 'sweet' : curReady > 30 ? 'caution' : 'danger'),
-    statCard('Peak Readiness', fmt(peakReady, 1), `on ${dates[peakReadyIdx]}`, 'sweet'),
+    statCard('Peak Readiness', fmt(peakReady, 1), `on ${escapeHtml(dates[peakReadyIdx])}`, 'sweet'),
     statCard('Lowest Readiness', fmt(minReady, 1), 'season minimum', 'danger'),
     statCard('14-Day Trend', (trend >= 0 ? '+' : '') + fmt(trend, 1), trend >= 0 ? 'improving' : 'declining', trend >= 0 ? 'sweet' : 'danger'),
   ].join('');
@@ -790,6 +793,37 @@ function renderRiskPanel() {
         color: accent,
       },
     });
+  }
+
+  // Render deterministic 4-variant feature ablation study
+  const ablationEl = $('ablation-table');
+  if (ablationEl && state.ablationResults) {
+    const { temporal, loao } = state.ablationResults;
+    const rows = temporal.map((t, i) => {
+      const l = loao[i];
+      return `
+        <tr>
+          <td><strong>${escapeHtml(t.label)}</strong><br><code>${escapeHtml(t.features)}</code></td>
+          <td>${fmt(t.meanAuc, 4)}</td>
+          <td>${fmt(t.meanBrier, 4)}</td>
+          <td>${fmt(l.meanAuc, 4)}</td>
+          <td>${fmt(l.meanBrier, 4)}</td>
+        </tr>`;
+    }).join('');
+    ablationEl.innerHTML = `
+      <table class="comparison-table">
+        <thead>
+          <tr>
+            <th>Feature Set</th>
+            <th>Temporal AUC (mean)</th>
+            <th>Temporal Brier (mean)</th>
+            <th>LOAO AUC (mean)</th>
+            <th>LOAO Brier (mean)</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <p class="table-note">Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111. LOAO-CV holds out one athlete entirely (train on 3, test on the unseen 4th, days 7-111). Means are averaged across all ${temporal[0].perAthlete.length} athletes. Deterministic: same inputs always produce these exact numbers.</p>`;
   }
 
   // Risk by zone
@@ -1045,7 +1079,7 @@ function renderHeadToHeadPanel() {
 
   // Populate selects
   const options = state.datasets.map((ds) =>
-    `<option value="${ds.id}">${ds.name} (${ds.sport})</option>`
+    `<option value="${escapeHtml(ds.id)}">${escapeHtml(ds.name)} (${escapeHtml(ds.sport)})</option>`
   ).join('');
 
   if (containerA.innerHTML !== options) {
@@ -1121,8 +1155,8 @@ function renderHeadToHeadPanel() {
         <thead>
           <tr>
             <th>Metric</th>
-            <th>${h2h.a.name}</th>
-            <th>${h2h.b.name}</th>
+            <th>${escapeHtml(h2h.a.name)}</th>
+            <th>${escapeHtml(h2h.b.name)}</th>
             <th>Delta (A - B)</th>
           </tr>
         </thead>
@@ -1183,7 +1217,7 @@ function renderDataPanel() {
 
   const preview = $('data-preview');
   const rows = ds.dates.slice(0, 20).map((date, i) =>
-    `<tr><td>${date}</td><td>${ds.loads[i]}</td><td>${ds.injuries[i]}</td></tr>`
+    `<tr><td>${escapeHtml(date)}</td><td>${ds.loads[i]}</td><td>${ds.injuries[i]}</td></tr>`
   ).join('');
   preview.innerHTML = `
     <table>
@@ -1244,6 +1278,7 @@ function handleCSVUpload(file) {
       state.pooledMultiWeights = pooledMulti.weights;
       state.pooledTrainMultiX = pooledMulti.trainFeatures;
       state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
+      state.ablationResults = computeAblationStudy(state.datasets);
       for (const ds of state.datasets) {
         delete state.analyses[ds.id];
         state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
@@ -1279,7 +1314,7 @@ function populateAthleteSelects() {
     if (!sel) continue;
     const current = sel.value;
     sel.innerHTML = state.datasets.map((ds) =>
-      `<option value="${ds.id}">${ds.name} (${ds.sport})</option>`
+      `<option value="${escapeHtml(ds.id)}">${escapeHtml(ds.name)} (${escapeHtml(ds.sport)})</option>`
     ).join('');
     if (current && state.datasets.find((d) => d.id === current)) {
       sel.value = current;
@@ -1345,6 +1380,9 @@ function init() {
   // Compute Leave-One-Athlete-Out Cross-Validation results for both models
   state.loaoResults = computeLOAOResults(state.datasets);
   state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
+
+  // Compute deterministic 4-variant feature ablation study
+  state.ablationResults = computeAblationStudy(state.datasets);
 
   // Pre-compute analyses using both pooled models
   for (const ds of state.datasets) {
