@@ -961,7 +961,7 @@ function updateOptimizerProjection() {
       $('plan-loads').innerHTML = `
         <span>Day 1 ceiling (tomorrow) <strong>${cap}</strong></span>
         <span>Day 1 plan <strong>${planned(1)} AU</strong></span>
-        <span>Day 7 ${state.plan.suggestion ? 'target' : 'plan'} after Days 1 to 6 <strong>${planned(7)} AU</strong></span>`;
+        <span>Day 7 ${state.plan.suggestion ? 'target' : 'plan'} (after six days) <strong>${planned(7)} AU</strong></span>`;
       const rows = ceilingResult.ceilings.map((c) => `
         <tr>
           <td>Day ${c.day}</td>
@@ -1000,9 +1000,11 @@ function autoSuggestTaper() {
   const analysis = getActiveAnalysis();
   const { loads } = analysis;
 
-  state.plan.optimize(ds.id, loads, riskLimits());
+  const result = state.plan.optimize(ds.id, loads, riskLimits());
   renderOptimizerPlan();
   updateOptimizerProjection();
+  // On narrow screens the suggest button sits well below the recovery advice.
+  if (result.shortfalls.length) window.scrollTo(0, 0);
 }
 
 function renderTaperAdvice(result) {
