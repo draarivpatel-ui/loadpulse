@@ -346,6 +346,63 @@ describe('toCSV()', () => {
     assert.ok(csv.includes('42,3.14'));
   });
 
+  test('neutralizes a = formula-injection payload with a leading apostrophe', () => {
+    const csv = toCSV([{ date: "=cmd|'/c calc'!A1", load: 100 }]);
+    assert.equal(csv.split('\n')[1], "'=cmd|'/c calc'!A1,100");
+  });
+
+  test('neutralizes @, + and - formula prefixes in string cells', () => {
+    for (const payload of ['@SUM(1+1)', '+cmd', '-2+3']) {
+      const csv = toCSV([{ notes: payload }]);
+      assert.ok(csv.includes("'" + payload), `expected apostrophe prefix for ${payload}`);
+    }
+  });
+
+  test('neutralizes tab and CR prefixed payloads', () => {
+    for (const payload of ['\t=1+1', '\r=1+1', '\t@SUM(1)']) {
+      const csv = toCSV([{ notes: payload }]);
+      assert.ok(csv.includes("'" + payload), `expected apostrophe prefix for ${JSON.stringify(payload)}`);
+    }
+  });
+
+  test('neutralizes payloads hidden after leading whitespace', () => {
+    for (const payload of ['  =1+1', ' \t@SUM(1)', '   +cmd']) {
+      const csv = toCSV([{ notes: payload }]);
+      assert.ok(csv.includes("'" + payload), `expected apostrophe prefix for ${JSON.stringify(payload)}`);
+    }
+  });
+
+  test('leaves numeric values untouched, including negatives and zero', () => {
+    const csv = toCSV([{ a: 42, b: -5, c: 3.14, d: 0 }]);
+    assert.equal(csv.split('\n')[1], '42,-5,3.14,0');
+  });
+
+  test('leaves ordinary strings and numeric strings untouched', () => {
+    const csv = toCSV([{ date: '2026-01-01', notes: 'hard session', load: '500' }]);
+    assert.equal(csv.split('\n')[1], '2026-01-01,hard session,500');
+  });
+
+  test('neutralizes string cells starting with - while numeric negatives stay bare', () => {
+    const csv = toCSV([{ a: '-5', b: -5 }]);
+    assert.equal(csv.split('\n')[1], "'-5,-5");
+  });
+
+  test('applies the apostrophe before RFC 4180 quoting', () => {
+    const csv = toCSV([{ notes: '=1,2' }]);
+    assert.equal(csv.split('\n')[1], '"\'=1,2"');
+  });
+
+  test('quotes cells containing a carriage return per RFC 4180', () => {
+    const csv = toCSV([{ notes: 'a\rb' }]);
+    assert.equal(csv.split('\n')[1], '"a\rb"');
+  });
+
+  test('neutralizes hostile header names too', () => {
+    const csv = toCSV([{ '=evil': 1 }]);
+    assert.equal(csv.split('\n')[0], "'=evil");
+    assert.equal(csv.split('\n')[1], '1');
+  });
+
   test('round-trip: parse(toCSV(rows)) preserves data', () => {
     const original = [
       { date: '2026-01-01', load: 500, injury: 0 },

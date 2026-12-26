@@ -217,8 +217,16 @@ export function toCSV(rows, headers) {
   if (!rows.length) return '';
   const cols = headers || Object.keys(rows[0]);
   const escape = (v) => {
-    const s = String(v ?? '');
-    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+    let s = String(v ?? '');
+    // Neutralize spreadsheet formula injection (OWASP CSV Injection): a string
+    // cell whose first non-whitespace character is =, +, -, @, tab or CR would
+    // execute as a formula when the export is opened in Excel, Numbers or
+    // Google Sheets. Prefix a leading apostrophe so it stays text. Numeric
+    // values are never strings here, so they pass through untouched.
+    if (typeof v === 'string' && /^\s*[=+\-@\t\r]/.test(s)) {
+      s = "'" + s;
+    }
+    if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
       return '"' + s.replace(/"/g, '""') + '"';
     }
     return s;

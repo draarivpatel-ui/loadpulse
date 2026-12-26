@@ -50,7 +50,7 @@ const DEMO_STEPS = [
     title: 'Your Data, Your Export',
     body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or sRPE mode (<code>date,duration_min,rpe,injury,notes</code>, where load = duration &times; RPE per Foster's method), or download the 35-day template to get started.</p>
            <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and calibrated risk trajectories with metric deltas and a plain-language priority action, then export the full analysis (including daily load ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 529 deterministic unit tests.</p>`,
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 570 deterministic unit tests.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];
@@ -134,8 +134,30 @@ export class GuidedDemo {
   /** Dock the dialog and ring the live board so both stay readable. */
   _setSpotlight(on) {
     this.modal.classList.toggle('spotlight', on);
-    this.dialog.setAttribute('aria-modal', on ? 'false' : 'true');
     this.highlight?.classList.toggle('demo-highlight', on);
+    this._dock();
+  }
+
+  /**
+   * Place the walkthrough panel in page flow directly below the sideline
+   * board whenever the board is on screen, so the panel and the board can
+   * never overlap at any viewport width, on any step. When the board is not
+   * visible the panel returns to its home spot after <main> and behaves as
+   * a fixed centered dialog again.
+   */
+  _dock() {
+    const board = this.highlight;
+    const boardVisible = !this.modal.hidden && Boolean(board) && board.getClientRects().length > 0;
+    const anchor = boardVisible ? board : document.getElementById('main');
+    if (!anchor) return;
+    if (this.modal.previousElementSibling !== anchor) {
+      const hadFocus = this.modal.contains(document.activeElement);
+      anchor.insertAdjacentElement('afterend', this.modal);
+      if (hadFocus) this.nextBtn.focus({ preventScroll: true });
+    }
+    this.modal.classList.toggle('docked', boardVisible);
+    board?.classList.toggle('demo-docked', boardVisible);
+    this.dialog.setAttribute('aria-modal', boardVisible ? 'false' : 'true');
   }
 
   open() {

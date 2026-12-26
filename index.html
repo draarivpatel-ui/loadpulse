@@ -47,7 +47,7 @@
     <!-- ===== OVERVIEW ===== -->
     <section id="panel-overview" class="panel active" role="tabpanel" aria-labelledby="tab-overview">
       <div id="upload-warning" class="upload-warning" role="alert" hidden></div>
-      <section id="sideline-verdict" class="board" aria-labelledby="verdict-title">
+      <section id="sideline-verdict" class="board" aria-labelledby="verdict-title" aria-live="polite">
         <div class="board-strip">
           <span id="verdict-zone"></span>
           <span id="verdict-asof"></span>
@@ -235,7 +235,7 @@
       </div>
       <div class="card">
         <h2>What-If: Next 7 Days</h2>
-        <div id="optimizer-status" class="optimizer-status"></div>
+        <div id="optimizer-status" class="optimizer-status" aria-live="polite"></div>
         <div id="plan-loads" class="plan-loads"></div>
         <div id="optimizer-plan" class="optimizer-plan"></div>
         <div class="optimizer-actions">
@@ -285,7 +285,7 @@
           <button class="btn btn-outline" id="upload-btn" type="button">Choose CSV File</button>
           <button class="btn btn-outline" id="template-btn" type="button">Download Template</button>
         </div>
-        <div id="upload-status" class="upload-status"></div>
+        <div id="upload-status" class="upload-status" aria-live="polite"></div>
         <p class="upload-format">CSV format: <code>date,load,injury,notes</code> or sRPE mode: <code>date,duration_min,rpe,injury,notes</code> (load computed as duration x rpe, Foster method). The <code>injury</code> column is optional (0 or 1).</p>
       </div>
       <div class="card">

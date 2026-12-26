@@ -92,6 +92,9 @@ strong, b { font-weight: 700; }
   position: absolute;
   left: -9999px;
   top: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
   background: var(--accent);
   color: var(--on-accent);
   padding: 8px 16px;
@@ -143,6 +146,8 @@ strong, b { font-weight: 700; }
 .btn-outline:hover { background: var(--bg-subtle); border-color: var(--text); }
 .btn-icon { width: 40px; padding: 0; background: transparent; color: var(--text); }
 .btn-icon:hover { background: var(--bg-subtle); }
+/* WCAG 1.4.11: the icon button boundary must be perceivable in dark mode */
+[data-theme="dark"] .btn-icon { border-color: var(--border-strong); }
 .btn-board { background: var(--board-text); color: var(--board); }
 .btn-board:hover { background: #ffffff; }
 .btn-board-outline { background: transparent; color: var(--board-text); border-color: var(--board-line-strong); }
@@ -277,6 +282,12 @@ strong, b { font-weight: 700; }
   z-index: 200;
   outline: 3px solid var(--board-text);
   box-shadow: 0 0 0 200vmax rgba(10, 15, 20, 0.62);
+}
+/* While the demo panel is docked in flow below the board, keep the ring but
+   drop the page-dimming shadow so the panel below stays fully readable */
+.demo-highlight.demo-docked {
+  z-index: auto;
+  box-shadow: none;
 }
 
 /* ---------- Roster lanes ---------- */
@@ -567,6 +578,22 @@ strong, b { font-weight: 700; }
 .modal.spotlight .modal-header { margin-bottom: 4px; }
 .modal.spotlight .modal-body { margin-bottom: 8px; line-height: 1.5; }
 .modal.spotlight .modal-body p { margin-bottom: 6px; }
+/* Docked walkthrough: js/ui/demo.js moves the panel into page flow directly
+   below the sideline board whenever the board is visible, so panel and board
+   can never overlap at any viewport width on any step. With the board off
+   screen the panel stays a fixed centered dialog at its home after <main>. */
+.modal.docked {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  display: block;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 0 28px;
+}
+.modal.docked .modal-backdrop { display: none; }
+.modal.docked .modal-content { max-width: 720px; max-height: none; }
 .modal-header {
   display: flex;
   align-items: center;
@@ -818,6 +845,8 @@ strong, b { font-weight: 700; }
   .board-lanes .board-value { font-size: 2.5rem; }
   .triage-caveat { padding: 12px 16px 0; }
   .board-note { padding: 10px 16px 14px; }
+  /* Docked demo panel aligns with the full-bleed board edges */
+  .modal.docked { margin: 0 -16px; padding: 0 16px 24px; }
 
   .lanes thead { display: none; }
   .lanes, .lanes tbody { display: block; }
