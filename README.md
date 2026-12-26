@@ -1,4 +1,4 @@
-# LoadPulse v13
+# LoadPulse v14
 
 Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 
@@ -13,7 +13,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 ## Real-World Benchmark (74 Competitive Runners, CC0)
 
-LoadPulse v13 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
+LoadPulse v14 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
 
 | Metric | Value |
 |--------|-------|
@@ -26,6 +26,10 @@ LoadPulse v13 includes a precomputed benchmark from the CC0 weekly dataset at do
 The uncoupled workload ratio (last week km / mean of prior 2 weeks km) barely predicts injury (AUC 0.530), and raw last-week km is no better (AUC 0.536). Empirical injury rates across ACWR bands barely move: 1.19% (<0.8), 1.46% (0.8-1.3), 1.33% (1.3-1.5), 1.60% (>1.5). This is the honest headline: on 74 real competitive runners, the workload ratio barely predicts injury.
 
 Reproduce with `node scripts/build-real-runners.mjs`. Zero runtime network calls; the summary is precomputed into `js/data/real-runners-summary.js`.
+
+## Why the Ceiling Is Rule-Based, Not Model-Based
+
+Because the 74-runner real-world benchmark shows the workload ratio barely predicts injury (uncoupled-ratio AUC **0.530**, 95% CI 0.509 to 0.551, vs raw last-week km AUC **0.536**, 95% CI 0.508 to 0.571), LoadPulse deliberately **decouples its daily ceiling and Auto-Suggest 7-day taper from experimental model probabilities**. The headline **Highest Load Within Limits** ceiling and the **personal cap** (95th percentile of historical loads excluding the last 14 days) are driven entirely by **transparent load rules**: the ACWR planning band (projected ACWR <= 1.30), the personal cap, the pre-spike median (when starting ACWR > 1.30), and the 35% ramp limit. Modeled injury risk from the logistic models is displayed separately, labeled **"experimental, not used for the cap,"** and never constrains the ceiling unless the model passes automatic gating (pooled temporal BSS > 0 and temporal AUC 95% CI lower bound > 0.5), which the current synthetic benchmark does not. This is the honest engineering response to our own negative real-world result: we will not prescribe training loads from a model that cannot beat raw kilometers on 74 real runners.
 
 ## What It Does
 
@@ -45,11 +49,11 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
    
    Both report **95% 7-day block bootstrap confidence intervals** (1000 seeded iterations resampling contiguous 7-day blocks to respect daily autocorrelation, skipping single-class AUC resamples to avoid artificial 0.5 bias) for AUC and Brier score, **causal training-prevalence Brier Skill Score (BSS)**, and **Expected Calibration Error (ECE)**, with automatic **low-confidence warnings** when positive injury events fall below 10 or CI width exceeds 0.25. When an evaluation split has 0 injury events, AUC and BSS are reported as N/A (never a fake 0.5). Additional metrics include precision/recall/F1 at configurable alert thresholds (0.10, 0.20, 0.30), ROC curve, and a dual-model Reliability Diagram with an optional single-model 10-bin breakdown. Four deterministic synthetic multi-sport seasons provide a reproducible demonstration benchmark whose hazard incorporates non-quadratic ACWR thresholds, causal 14-day cumulative fatigue, causal 7-day Foster (1998) training monotony, seeded sleep/recovery variability, and a 7-day warm-up. Custom CSV upload supports both raw load and sRPE (duration x RPE) input modes.
 
-4. **7-Day Load Taper Planner with Highest Load Within Limits.** Edit daily loads to see projected ACWR, or use Auto-Suggest Taper to aim for the 0.8 to 1.3 sweet spot. The planner checks whether Day 7 retains at least 85% of current fitness and validates each day against the ACWR and risk limits.
+4. **7-Day Load Taper Planner with Highest Load Within Limits.** Edit daily loads to see projected ACWR, or use Auto-Suggest Taper to aim for the 0.8 to 1.3 sweet spot. The planner checks whether Day 7 retains at least 85% of current fitness and validates each day against the transparent load rules (ACWR planning band, personal cap, pre-spike median, ramp limit).
 
-   **Daily ramps.** The planner first limits changes to 35% of the ramp base, subject to a floor of 30% of the starting chronic EWMA (at least 1 AU) and a cap of twice that EWMA. Day 1 uses the last logged load as its base unless it is zero or above 3x the chronic average, in which case it uses the chronic average. While projected ACWR exceeds 1.5, the draft load cannot increase above the ramp base. The day's risk and ACWR limits take priority and can force a larger cut, even below the floor. For Days 2 to 7 the ramp base is the greater of the previous planned load and the floor. This applies after **any** sub-floor day, including full rest. For Baseball Pitcher, Day 5 drops to 93.8 AU. Day 6 ramps from the 225.49 AU floor, so `225.49 x 1.35` rounds to 304.4 AU.
+   **Daily ramps.** The planner first limits changes to 35% of the ramp base, subject to a floor of 30% of the starting chronic EWMA (at least 1 AU) and a cap of twice that EWMA. Day 1 uses the last logged load as its base unless it is zero or above 3x the chronic average, in which case it uses the chronic average. While projected ACWR exceeds 1.5, the draft load cannot increase above the ramp base. The day's ACWR and personal-cap rules take priority and can force a larger cut, even below the floor. For Days 2 to 7 the ramp base is the greater of the previous planned load and the floor. This applies after **any** sub-floor day, including full rest. For Baseball Pitcher the chronic EWMA is 549.28 AU, so the 30% floor is 164.78 AU. Because the starting ACWR of 1.3071 exceeds 1.30, every planned day is capped at the 374.75 AU pre-spike median, and the app-default taper holds flat at 374.7 AU for all 7 days, ending at Day-7 ACWR 0.8751 with no sub-floor day. If a daily rule ever forced a day below the 164.78 AU floor, the next day's ramp would restart from that floor, capping the increase at `164.78 x 1.35 = 222.5` AU.
 
-   **Ceiling search.** A dense grid scan with local refinement finds the highest tested load with modeled daily injury risk <= 20% and projected ACWR <= 1.30 **within a conservative search cap of 2.5x the starting chronic load average**. Higher loads are untested. For Track 800m Sprinter the search stops at 552.6 AU, displayed as 552 AU. If the chronic EWMA is below 1 AU, the base for ramps and searches falls back to the mean of positive loads or 100 AU if there are none. The engine rounds ceilings down to 0.1 AU and reports a penalized Fisher-information / delta-method upper 95% confidence bound on risk. CSV and JSON exports include these results.
+   **Ceiling search.** A dense grid scan with local refinement finds the highest tested load that satisfies the transparent load rules: projected ACWR <= 1.30, the personal cap (95th percentile of historical loads excluding the last 14 days), and, when starting ACWR exceeds 1.30, the pre-spike median. The search runs **within a conservative cap of 2.5x the starting chronic load average**; higher loads are untested. Modeled injury risk is displayed as experimental and does not constrain the cap (see "Why the Ceiling Is Rule-Based, Not Model-Based" above). For Track 800m Sprinter the chronic EWMA is 157.20 AU, so the search stops at 392.99 AU and the Day-1 ceiling is 392.9 AU, displayed as 392 AU. If the chronic EWMA is below 1 AU, the base for ramps and searches falls back to the mean of positive loads or 100 AU if there are none. The engine rounds ceilings down to 0.1 AU and reports a penalized Fisher-information / delta-method upper 95% confidence bound on risk. CSV and JSON exports include these results.
 
    **Reading the plan.** The board shows tomorrow's Day 1 ceiling. Auto-Suggest recomputes each day's ceiling using the preceding planned loads, so the Day 7 target can exceed tomorrow's ceiling. The separate ceiling table assumes training at the listed loads and keeps the starting search cap for all seven days. Risk can rise at lower loads, so the app lists ranges below a ceiling that fail the limits. When no tested load qualifies, `withinTarget: false` flags rest or recovery and the board, planner and exports show the remaining risk and ACWR.
 
@@ -62,7 +66,7 @@ A 6-step guided judge demo walks through every feature, opening on the red-zone 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v13`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v14`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
 - **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, and optimizer projection chart.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
@@ -72,7 +76,7 @@ A 6-step guided judge demo walks through every feature, opening on the red-zone 
 - **Side-by-side athlete comparison.** Roster table shows all athletes with current ACWR, coupling bias, ACWR-Only vs. Multi-Feature temporal and LOAO AUC (95% CI) with Brier vs. base-rate Brier, and recommended action.
 - **Head-to-head comparison mode.** Pick any two athletes for an overlaid trajectory chart, metric delta table, and plain-language priority action sentence.
 - **Brier Skill Score and ECE.** Every validation split reports causal BSS (vs training-set prevalence `p_train`) and ECE alongside AUC and Brier, with a dual-model reliability diagram for visual calibration assessment.
-- **Highest Load Within Limits.** The taper planner runs a deterministic dense grid scan plus local refinement to find the highest tested daily load (AU) within 2.5x the starting chronic load average for each of the next 7 days with predicted injury risk <= 20% and projected ACWR <= 1.30. When no load qualifies, it shows a warning with the remaining risk and ACWR instead of a ceiling. Includes a penalized Fisher-information / delta-method upper 95% CI, in the app and in exports.
+- **Highest Load Within Limits.** The taper planner runs a deterministic dense grid scan plus local refinement to find the highest tested daily load (AU) within 2.5x the starting chronic load average for each of the next 7 days that satisfies the transparent load rules: projected ACWR <= 1.30, the personal cap, and (when post-spike) the pre-spike median. Modeled injury risk is experimental and does not constrain the cap. When no load qualifies, it shows a warning with the remaining risk and ACWR instead of a ceiling. Includes a penalized Fisher-information / delta-method upper 95% CI, in the app and in exports.
 - **Sideline triage board.** The Overview opens on the athlete to act on first, ranked by the same priority score as the head-to-head view (zone severity, calibrated daily risk, close-call flag). It shows EWMA and rolling uncoupled ACWR, 7-day injury risk, and tomorrow's load ceiling (or a rest / recovery warning when no load meets the limits), all recomputed when a CSV is loaded. 7-day risk is `1 - product(1 - p_day)` from the multi-feature model if the last 7 loads repeat, against the training prevalence compounded over the same 7 days; both treat days as conditionally independent. When the load flag and the risk model disagree, the board says so. **Open Taper Plan** opens an optimized plan for that athlete, and only a plan the coach edited by hand is kept.
 - **Close-call warnings.** The taper optimizer flags borderline athletes whose current ACWR sits within +/-0.05 of the 0.80 or 1.30 sweet-spot decision thresholds, signaling that final decisions require coach judgment without firing spuriously on clearly red-zone or clearly safe athletes.
 
@@ -145,11 +149,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 627 deterministic unit tests (node --test)
+npm test        # Run 642 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 627 tests, 627 passed, 0 failed.**
+**Verified test count: 642 tests, 642 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -263,7 +267,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 627 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 642 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

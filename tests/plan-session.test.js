@@ -199,7 +199,7 @@ test('buildReport includes highest_load_within_limits with rule-based fields', (
   assert.equal(report.highest_load_within_limits.rule_based_only, true);
   assert.ok('personal_cap_au' in report.highest_load_within_limits);
   assert.ok('pre_spike_median_au' in report.highest_load_within_limits);
-  assert.equal(report.meta.version, '13.0.0');
+  assert.equal(report.meta.version, '14.0.0');
 });
 
 test('opening the taper after merely rendering the planner optimizes, not the baseline', () => {
