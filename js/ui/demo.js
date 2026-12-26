@@ -50,7 +50,7 @@ const DEMO_STEPS = [
     title: 'Your Data, Your Export',
     body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or sRPE mode (<code>date,duration_min,rpe,injury,notes</code>, where load = duration &times; RPE per Foster's method), or download the 35-day template to get started.</p>
            <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and calibrated risk trajectories with metric deltas and a plain-language priority action, then export the full analysis (including daily load ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 597 deterministic unit tests. v12 tested the workload ratio on 74 real competitive runners (CC0) and found it barely predicts injury. LoadPulse is honest about that.</p>`,
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 627 deterministic unit tests. v13 tested the workload ratio on 74 real competitive runners (CC0) and found it barely predicts injury. LoadPulse is honest about that.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];

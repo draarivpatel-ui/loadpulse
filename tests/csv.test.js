@@ -374,6 +374,16 @@ describe('toCSV()', () => {
     }
   });
 
+  test('P2-2: neutralizes LF-prefixed formula payloads', () => {
+    for (const payload of ['\n=cmd', '\n=1+1', '\n@SUM(1)', '\n+cmd', '\n-1+1']) {
+      const csv = toCSV([{ notes: payload }]);
+      assert.ok(csv.includes("'" + payload), `expected apostrophe prefix for ${JSON.stringify(payload)}`);
+    }
+    // LF followed by formula char after other whitespace too
+    const csv2 = toCSV([{ notes: ' \n=cmd' }]);
+    assert.ok(csv2.includes("' \n=cmd"), 'expected apostrophe for space+LF+=cmd');
+  }),
+
   test('neutralizes payloads hidden after leading whitespace', () => {
     for (const payload of ['  =1+1', ' \t@SUM(1)', '   +cmd']) {
       const csv = toCSV([{ notes: payload }]);

@@ -1,4 +1,4 @@
-# LoadPulse v12
+# LoadPulse v13
 
 Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 
@@ -13,7 +13,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 ## Real-World Benchmark (74 Competitive Runners, CC0)
 
-LoadPulse v12 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
+LoadPulse v13 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
 
 | Metric | Value |
 |--------|-------|
@@ -62,7 +62,7 @@ A 6-step guided judge demo walks through every feature, opening on the red-zone 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v12`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v13`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
 - **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, and optimizer projection chart.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
@@ -116,9 +116,14 @@ loadpulse-aqx/
 │   ├── datasets.test.js
 │   ├── compare.test.js
 │   ├── triage.test.js
-│   └── plan-session.test.js
+│   ├── plan-session.test.js
+│   ├── accessibility.test.js   # Single h1, SW lifecycle, WCAG 1.4.11 border contrast
+│   └── doc-parity.test.js      # README/DEVPOST numbers match live engine output
 └── scripts/
-    └── check.js               # Syntax + zero-external-URL + .nojekyll check
+    ├── check.js               # Syntax + zero-external-URL + .nojekyll check
+    ├── build-real-runners.mjs # Rebuilds the CC0 real-runner benchmark summary
+    ├── run-multiseed-ablation.mjs # 50-seed ablation stability study
+    └── recompute-docs.mjs     # Recomputes all doc tables from the live engine
 ```
 
 ## Running Locally
@@ -140,11 +145,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 597 deterministic unit tests (node --test)
+npm test        # Run 627 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 597 tests, 597 passed, 0 failed.**
+**Verified test count: 627 tests, 627 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -164,7 +169,7 @@ Tests cover:
 - Causal BSS/ECE integration in temporal held-out and LOAO-CV results for both models
 - CSV parser edge cases (quoted thousands such as `"1,000"`, embedded commas, CRLF, malformed grouping, trailing text, invalid rows, negative, `NaN`, `Infinity` and overflowing loads)
 - HTML escaping (`escapeHtml`) neutralizing XSS payloads (`<img src=x onerror=alert(1)>`, `<script>`) in CSV date fields at every HTML sink, with raw data arrays staying clean for exports
-- Deterministic 4-variant feature ablation study: exact feature vector shapes, determinism, zero-future-leakage causality, exact known AUC values, and empirical invariants (fatigue hurts temporal, monotony helps LOAO, ACWR-only beats full on temporal, full beats ACWR-only on LOAO)
+- Deterministic 4-variant feature ablation study: exact feature vector shapes, determinism, zero-future-leakage causality, exact known AUC values, and empirical invariants (monotony helps both temporal and LOAO, full model beats ACWR-only on both splits, fatigue alone is neutral)
 - sRPE CSV mode (duration_min x rpe = load, Foster method)
 - CSV template round-trip (35 rows, passes upload validator)
 - Tapering optimizer constraints (floor, cap, target ACWR, fitness preservation, smooth daily ramps, projected-day danger-zone clamp without overshoot, non-degenerate close-call detection)
@@ -183,23 +188,23 @@ Exact, unmanipulated per-athlete metrics computed from the deterministic engine 
 
 | Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.8226 (0.6313 to 0.9658) | 0.2257 (0.1437 to 0.3065) | 0.0213 | 0.1237 | 0.2306 | 14/45 |
-| Soccer Midfielder | 0.4900 (0.1136 to 0.9318) | 0.1039 (0.0476 to 0.1739) | 0.0012 | 0.0720 | 0.1040 | 5/45 |
-| Track 800m Sprinter | 0.5856 (0.3556 to 0.7838) | 0.1882 (0.1179 to 0.2724) | 0.0009 | 0.0606 | 0.1884 | 11/45 |
-| Baseball Pitcher | 0.6429 (0.4646 to 0.8221) | 0.2303 (0.1461 to 0.3148) | 0.0014 | 0.1276 | 0.2306 | 14/45 |
+| Varsity Basketball Guard | 0.5714 (0.3256 to 0.9318) | 0.0633 (0.0084 to 0.1000) | -0.0042 | 0.0316 | 0.0631 | 3/45 |
+| Soccer Midfielder | 0.5000 (0.1364 to 0.9512) | 0.0628 (0.0082 to 0.1384) | 0.0046 | 0.0191 | 0.0631 | 3/45 |
+| Track 800m Sprinter | 0.3598 (0.0682 to 0.6744) | 0.0836 (0.0250 to 0.1219) | -0.0311 | 0.0403 | 0.0810 | 4/45 |
+| Baseball Pitcher | 0.5451 (0.2949 to 0.7632) | 0.1351 (0.0812 to 0.2044) | -0.0010 | 0.0624 | 0.1349 | 7/45 |
 
-ACWR-Only Temporal AUC range: **0.4900 to 0.8226**
+ACWR-Only Temporal AUC range: **0.3598 to 0.5714**
 
 #### Multi-Feature Workload Logistic Model
 
 | Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.4101 (0.2331 to 0.6176) | 0.2415 (0.1523 to 0.3332) | -0.0471 | 0.1448 | 0.2306 | 14/45 |
-| Soccer Midfielder | 0.5400 (0.2619 to 0.7622) | 0.1110 (0.0615 to 0.1740) | -0.0674 | 0.0929 | 0.1040 | 5/45 |
-| Track 800m Sprinter | 0.3342 (0.1514 to 0.5401) | 0.2013 (0.1173 to 0.2980) | -0.0682 | 0.1095 | 0.1884 | 11/45 |
-| Baseball Pitcher | 0.4839 (0.3065 to 0.6563) | 0.2262 (0.1519 to 0.3092) | 0.0193 | 0.1035 | 0.2306 | 14/45 |
+| Varsity Basketball Guard | 0.7857 (0.5549 to 1.0000) | 0.0574 (0.0135 to 0.1024) | 0.0899 | 0.0680 | 0.0631 | 3/45 |
+| Soccer Midfielder | 0.6508 (0.2937 to 0.9060) | 0.0656 (0.0244 to 0.1406) | -0.0394 | 0.0425 | 0.0631 | 3/45 |
+| Track 800m Sprinter | 0.3963 (0.0455 to 0.7791) | 0.0838 (0.0223 to 0.1246) | -0.0341 | 0.0428 | 0.0810 | 4/45 |
+| Baseball Pitcher | 0.6917 (0.5123 to 0.7750) | 0.1246 (0.0785 to 0.1894) | 0.0762 | 0.0433 | 0.1349 | 7/45 |
 
-Multi-Feature Temporal AUC range: **0.3342 to 0.5400**
+Multi-Feature Temporal AUC range: **0.3963 to 0.7857**
 
 ### Leave-One-Athlete-Out Cross-Validation (post-warm-up days 7-111: train on 3 athletes, test on unseen 4th)
 
@@ -207,23 +212,23 @@ Multi-Feature Temporal AUC range: **0.3342 to 0.5400**
 
 | Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.6694 (0.5346 to 0.7965) | 0.1593 (0.1168 to 0.2053) | 0.1564 | 0.0733 | 0.1889 | 26/105 |
-| Soccer Midfielder | 0.5622 (0.4207 to 0.7075) | 0.1359 (0.0945 to 0.1808) | 0.0274 | 0.0362 | 0.1397 | 17/105 |
-| Track 800m Sprinter | 0.4015 (0.2528 to 0.5635) | 0.1511 (0.1069 to 0.1976) | -0.0098 | 0.0690 | 0.1497 | 19/105 |
-| Baseball Pitcher | 0.5453 (0.4091 to 0.6677) | 0.1887 (0.1388 to 0.2432) | 0.0010 | 0.0723 | 0.1889 | 26/105 |
+| Varsity Basketball Guard | 0.5932 (0.4105 to 0.7155) | 0.1013 (0.0469 to 0.1488) | 0.0057 | 0.0232 | 0.1019 | 12/105 |
+| Soccer Midfielder | 0.6421 (0.3732 to 0.8137) | 0.0859 (0.0393 to 0.1471) | 0.0036 | 0.0036 | 0.0862 | 10/105 |
+| Track 800m Sprinter | 0.4343 (0.1536 to 0.7767) | 0.0569 (0.0258 to 0.0869) | -0.0079 | 0.0408 | 0.0565 | 6/105 |
+| Baseball Pitcher | 0.4740 (0.2640 to 0.6424) | 0.1025 (0.0557 to 0.1512) | -0.0059 | 0.0276 | 0.1019 | 12/105 |
 
-ACWR-Only LOAO AUC range: **0.4015 to 0.6694**
+ACWR-Only LOAO AUC range: **0.4343 to 0.6421**
 
 #### Multi-Feature Workload Logistic Model
 
 | Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.6816 (0.5435 to 0.8141) | 0.1826 (0.1344 to 0.2324) | 0.0334 | 0.0703 | 0.1889 | 26/105 |
-| Soccer Midfielder | 0.6858 (0.5565 to 0.7978) | 0.1356 (0.0975 to 0.1778) | 0.0293 | 0.0530 | 0.1397 | 17/105 |
-| Track 800m Sprinter | 0.4119 (0.2547 to 0.5728) | 0.1535 (0.1032 to 0.2071) | -0.0256 | 0.0607 | 0.1497 | 19/105 |
-| Baseball Pitcher | 0.5234 (0.3796 to 0.6547) | 0.1884 (0.1404 to 0.2401) | 0.0025 | 0.0587 | 0.1889 | 26/105 |
+| Varsity Basketball Guard | 0.7500 (0.6138 to 0.8989) | 0.0941 (0.0439 to 0.1342) | 0.0765 | 0.0513 | 0.1019 | 12/105 |
+| Soccer Midfielder | 0.6947 (0.5300 to 0.8226) | 0.0860 (0.0422 to 0.1397) | 0.0017 | 0.0493 | 0.0862 | 10/105 |
+| Track 800m Sprinter | 0.3822 (0.1602 to 0.6893) | 0.0545 (0.0198 to 0.0892) | 0.0341 | 0.0096 | 0.0565 | 6/105 |
+| Baseball Pitcher | 0.7509 (0.6401 to 0.8611) | 0.0968 (0.0532 to 0.1420) | 0.0502 | 0.0575 | 0.1019 | 12/105 |
 
-Multi-Feature LOAO AUC range: **0.4119 to 0.6858**
+Multi-Feature LOAO AUC range: **0.3822 to 0.7509**
 
 **Causal BSS & Late-Season Regime Note:** Brier Skill Score is computed strictly against the causal training-set prevalence reference `p_train` (`BS_ref = mean((p_train - testY)^2)` excluding hard-coded zero-injury warm-up days 0-6) rather than an oracle future test-set base rate. Held-out days 67-111 deliberately span late-season ending regimes (tournament crunches and post-season shutdowns), so base-rate shift and small event counts naturally produce modest or negative BSS and wide bootstrap CIs.
 
@@ -231,16 +236,16 @@ Low-confidence warnings are displayed when positive events fall below 10 or CI w
 
 ### Feature Ablation Study (deterministic, 4 variants)
 
-To diagnose exactly which feature helps or hurts on each validation split, LoadPulse computes a deterministic 4-variant ablation study live in the Validation panel. Both validation strategies are evaluated for each variant:
+To diagnose exactly which feature helps or hurts on each validation split, LoadPulse computes a deterministic 4-variant ablation study live in the Validation panel. All 4 variants use identical fit options (`learningRate: 0.1, iterations: 3000, l2: 0.01`) so no variant is confounded. Both validation strategies are evaluated for each variant:
 
 | Feature Set | Temporal AUC (mean) | Temporal Brier (mean) | LOAO AUC (mean) | LOAO Brier (mean) |
 |---|---|---|---|---|
-| ACWR-only `[1, x, x^2]` | **0.6352** | **0.1870** | 0.5446 | **0.1588** |
-| ACWR + fatigue `[1, x, x^2, fatigue14-1]` | 0.4044 | 0.1915 | 0.5282 | 0.1648 |
-| ACWR + monotony `[1, x, x^2, max(0, monotony7-1.5)]` | 0.4657 | 0.1931 | 0.5742 | 0.1651 |
-| Full multi-feature `[1, x, x^2, fatigue14-1, max(0, monotony7-1.5)]` | 0.4421 | 0.1950 | **0.5757** | 0.1650 |
+| ACWR-only `[1, x, x^2]` | 0.4941 | 0.0856 | 0.5364 | 0.0866 |
+| ACWR + fatigue `[1, x, x^2, fatigue14-1]` | 0.4947 | 0.0856 | 0.5345 | 0.0866 |
+| ACWR + monotony `[1, x, x^2, max(0, monotony7-1.5)]` | 0.6261 | 0.0829 | 0.6450 | 0.0828 |
+| Full multi-feature `[1, x, x^2, fatigue14-1, max(0, monotony7-1.5)]` | **0.6311** | **0.0829** | 0.6444 | **0.0828** |
 
-**Measured result (not hypothesis):** The ablation isolates the cause of the multi-feature model's temporal underperformance. Adding **causal 14-day fatigue alone drops temporal mean AUC from 0.6352 to 0.4044** (the largest single-feature regression) and also slightly hurts LOAO (0.5446 to 0.5282), making fatigue a net negative on both splits. Adding **Foster (1998) monotony alone drops temporal mean AUC to 0.4657** but **lifts LOAO mean AUC to 0.5742** (above ACWR-only's 0.5446). The full model's LOAO advantage (0.5757 vs 0.5446) is therefore entirely attributable to monotony, while its temporal deficit (0.4421 vs 0.6352) is driven by both extra features, with fatigue the worse offender. In short: monotony helps cross-athlete generalization but hurts within-season temporal forecasting; fatigue hurts both. This empirical decomposition replaces the earlier unverified overfitting hypothesis and directly operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance.
+**Measured result (not hypothesis):** Adding **Foster (1998) monotony alone lifts temporal mean AUC from 0.4941 to 0.6261** and **LOAO mean AUC from 0.5364 to 0.6450** — monotony improves both within-season temporal forecasting and cross-athlete generalization. Adding **causal 14-day fatigue alone is essentially neutral** (temporal 0.4941 to 0.4947, LOAO 0.5364 to 0.5345). The **full multi-feature model is the best on both splits** (temporal 0.6311, LOAO 0.6444), with its advantage over ACWR-only driven almost entirely by the monotony feature. A separate 50-seed multi-seed stability study (`js/data/multiseed-ablation.js`) confirms this direction: monotony improves temporal AUC in 72% of seeds and LOAO AUC in 80% of seeds, while fatigue improves temporal in only 68% and LOAO in 52% of seeds. This empirical decomposition directly operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance.
 
 ### Synthetic Data Limitation
 
@@ -258,7 +263,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 597 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 627 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

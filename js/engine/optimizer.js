@@ -6,7 +6,7 @@
  * load caps for the next 7 days to bring a red-zone athlete back into
  * the sweet spot (0.8 - 1.3 ACWR) without losing fitness.
  *
- * v12: The headline ceiling is driven by TRANSPARENT LOAD RULES ONLY
+ * v13: The headline ceiling is driven by TRANSPARENT LOAD RULES ONLY
  * (ACWR planning band, personal cap, ramp limit). Model-predicted risk
  * is displayed as "experimental, not used for the cap" unless it passes
  * automatic gating (pooled temporal BSS > 0 AND temporal AUC 95% CI
@@ -206,7 +206,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
 
   const loadFloor = Math.max(baseAvg * floorPct, 1);
 
-  // v12: Personal cap = 95th percentile of loads excluding the last 14 days.
+  // v13: Personal cap = 95th percentile of loads excluding the last 14 days.
   // The absolute max never exceeds what the athlete has previously sustained.
   const personalCap = computePersonalCap(historicalLoads);
   const preSpikeMedian = computePreSpikeMedian(historicalLoads);
@@ -426,7 +426,7 @@ export function evaluateCloseCall(currentACWR, opts = {}) {
 /**
  * Validate a user-defined 7-day plan against safety constraints.
  *
- * v12 rules:
+ * v13 rules:
  *   1. Projected ACWR <= hardCap (danger) and <= targetMax (sweet spot)
  *   2. No planned day exceeds the personal cap (95th percentile of
  *      historical loads excluding the last 14 days)
@@ -853,7 +853,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   }
   const loadFloor = Math.max(baseAvg * floorPct, 1);
 
-  // v12: Personal cap and pre-spike median constrain the search ceiling.
+  // v13: Personal cap and pre-spike median constrain the search ceiling.
   // The headline ceiling is driven by transparent load rules ONLY.
   const personalCap = computePersonalCap(historicalLoads);
   const preSpikeMedian = computePreSpikeMedian(historicalLoads);
@@ -937,7 +937,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
 
       const { pointRisk, upper95 } = predictWithUpper95(features, weightVec, covMatrix);
       const safeACWR = acwr === null || acwr <= maxSafeACWR;
-      // v12: When ruleBasedOnly, feasibility is determined by transparent load
+      // v13: When ruleBasedOnly, feasibility is determined by transparent load
       // rules ONLY (ACWR band + personal cap + pre-spike median, already
       // enforced via absMax). Model risk is displayed but never constrains.
       // When not ruleBasedOnly, model risk also constrains (legacy behavior).

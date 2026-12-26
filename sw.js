@@ -4,7 +4,7 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v12';
+const CACHE_NAME = 'loadpulse-v13';
 const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [
@@ -33,28 +33,30 @@ const ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) =>
-      Promise.all(
-        ASSETS.map((url) =>
-          cache.add(new Request(url, { cache: 'reload' }))
+    caches.open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          ASSETS.map((url) =>
+            cache.add(new Request(url, { cache: 'reload' }))
+          )
         )
       )
-    )
+      .then(() => self.skipWaiting())
   );
-  self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((names) =>
-      Promise.all(
-        names
-          .filter((n) => n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME)
-          .map((n) => caches.delete(n))
+    caches.keys()
+      .then((names) =>
+        Promise.all(
+          names
+            .filter((n) => n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME)
+            .map((n) => caches.delete(n))
+        )
       )
-    )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -65,19 +67,18 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.match(event.request).then((cached) => {
+      cache.match(event.request, { ignoreSearch: true }).then((cached) => {
         if (cached) return cached;
         return fetch(event.request).then((response) => {
-          // Cache successful same-origin responses
+          // Cache successful same-origin responses (awaited, not fire-and-forget)
           if (response.ok) {
-            const clone = response.clone();
-            cache.put(event.request, clone);
+            return cache.put(event.request, response.clone()).then(() => response);
           }
           return response;
         }).catch(() => {
-          // Offline fallback: serve index.html for navigations
+          // Offline fallback: serve index.html for navigations only
           if (event.request.mode === 'navigate') {
-            return cache.match('index.html');
+            return cache.match('index.html', { ignoreSearch: true });
           }
           return new Response('Offline', { status: 503 });
         });

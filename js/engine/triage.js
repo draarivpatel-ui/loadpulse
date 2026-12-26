@@ -6,7 +6,7 @@
  * first: ACWR, last-7-days-vs-normal-week load ratio, and tomorrow's
  * highest load within limits.
  *
- * v12: The headline ceiling is driven by transparent load rules ONLY
+ * v13: The headline ceiling is driven by transparent load rules ONLY
  * (ACWR planning band, personal cap, ramp limit). Model-predicted risk
  * is shown as "experimental, not used for the cap" unless it passes
  * automatic gating.
@@ -149,7 +149,7 @@ export function computeTriage(athletes, model = {}) {
   const top = ranked[0];
   const recent = top.loads.slice(-HORIZON_DAYS);
 
-  // v12: Use rule-based ceiling (transparent load rules ONLY)
+  // v13: Use rule-based ceiling (transparent load rules ONLY)
   const { ceilings, avgCeiling, personalCap, preSpikeMedian } = Array.isArray(weights)
     ? computeSafeDailyLoadCeiling(top.loads, {
       days: HORIZON_DAYS,
@@ -241,7 +241,7 @@ export function formatVerdict(triage) {
       : `Even at the daily ceiling, ACWR stays outside the ${range} for ${HORIZON_DAYS} days.`);
   }
 
-  // v12: Report modeled risk honestly as experimental unless gated
+  // v13: Report modeled risk honestly as experimental unless gated
   if (isNum(lead.risk7) && isNum(baseline)) {
     const points = (lead.risk7 - baseline) * 100;
     const size = Math.abs(points).toFixed(1);
@@ -254,7 +254,7 @@ export function formatVerdict(triage) {
     notes.push(`Highest modeled risk: ${topRisk.name}, ${formatPct(topRisk.risk7)}.`);
   }
 
-  // v12: "Last 7 days vs normal week" replaces the old risk tile
+  // v13: "Last 7 days vs normal week" replaces the old risk tile
   const weekVsNormal = lead.weekVsNormal || { ratio: null, label: 'N/A' };
 
   return {
@@ -268,7 +268,7 @@ export function formatVerdict(triage) {
     uncoupled: isNum(lead.uncoupled) ? lead.uncoupled.toFixed(2) : 'N/A',
     uncoupledZone: acwrZone(lead.uncoupled),
     uncoupledDetail: isNum(lead.uncoupled) ? 'rolling 7:28, no overlap' : 'needs 35 logged days',
-    // v12: Last 7 days vs normal week (replaces risk7 tile)
+    // v13: Last 7 days vs normal week (replaces risk7 tile)
     weekVsNormalLabel: weekVsNormal.label,
     weekVsNormalDetail: weekVsNormal.ratio !== null
       ? `Last 7 days: ${formatCeiling(weekVsNormal.last7Total)} AU vs normal week ${formatCeiling(weekVsNormal.normalWeekTotal)} AU`

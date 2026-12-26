@@ -12,7 +12,7 @@
   --text: #12181a;
   --text-secondary: #39433f;
   --text-muted: #4c5651;
-  --border: #cbc6b6;
+  --border: #827c70;
   --border-strong: #7a7a6c;
   --accent: #12181a;
   --accent-hover: #333d3b;
@@ -50,7 +50,7 @@
   --text: #f4f1e6;
   --text-secondary: #ccd3d6;
   --text-muted: #aebac2;
-  --border: #334250;
+  --border: #6d7d8d;
   --border-strong: #788998;
   --accent: #f4f1e6;
   --accent-hover: #d6d2c3;
@@ -348,7 +348,7 @@ strong, b { font-weight: 700; }
   gap: 12px 24px;
   margin-bottom: 24px;
 }
-.panel-header h1 { font-family: var(--font-data); font-size: 2.25rem; font-weight: 700; line-height: 1.1; }
+.panel-header .panel-title { font-family: var(--font-data); font-size: 2.25rem; font-weight: 700; line-height: 1.1; }
 .controls-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .control-label { font-size: 0.875rem; font-weight: 600; color: var(--text-secondary); }
 .select + .control-label { margin-left: 8px; }

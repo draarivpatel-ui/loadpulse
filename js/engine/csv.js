@@ -377,13 +377,14 @@ export function toCSV(rows, headers) {
   const escape = (v) => {
     let s = String(v ?? '');
     // Neutralize spreadsheet formula injection (OWASP CSV Injection): a string
-    // cell whose first non-whitespace character is =, +, -, @, tab or CR would
-    // execute as a formula when the export is opened in Excel, Numbers or
-    // Google Sheets. Prefix a leading apostrophe so it stays text.
+    // cell whose first non-whitespace character is =, +, -, @, tab, CR or LF
+    // would execute as a formula when the export is opened in Excel, Numbers
+    // or Google Sheets. Prefix a leading apostrophe so it stays text.
     // P1-4: Skip the guard ONLY for strict finite numeric strings matching
     // /^-?\d+(\.\d+)?$/ so negative readiness values like -533.50 stay numeric
     // while strings like =cmd, +1+1, -1+1, @SUM are still neutralized.
-    if (typeof v === 'string' && /^\s*[=+\-@\t\r]/.test(s)) {
+    // P2-2: LF (0x0A) included in the leading-whitespace character class.
+    if (typeof v === 'string' && /^\s*[=+\-@\t\r\n]/.test(s)) {
       if (!/^-?\d+(\.\d+)?$/.test(s.trim())) {
         s = "'" + s;
       }
