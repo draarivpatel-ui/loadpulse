@@ -159,25 +159,26 @@
       </div>
       <div class="card">
         <h2>ACWR-Only Baseline vs. Multi-Feature Workload Comparison</h2>
-        <p class="card-sub"><strong>ACWR-Only Baseline:</strong> <code>[1, acwr-1, (acwr-1)^2]</code>. <strong>Multi-Feature Workload:</strong> strictly causal observable features <code>[1, acwr-1, (acwr-1)^2, causalFatigue14-1, max(0, causalMonotony7-1.5)]</code> using causal 14-day EWMA fatigue and trailing 7-day Foster (1998) training monotony (mean / SD). Both models fit with L2-regularized gradient descent strictly on training splits: <strong>Temporal Held-Out</strong> (train days 0-66, test days 67-111) and <strong>LOAO-CV</strong> (train on 3 athletes, test on unseen 4th).</p>
+        <p class="card-sub"><strong>ACWR-Only Baseline:</strong> <code>[1, acwr-1, (acwr-1)^2]</code>. <strong>Multi-Feature Workload:</strong> strictly causal observable features <code>[1, acwr-1, (acwr-1)^2, causalFatigue14-1, max(0, causalMonotony7-1.5)]</code> using causal 14-day EWMA fatigue and trailing 7-day Foster (1998) training monotony (mean / SD). Both models fit with L2-regularized gradient descent strictly on post-warm-up training splits: <strong>Temporal Held-Out</strong> (train days 7-66, test days 67-111) and <strong>LOAO-CV</strong> (post-warm-up days 7-111: train on 3 athletes, test on unseen 4th).</p>
         <div id="model-comparison-table" class="comparison-table-container"></div>
-        <p class="card-sub" style="margin-top:12px;margin-bottom:0"><strong>Scientific Honesty Note:</strong> Preset seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. Comparing ACWR-only vs. multi-feature workload operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance: all held-out metrics are reported unmanipulated, including sub-0.50 AUCs and wide confidence intervals.</p>
+        <p class="card-sub" style="margin-top:12px;margin-bottom:0"><strong>Causal BSS &amp; Regime Note:</strong> Brier Skill Score is computed against the strictly causal training-set prevalence reference <code>p_train</code> (mean squared error of predicting constant <code>p_train</code> on held-out test days, excluding hard-coded zero-injury warm-up days 0-6) rather than an oracle future test-set base rate. Held-out days 67-111 also span deliberate late-season ending regimes (tournament crunches and post-season shutdowns), so base-rate shift and small event counts naturally produce modest or negative BSS and wide bootstrap CIs.</p>
+        <p class="card-sub" style="margin-top:8px;margin-bottom:0"><strong>Scientific Honesty Note:</strong> Preset seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. Comparing ACWR-only vs. multi-feature workload operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance: all held-out metrics are reported unmanipulated, including sub-0.50 AUCs and wide confidence intervals.</p>
       </div>
       <div id="risk-stats"></div>
-      <div class="card">
-        <h2>Reliability Diagram</h2>
-        <p class="card-sub">Publication-grade calibration curve comparing ACWR-Only vs Multi-Feature models against perfect calibration (diagonal). Point size reflects bin count. BSS and ECE reported above.</p>
-        <div id="reliability-chart" class="chart-container"></div>
-      </div>
       <div class="chart-row">
         <div class="card">
           <h2 id="roc-chart-title">ROC Curve</h2>
+          <p class="card-sub">Receiver operating characteristic curve on strictly future held-out test days.</p>
           <div id="roc-chart" class="chart-container"></div>
         </div>
         <div class="card">
-          <h2 id="cal-chart-title">Calibration Plot</h2>
-          <p class="card-sub">Predicted probability vs observed injury frequency across 10 bins.</p>
-          <div id="calibration-chart" class="chart-container"></div>
+          <h2>Reliability Diagram</h2>
+          <p class="card-sub">Out-of-sample calibration comparing ACWR-Only vs Multi-Feature models against the perfect-calibration diagonal (point size scales with bin count).</p>
+          <div id="reliability-chart" class="chart-container"></div>
+          <details class="calibration-details">
+            <summary id="cal-chart-title">Single-Model 10-Bin Calibration Breakdown</summary>
+            <div id="calibration-chart" class="chart-container"></div>
+          </details>
         </div>
       </div>
       <div class="card">

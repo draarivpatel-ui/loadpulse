@@ -32,7 +32,7 @@ export function downloadFile(content, filename, mimeType) {
  * @param {object} analysis - {ewma, coupled, uncoupled, banister, riskEval}
  * @returns {object}
  */
-export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWeights = null) {
+export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWeights = null, trainingFeatures = null, l2 = 0.01) {
   const { dates, loads, injuries } = dataset;
   const { ewma: ewmaArr, coupled, uncoupled, banister: ban, riskEval, multiRiskEval } = analysis;
 
@@ -57,6 +57,8 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
     modelType: 'multi',
     weights: pooledMultiWeights || [0, 0, 0, 0, 0],
     coef: pooledCoef || { b0: -2.5, b1: 0, b2: 3.0 },
+    trainingFeatures,
+    l2,
   });
 
   return {
@@ -117,7 +119,7 @@ export function exportCSV(report) {
     `# Generated: ${report.meta.generated}\n` +
     `# ACWR-Only Brier: ${report.summary.brier_score?.toFixed(4) ?? 'N/A'} | BSS: ${report.summary.brier_skill_score?.toFixed(4) ?? 'N/A'} | ECE: ${report.summary.ece?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.roc_auc?.toFixed(4) ?? 'N/A'}\n` +
     `# Multi-Feature Brier: ${report.summary.multi_feature_brier_score?.toFixed(4) ?? 'N/A'} | BSS: ${report.summary.multi_feature_brier_skill_score?.toFixed(4) ?? 'N/A'} | ECE: ${report.summary.multi_feature_ece?.toFixed(4) ?? 'N/A'} | AUC: ${report.summary.multi_feature_roc_auc?.toFixed(4) ?? 'N/A'}\n` +
-    `# Safe Daily Load Ceiling (target risk ${(ceiling?.target_risk * 100).toFixed(0) ?? '20'}%):\n` +
+    `# Safe Daily Load Ceiling (target risk ${((ceiling?.target_risk ?? 0.2) * 100).toFixed(0)}%):\n` +
     ceilingLines;
   downloadFile(header + csv, `loadpulse-${report.meta.athlete.toLowerCase().replace(/\s+/g, '-')}.csv`, 'text/csv');
 }

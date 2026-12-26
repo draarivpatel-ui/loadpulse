@@ -4,7 +4,7 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v5';
+const CACHE_NAME = 'loadpulse-v6';
 const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [
@@ -35,9 +35,11 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((names) =>
-      names
-        .filter((n) => n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME)
-        .forEach((n) => caches.delete(n))
+      Promise.all(
+        names
+          .filter((n) => n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME)
+          .map((n) => caches.delete(n))
+      )
     )
   );
   self.clients.claim();
@@ -50,22 +52,24 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      if (cached) return cached;
-      return fetch(event.request).then((response) => {
-        // Cache successful same-origin responses
-        if (response.ok) {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return response;
-      }).catch(() => {
-        // Offline fallback: serve index.html for navigations
-        if (event.request.mode === 'navigate') {
-          return caches.match('index.html');
-        }
-        return new Response('Offline', { status: 503 });
-      });
-    })
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((response) => {
+          // Cache successful same-origin responses
+          if (response.ok) {
+            const clone = response.clone();
+            cache.put(event.request, clone);
+          }
+          return response;
+        }).catch(() => {
+          // Offline fallback: serve index.html for navigations
+          if (event.request.mode === 'navigate') {
+            return cache.match('index.html');
+          }
+          return new Response('Offline', { status: 503 });
+        });
+      })
+    )
   );
 });

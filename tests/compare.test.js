@@ -162,4 +162,57 @@ describe('computeHeadToHead()', () => {
     assert.ok(validZones.includes(result.a.zone));
     assert.ok(validZones.includes(result.b.zone));
   });
+
+  test('P1 regression: identical athlete selection reports matching selections instead of higher risk', () => {
+    const result = computeHeadToHead(athleteA, athleteA);
+    assert.equal(result.isIdentical, true);
+    assert.equal(result.isTied, true);
+    assert.ok(result.priorityAction.includes('Both selections match'));
+    assert.ok(!result.priorityAction.includes('slightly higher risk factors'));
+  });
+
+  test('P1 regression: tied distinct athletes report tie cleanly instead of slightly higher risk', () => {
+    const result = computeHeadToHead(athleteA, athleteB);
+    assert.equal(result.isIdentical, false);
+    assert.equal(result.isTied, true);
+    assert.ok(result.priorityAction.toLowerCase().includes('tied'));
+    assert.ok(!result.priorityAction.includes('slightly higher risk factors'));
+  });
+
+  test('P1 regression: null calibratedRisk formats as N/A instead of 0.0%', () => {
+    const spikeLoads = [...new Array(35).fill(500), ...new Array(7).fill(2000)];
+    const safeLoads = new Array(42).fill(500);
+    const spikeAnalysis = buildMockAnalysis(spikeLoads, new Array(42).fill(0));
+    const safeAnalysis = buildMockAnalysis(safeLoads, new Array(42).fill(0));
+    // Remove fullPredicted so calibratedRisk resolves to null
+    spikeAnalysis.multiRiskEval = {};
+    spikeAnalysis.riskEval = {};
+    safeAnalysis.multiRiskEval = {};
+    safeAnalysis.riskEval = {};
+    const result = computeHeadToHead(
+      { name: 'Spike', sport: 'Test', analysis: spikeAnalysis },
+      { name: 'Safe', sport: 'Test', analysis: safeAnalysis }
+    );
+    assert.equal(result.a.calibratedRisk, null);
+    assert.equal(result.b.calibratedRisk, null);
+    assert.ok(result.priorityAction.includes('N/A'), `expected N/A in "${result.priorityAction}"`);
+    assert.ok(!result.priorityAction.includes('0.0%'), `must not print 0.0% for null risk in "${result.priorityAction}"`);
+  });
+
+  test('P1 regression: mismatched season lengths (28-day CSV vs 112-day preset) compute cleanly', () => {
+    const dsLong = getDataset('bball-guard');
+    const shortLoads = dsLong.loads.slice(0, 28);
+    const shortInjuries = dsLong.injuries.slice(0, 28);
+    const aShort = buildMockAnalysis(shortLoads, shortInjuries);
+    const aLong = buildMockAnalysis(dsLong.loads, dsLong.injuries);
+    const result = computeHeadToHead(
+      { name: 'Custom 28d', sport: 'Custom', analysis: aShort },
+      { name: dsLong.name, sport: dsLong.sport, analysis: aLong }
+    );
+    assert.ok(Number.isFinite(result.a.acwr));
+    assert.ok(Number.isFinite(result.b.acwr));
+    assert.ok(Number.isFinite(result.deltas.acwr));
+    assert.ok(result.priorityAction.length > 0);
+    assert.ok(!result.priorityAction.includes('NaN'));
+  });
 });

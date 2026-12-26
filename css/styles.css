@@ -10,12 +10,13 @@
   --bg-subtle: #f0f4f2;
   --text: #1a2e2a;
   --text-secondary: #4a5f5a;
-  --text-muted: #7a8f8a;
+  --text-muted: #596e69;
   --border: #dce5e1;
   --border-strong: #c4d4ce;
   --accent: #0e7c66;
   --accent-hover: #0a5f4e;
   --accent-subtle: #e0f0ec;
+  --on-accent: #ffffff;
   --danger: #c53030;
   --danger-subtle: #fde8e8;
   --caution: #b7791f;
@@ -40,12 +41,13 @@
   --bg-subtle: #222e2b;
   --text: #e6efec;
   --text-secondary: #a8bcb6;
-  --text-muted: #6b807a;
+  --text-muted: #8da39d;
   --border: #2a3835;
   --border-strong: #3a4a46;
   --accent: #2dbd9f;
   --accent-hover: #3dd4b3;
   --accent-subtle: #1a3a32;
+  --on-accent: #0f1514;
   --danger: #fc8181;
   --danger-subtle: #3a1e1e;
   --caution: #f6c76b;
@@ -87,7 +89,7 @@ body {
   left: -9999px;
   top: 0;
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   padding: 8px 16px;
   z-index: 9999;
   border-radius: 0 0 var(--radius-sm) 0;
@@ -140,7 +142,7 @@ body {
 }
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.btn-primary { background: var(--accent); color: #fff; }
+.btn-primary { background: var(--accent); color: var(--on-accent); }
 .btn-primary:hover { background: var(--accent-hover); }
 
 .btn-outline { background: transparent; color: var(--text); border-color: var(--border-strong); }
@@ -707,7 +709,30 @@ body {
   line-height: 1.6;
   color: var(--text);
 }
-.priority-action-box strong { color: var(--accent); }
+.priority-action-box strong { color: #0a5f4e; }
+[data-theme="dark"] .priority-action-box strong { color: var(--accent); }
+
+/* ---------- Collapsible single-model calibration breakdown ---------- */
+.calibration-details {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.calibration-details summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  list-style: none;
+}
+.calibration-details summary::-webkit-details-marker { display: none; }
+.calibration-details summary::before {
+  content: "+ ";
+  font-weight: 700;
+  color: var(--accent);
+}
+.calibration-details[open] summary::before { content: "- "; }
+.calibration-details .chart-container { margin-top: 12px; }
 
 /* ---------- Print ---------- */
 @media print {

@@ -11,7 +11,9 @@
 
 import { ewma, ewmaACWR, LAMBDA_ACUTE, LAMBDA_CHRONIC } from './ewma.js';
 import { banister } from './banister.js';
-import { injuryRisk, multiFeatureRisk, multiFeatures, mulberry32 } from './injury-risk.js';
+import {
+  sigmoid, acwrFeatures, multiFeatures,
+} from './injury-risk.js';
 import { computeFatigueSeries, computeMonotonySeries } from './datasets.js';
 
 export const SWEET_SPOT_MIN = 0.8;
@@ -343,58 +345,221 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
    Safe Daily Load Ceiling Prescription
    ============================================================ */
 
+const FATIGUE_LAMBDA = 2 / (14 + 1);
+const Z_975 = 1.96;
+
+/**
+ * Invert a small p x p positive-definite matrix using Gauss-Jordan
+ * elimination with partial pivoting. Returns null if singular.
+ *
+ * @param {number[][]} matrix
+ * @returns {number[][]|null}
+ */
+function invertMatrix(matrix) {
+  const p = matrix.length;
+  const aug = matrix.map((row, i) => {
+    const r = new Array(2 * p).fill(0);
+    for (let j = 0; j < p; j++) r[j] = row[j];
+    r[p + i] = 1;
+    return r;
+  });
+
+  for (let col = 0; col < p; col++) {
+    let pivotRow = col;
+    let maxAbs = Math.abs(aug[col][col]);
+    for (let row = col + 1; row < p; row++) {
+      const v = Math.abs(aug[row][col]);
+      if (v > maxAbs) {
+        maxAbs = v;
+        pivotRow = row;
+      }
+    }
+    if (maxAbs < 1e-12 || !Number.isFinite(maxAbs)) return null;
+    if (pivotRow !== col) {
+      const tmp = aug[col];
+      aug[col] = aug[pivotRow];
+      aug[pivotRow] = tmp;
+    }
+    const pivot = aug[col][col];
+    for (let j = 0; j < 2 * p; j++) aug[col][j] /= pivot;
+    for (let row = 0; row < p; row++) {
+      if (row === col) continue;
+      const factor = aug[row][col];
+      if (factor === 0) continue;
+      for (let j = 0; j < 2 * p; j++) {
+        aug[row][j] -= factor * aug[col][j];
+      }
+    }
+  }
+  return aug.map((row) => row.slice(p));
+}
+
+/**
+ * Compute penalized Fisher-information covariance matrix
+ * Cov(w) = (X^T W X + Lambda)^(-1) for L2-regularized logistic regression,
+ * where W = diag(p_i * (1 - p_i)) and Lambda = diag(eps, n*l2, ..., n*l2).
+ *
+ * @param {number[][]} featureMatrix - n x p design matrix
+ * @param {number[]} weightVec - length p weight vector
+ * @param {number} l2 - L2 regularization strength
+ * @returns {number[][]|null} p x p covariance matrix
+ */
+function computeLogisticCovariance(featureMatrix, weightVec, l2) {
+  const p = weightVec.length;
+  const n = featureMatrix.length;
+  const H = Array.from({ length: p }, () => new Array(p).fill(0));
+
+  for (let i = 0; i < n; i++) {
+    const row = featureMatrix[i];
+    let eta = 0;
+    for (let j = 0; j < p; j++) eta += weightVec[j] * row[j];
+    const prob = sigmoid(eta);
+    const w = Math.max(1e-6, prob * (1 - prob));
+    for (let j = 0; j < p; j++) {
+      const wXj = w * row[j];
+      for (let k = j; k < p; k++) {
+        H[j][k] += wXj * row[k];
+      }
+    }
+  }
+  for (let j = 0; j < p; j++) {
+    for (let k = 0; k < j; k++) {
+      H[j][k] = H[k][j];
+    }
+  }
+
+  // Penalized Hessian diagonal + numerical stabilizer (never singular even on short/constant histories)
+  const effectiveN = Math.max(1, n);
+  H[0][0] += 1e-6;
+  const ridge = Math.max(1e-4, effectiveN * Math.max(0, l2));
+  for (let j = 1; j < p; j++) {
+    H[j][j] += ridge;
+  }
+
+  return invertMatrix(H);
+}
+
+/**
+ * Compute asymptotic delta-method upper 95% confidence bound on predicted
+ * logistic probability: sigmoid(eta + 1.96 * sqrt(x^T Cov(w) x)).
+ *
+ * @param {number[]} features
+ * @param {number[]} weightVec
+ * @param {number[][]|null} covMatrix
+ * @returns {{pointRisk: number, upper95: number, se: number}}
+ */
+function predictWithUpper95(features, weightVec, covMatrix) {
+  let eta = 0;
+  for (let j = 0; j < weightVec.length; j++) {
+    eta += weightVec[j] * features[j];
+  }
+  const pointRisk = sigmoid(eta);
+
+  let varEta = 0;
+  if (covMatrix) {
+    for (let j = 0; j < features.length; j++) {
+      let rowSum = 0;
+      for (let k = 0; k < features.length; k++) {
+        rowSum += covMatrix[j][k] * features[k];
+      }
+      varEta += features[j] * rowSum;
+    }
+  }
+  const se = Number.isFinite(varEta) && varEta > 0 ? Math.sqrt(varEta) : 0;
+  const upper95 = Math.min(1, Math.max(pointRisk, sigmoid(eta + Z_975 * se)));
+  return { pointRisk, upper95, se };
+}
+
+/**
+ * Compute trailing 7-day Foster (1998) monotony for a window of 7 loads.
+ * Matches computeMonotonySeries() bit-for-bit.
+ *
+ * @param {number[]} window7
+ * @returns {number}
+ */
+function fosterMonotony7(window7) {
+  if (window7.length < 7) return 0;
+  let sum = 0;
+  for (let i = 0; i < 7; i++) sum += window7[i];
+  const wMean = sum / 7;
+  if (wMean <= 0) return 0;
+  let varSum = 0;
+  for (let i = 0; i < 7; i++) {
+    const diff = window7[i] - wMean;
+    varSum += diff * diff;
+  }
+  const wStd = Math.sqrt(varSum / 7);
+  return Math.min(10, wMean / Math.max(wStd, wMean * 0.1));
+}
+
 /**
  * Compute the Safe Daily Load Ceiling (AU) for the next N days.
- * For each future day, binary-searches the maximum daily load that keeps
- * the model-predicted injury risk at or below a target threshold.
- * Also computes a deterministic upper 95% bootstrap CI on the predicted
- * risk at each ceiling load by resampling historical one-step-ahead
- * prediction errors with a seeded PRNG.
  *
- * @param {number[]} historicalLoads - past daily loads (at least 28 days recommended)
+ * Uses a deterministic dense grid scan + local refinement (NOT naive binary
+ * search, because both quadratic ACWR-only and multi-feature monotony risk
+ * surfaces are non-monotonic in daily load). Enforces BOTH:
+ *   1. Model-predicted injury risk <= targetRisk
+ *   2. Projected EWMA ACWR <= maxSafeACWR (default 1.30, never prescribing
+ *      DANGER-zone spikes to a red-zone athlete)
+ *
+ * Quantizes chosen loads with Math.floor(load * 10) / 10 so rounding never
+ * nudges predicted risk above targetRisk.
+ *
+ * Computes a statistically valid, deterministic 95% upper confidence bound
+ * via the penalized Fisher-information / delta-method logit standard error:
+ *   upper95 = sigmoid(eta + 1.96 * sqrt(x^T (X^T W X + Lambda)^(-1) x)).
+ * Handles short histories (<= 28 days, down to 7 days or fewer) without NaN.
+ *
+ * @param {number[]} historicalLoads - past daily loads
  * @param {object} [opts]
  * @param {number} [opts.days=7] - planning horizon
  * @param {number} [opts.targetRisk=0.20] - maximum acceptable predicted injury risk
+ * @param {number} [opts.maxSafeACWR=SWEET_SPOT_MAX] - hard upper ACWR safety ceiling (default 1.30)
  * @param {string} [opts.modelType='acwr'] - 'acwr' or 'multi'
  * @param {{b0: number, b1: number, b2: number}} [opts.coef] - ACWR-only model coefficients
  * @param {number[]} [opts.weights] - multi-feature model weights (length 5)
- * @param {number} [opts.floorPct=0.3] - min load as fraction of recent avg
+ * @param {number[][]} [opts.trainingFeatures] - optional design matrix from model fitting for Fisher-info CI
+ * @param {number} [opts.l2] - L2 regularization strength used in model fitting
+ * @param {number} [opts.floorPct=0.3] - min load as fraction of chronic base
  * @param {number} [opts.maxCap] - absolute max daily load cap
- * @param {number} [opts.bootstrapIterations=500] - bootstrap resamples for risk CI
- * @param {number} [opts.bootstrapSeed=42] - PRNG seed for determinism
- * @returns {{ceilings: object[], targetRisk: number, modelType: string, message: string}}
+ * @returns {{ceilings: object[], targetRisk: number, maxSafeACWR: number, modelType: string, avgCeiling: number, allWithinTarget: boolean, message: string}}
  */
 export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   const {
     days = 7,
     targetRisk = 0.20,
+    maxSafeACWR = SWEET_SPOT_MAX,
     modelType = 'acwr',
     coef = { b0: -2.5, b1: 0, b2: 3.0 },
     weights = [0, 0, 0, 0, 0],
+    trainingFeatures = null,
+    l2 = modelType === 'multi' ? 0.01 : 0.001,
     floorPct = 0.3,
     maxCap = null,
-    bootstrapIterations = 500,
-    bootstrapSeed = 42,
   } = opts;
 
   if (!Array.isArray(historicalLoads) || historicalLoads.length === 0) {
     return {
       ceilings: [],
       targetRisk,
+      maxSafeACWR,
       modelType,
+      avgCeiling: 0,
+      allWithinTarget: false,
       message: 'No historical load data provided.',
     };
   }
 
   const hLen = historicalLoads.length;
 
-  // Compute causal feature series for historical data
+  // Compute causal historical state once
+  const acuteHist = ewma(historicalLoads, LAMBDA_ACUTE);
+  const chronicHist = ewma(historicalLoads, LAMBDA_CHRONIC);
   const histAcwr = ewmaACWR(historicalLoads);
   const histFatigue = computeFatigueSeries(historicalLoads);
   const histMonotony = computeMonotonySeries(historicalLoads);
 
   // Base load for floor/cap
-  const chronicHist = ewma(historicalLoads, LAMBDA_CHRONIC);
   let baseAvg = chronicHist[hLen - 1];
   if (baseAvg < 1) {
     const nonZero = historicalLoads.filter((l) => l > 0);
@@ -403,90 +568,220 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   const loadFloor = Math.max(baseAvg * floorPct, 1);
   const absMax = maxCap ?? baseAvg * 2.5;
 
-  // Build a risk prediction function for a candidate extended load series.
-  // Given historical + planned loads, returns predicted risk for the LAST day.
-  const predictRiskForLoads = (extendedLoads) => {
-    const n = extendedLoads.length;
-    const acwrSeries = ewmaACWR(extendedLoads);
-    const acwr = acwrSeries[n - 1];
-    const effectiveAcwr = acwr === null ? 1.0 : acwr;
-    if (modelType === 'multi') {
-      const fatSeries = computeFatigueSeries(extendedLoads);
-      const monSeries = computeMonotonySeries(extendedLoads);
-      const features = multiFeatures(effectiveAcwr, fatSeries[n - 1], monSeries[n - 1]);
-      return multiFeatureRisk(features, weights);
-    }
-    return injuryRisk(effectiveAcwr, coef);
-  };
+  const weightVec = modelType === 'multi'
+    ? weights
+    : [coef.b0 ?? -2.5, coef.b1 ?? 0, coef.b2 ?? 3.0];
 
-  // Compute historical one-step-ahead prediction errors for bootstrap CI.
-  // For each historical day d >= 28, predict risk using only data up to d-1,
-  // then compare to the actual risk prediction using data up to d.
-  // The residual distribution estimates one-step-ahead prediction uncertainty.
-  const residuals = [];
-  for (let d = 28; d < hLen; d++) {
-    const prevLoads = historicalLoads.slice(0, d);
-    const currLoads = historicalLoads.slice(0, d + 1);
-    const prevRisk = predictRiskForLoads(prevLoads);
-    const currRisk = predictRiskForLoads(currLoads);
-    residuals.push(currRisk - prevRisk);
+  // Build Fisher-information design matrix for statistically valid delta-method 95% upper CI.
+  // Prefer caller-supplied trainingFeatures (from pooled fit); otherwise build from
+  // historicalLoads (skipping d < 7 warm-up only when history > 14 days so short
+  // histories <= 28 days and down to 7 days always produce finite, well-conditioned CIs).
+  let designMatrix;
+  if (Array.isArray(trainingFeatures) && trainingFeatures.length > 0 && trainingFeatures[0].length === weightVec.length) {
+    designMatrix = trainingFeatures;
+  } else {
+    const startIdx = hLen > 14 ? 7 : 0;
+    designMatrix = [];
+    for (let d = startIdx; d < hLen; d++) {
+      const a = histAcwr[d] === null ? 1.0 : histAcwr[d];
+      if (modelType === 'multi') {
+        designMatrix.push(multiFeatures(a, histFatigue[d], histMonotony[d]));
+      } else {
+        designMatrix.push(acwrFeatures(a));
+      }
+    }
+  }
+  const covMatrix = computeLogisticCovariance(designMatrix, weightVec, l2);
+
+  // Quantized search bounds: floor >= loadFloor, cap <= absMax
+  let minSafeLoad = Math.ceil(loadFloor * 10) / 10;
+  let maxSearchLoad = Math.floor(absMax * 10) / 10;
+  if (maxSearchLoad < minSafeLoad) {
+    minSafeLoad = Math.round(loadFloor * 10) / 10;
+    maxSearchLoad = Math.max(minSafeLoad, Math.round(absMax * 10) / 10);
   }
 
-  // Deterministic bootstrap: resample residuals to estimate upper CI bound
-  // on the one-step-ahead risk change, then apply to point predictions.
-  const rng = mulberry32(bootstrapSeed);
-  const bootRiskDeltas = [];
-  for (let it = 0; it < bootstrapIterations; it++) {
-    let sumDelta = 0;
-    const sampleSize = Math.min(residuals.length, 14);
-    for (let s = 0; s < sampleSize; s++) {
-      const idx = Math.floor(rng() * residuals.length);
-      sumDelta += residuals[idx];
-    }
-    bootRiskDeltas.push(sumDelta / sampleSize);
-  }
-  bootRiskDeltas.sort((a, b) => a - b);
-  const ciIdx = Math.min(bootRiskDeltas.length - 1, Math.ceil(0.95 * bootRiskDeltas.length) - 1);
-  const upperRiskDelta = bootRiskDeltas.length > 0 ? Math.max(0, bootRiskDeltas[ciIdx]) : 0;
+  // Incremental causal state carried across planned days
+  let curAcute = acuteHist[hLen - 1];
+  let curChronic = chronicHist[hLen - 1];
+  let curCumSum = historicalLoads.reduce((a, b) => a + b, 0);
+  let curFatigue = histFatigue[hLen - 1];
+  const recentWindow = historicalLoads.slice(Math.max(0, hLen - 6));
 
-  // Binary-search the ceiling load for each future day
+  const GRID_STEPS = 400;
+  const REFINE_STEPS = 100;
   const ceilings = [];
-  const plannedLoads = [];
 
   for (let d = 0; d < days; d++) {
-    let lo = loadFloor;
-    let hi = absMax;
-    let bestLoad = loadFloor;
+    const dayIndex = hLen + d;
 
-    for (let iter = 0; iter < 60; iter++) {
-      const mid = (lo + hi) / 2;
-      const candidateLoads = [...historicalLoads, ...plannedLoads, mid];
-      const risk = predictRiskForLoads(candidateLoads);
-      if (risk <= targetRisk) {
-        bestLoad = mid;
-        lo = mid;
+    const evaluateCandidate = (candLoad) => {
+      const nextAcute = LAMBDA_ACUTE * candLoad + (1 - LAMBDA_ACUTE) * curAcute;
+      const nextChronic = LAMBDA_CHRONIC * candLoad + (1 - LAMBDA_CHRONIC) * curChronic;
+      const acwr = nextChronic === 0 ? null : nextAcute / nextChronic;
+      const effectiveAcwr = acwr === null ? 1.0 : acwr;
+
+      let features;
+      let nextFatigue = curFatigue;
+      if (modelType === 'multi') {
+        const nextCumSum = curCumSum + candLoad;
+        const runningMean = nextCumSum / (dayIndex + 1);
+        const normLoad = runningMean > 0 ? candLoad / runningMean : 0;
+        nextFatigue = FATIGUE_LAMBDA * normLoad + (1 - FATIGUE_LAMBDA) * curFatigue;
+        const mon = dayIndex < 6 ? 0 : fosterMonotony7([...recentWindow, candLoad]);
+        features = multiFeatures(effectiveAcwr, nextFatigue, mon);
       } else {
-        hi = mid;
+        features = acwrFeatures(effectiveAcwr);
+      }
+
+      const { pointRisk, upper95 } = predictWithUpper95(features, weightVec, covMatrix);
+      const safeACWR = acwr === null || acwr <= maxSafeACWR;
+      const feasible = safeACWR && pointRisk <= targetRisk;
+      return {
+        load: candLoad,
+        risk: pointRisk,
+        upper95,
+        acwr,
+        safeACWR,
+        feasible,
+        nextAcute,
+        nextChronic,
+        nextFatigue,
+      };
+    };
+
+    // Build deterministic dense grid over [minSafeLoad, maxSearchLoad],
+    // explicitly including the closed-form ACWR = maxSafeACWR boundary load.
+    const gridLoads = [];
+    const span = maxSearchLoad - minSafeLoad;
+    for (let i = 0; i <= GRID_STEPS; i++) {
+      gridLoads.push(minSafeLoad + (span * i) / GRID_STEPS);
+    }
+    const denom = LAMBDA_ACUTE - maxSafeACWR * LAMBDA_CHRONIC;
+    if (Math.abs(denom) > 1e-12) {
+      const acwrBoundaryLoad = (maxSafeACWR * (1 - LAMBDA_CHRONIC) * curChronic - (1 - LAMBDA_ACUTE) * curAcute) / denom;
+      if (Number.isFinite(acwrBoundaryLoad) && acwrBoundaryLoad >= minSafeLoad && acwrBoundaryLoad <= maxSearchLoad) {
+        gridLoads.push(acwrBoundaryLoad);
+        const flooredBoundary = Math.floor(acwrBoundaryLoad * 10) / 10;
+        if (flooredBoundary >= minSafeLoad && flooredBoundary <= maxSearchLoad) {
+          gridLoads.push(flooredBoundary);
+        }
+      }
+    }
+    gridLoads.sort((a, b) => a - b);
+
+    const gridEvals = gridLoads.map((l) => evaluateCandidate(l));
+
+    // Find highest index satisfying BOTH risk <= targetRisk AND acwr <= maxSafeACWR
+    let bestFeasibleIdx = -1;
+    for (let i = 0; i < gridEvals.length; i++) {
+      if (gridEvals[i].feasible) bestFeasibleIdx = i;
+    }
+
+    let chosenLoad;
+    if (bestFeasibleIdx >= 0) {
+      // Case A: feasible solution exists. Locally refine above bestFeasibleIdx.
+      const refineLo = gridLoads[bestFeasibleIdx];
+      const refineHi = bestFeasibleIdx + 1 < gridLoads.length ? gridLoads[bestFeasibleIdx + 1] : refineLo;
+      let bestCont = refineLo;
+      if (refineHi > refineLo) {
+        for (let s = 1; s <= REFINE_STEPS; s++) {
+          const cand = refineLo + ((refineHi - refineLo) * s) / REFINE_STEPS;
+          const ev = evaluateCandidate(cand);
+          if (ev.feasible) bestCont = cand;
+        }
+      }
+      // Floor to 0.1 AU (never round up!) so rounding never pushes risk > targetRisk
+      chosenLoad = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(bestCont * 10) / 10));
+      let checkEv = evaluateCandidate(chosenLoad);
+      if (!checkEv.feasible) {
+        // Step down by 0.1 AU within the local bracket if needed, else scan quantized feasible loads
+        let found = false;
+        for (let step = 1; step <= 20; step++) {
+          const down = Math.round((chosenLoad - step * 0.1) * 10) / 10;
+          if (down < minSafeLoad) break;
+          const ev = evaluateCandidate(down);
+          if (ev.feasible) {
+            chosenLoad = down;
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          // Check quantized grid loads from highest feasible downward
+          for (let i = bestFeasibleIdx; i >= 0; i--) {
+            if (!gridEvals[i].feasible) continue;
+            const q = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(gridLoads[i] * 10) / 10));
+            if (evaluateCandidate(q).feasible) {
+              chosenLoad = q;
+              found = true;
+              break;
+            }
+          }
+        }
+      }
+    } else {
+      // No grid point satisfies both constraints simultaneously.
+      // Check if any grid point satisfies the ACWR safety ceiling.
+      let bestSafeIdx = -1;
+      for (let i = 0; i < gridEvals.length; i++) {
+        if (!gridEvals[i].safeACWR) continue;
+        if (bestSafeIdx < 0 || gridEvals[i].risk < gridEvals[bestSafeIdx].risk - 1e-12) {
+          bestSafeIdx = i;
+        }
+      }
+
+      if (bestSafeIdx >= 0) {
+        // Case B: safe ACWR is achievable; pick minimum-risk load within safe ACWR.
+        const loIdx = Math.max(0, bestSafeIdx - 1);
+        const hiIdx = Math.min(gridLoads.length - 1, bestSafeIdx + 1);
+        const refineLo = gridLoads[loIdx];
+        const refineHi = gridLoads[hiIdx];
+        let bestEv = gridEvals[bestSafeIdx];
+        if (refineHi > refineLo) {
+          for (let s = 0; s <= REFINE_STEPS; s++) {
+            const cand = refineLo + ((refineHi - refineLo) * s) / REFINE_STEPS;
+            const ev = evaluateCandidate(cand);
+            if (ev.safeACWR && ev.risk < bestEv.risk - 1e-12) {
+              bestEv = ev;
+            }
+          }
+        }
+        chosenLoad = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(bestEv.load * 10) / 10));
+        if (!evaluateCandidate(chosenLoad).safeACWR) {
+          chosenLoad = minSafeLoad;
+        }
+      } else {
+        // Case C: extreme red-zone where even minSafeLoad exceeds maxSafeACWR.
+        // Pick the load minimizing projected ACWR (monotonic taper out of danger).
+        let minAcwrIdx = 0;
+        for (let i = 1; i < gridEvals.length; i++) {
+          const aCur = gridEvals[i].acwr ?? Infinity;
+          const aBest = gridEvals[minAcwrIdx].acwr ?? Infinity;
+          if (aCur < aBest) minAcwrIdx = i;
+        }
+        chosenLoad = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(gridLoads[minAcwrIdx] * 10) / 10));
       }
     }
 
-    const ceilingLoad = Math.round(bestLoad * 10) / 10;
-    const finalCandidateLoads = [...historicalLoads, ...plannedLoads, ceilingLoad];
-    const pointRisk = predictRiskForLoads(finalCandidateLoads);
-    const upperRisk = Math.min(1, pointRisk + upperRiskDelta);
-    const projectedAcwrSeries = ewmaACWR(finalCandidateLoads);
-    const projectedAcwr = projectedAcwrSeries[projectedAcwrSeries.length - 1];
+    const finalEv = evaluateCandidate(chosenLoad);
 
     ceilings.push({
       day: d + 1,
-      ceilingLoad,
-      predictedRisk: pointRisk,
-      predictedRiskUpper95: upperRisk,
-      projectedACWR: projectedAcwr,
-      withinTarget: pointRisk <= targetRisk,
+      ceilingLoad: chosenLoad,
+      predictedRisk: finalEv.risk,
+      predictedRiskUpper95: finalEv.upper95,
+      projectedACWR: finalEv.acwr,
+      withinTarget: finalEv.feasible,
     });
 
-    plannedLoads.push(ceilingLoad);
+    // Advance causal state for next day
+    curAcute = finalEv.nextAcute;
+    curChronic = finalEv.nextChronic;
+    curCumSum += chosenLoad;
+    curFatigue = finalEv.nextFatigue;
+    recentWindow.push(chosenLoad);
+    if (recentWindow.length > 6) recentWindow.shift();
   }
 
   const avgCeiling = ceilings.reduce((s, c) => s + c.ceilingLoad, 0) / ceilings.length;
@@ -494,14 +789,15 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
 
   let message;
   if (allWithin) {
-    message = `Safe Daily Load Ceiling: avg ${avgCeiling.toFixed(0)} AU/day keeps predicted risk at or below ${(targetRisk * 100).toFixed(0)}% for all ${days} days.`;
+    message = `Safe Daily Load Ceiling: avg ${avgCeiling.toFixed(0)} AU/day keeps predicted risk at or below ${(targetRisk * 100).toFixed(0)}% and ACWR at or below ${maxSafeACWR.toFixed(2)} for all ${days} days.`;
   } else {
-    message = `Warning: even at minimum safe load, some days exceed the ${(targetRisk * 100).toFixed(0)}% risk target. Consider rest days.`;
+    message = `Warning: even at minimum safe load, some days exceed the ${(targetRisk * 100).toFixed(0)}% risk target or ${maxSafeACWR.toFixed(2)} ACWR ceiling. Consider rest days.`;
   }
 
   return {
     ceilings,
     targetRisk,
+    maxSafeACWR,
     modelType,
     avgCeiling: Math.round(avgCeiling * 10) / 10,
     allWithinTarget: allWithin,

@@ -5,7 +5,11 @@ import {
   computeSafeDailyLoadCeiling,
   SWEET_SPOT_MIN, SWEET_SPOT_MAX, DANGER_ZONE,
 } from '../js/engine/optimizer.js';
-import { getDataset, getAllDatasets } from '../js/engine/datasets.js';
+import { getDataset, getAllDatasets, computeFatigueSeries, computeMonotonySeries } from '../js/engine/datasets.js';
+import { ewmaACWR } from '../js/engine/ewma.js';
+import {
+  buildMultiFeatureMatrix, fitMultiFeatureLogistic, trainTestSplit,
+} from '../js/engine/injury-risk.js';
 
 // Helper: build a constant-load history
 function constantHistory(load, days) {
@@ -705,5 +709,144 @@ describe('computeSafeDailyLoadCeiling()', () => {
       const rounded = Math.round(c.ceilingLoad * 10) / 10;
       assert.equal(c.ceilingLoad, rounded);
     }
+  });
+
+  test('P0 regression: Varsity Basketball Guard red-zone multi-feature ceilings stay safe (ACWR <= 1.30, never 8377 AU)', () => {
+    const datasets = getAllDatasets();
+    const trainX = [];
+    const trainY = [];
+    for (const ds of datasets) {
+      const e = ewmaACWR(ds.loads);
+      const mat = buildMultiFeatureMatrix(e, computeFatigueSeries(ds.loads), computeMonotonySeries(ds.loads));
+      const split = trainTestSplit(mat, ds.injuries, 0.6);
+      trainX.push(...split.trainX.slice(7));
+      trainY.push(...split.trainY.slice(7));
+    }
+    const weights = fitMultiFeatureLogistic(trainX, trainY, { learningRate: 0.1, iterations: 3000, l2: 0.01 });
+    const bball = getDataset('bball-guard');
+    const result = computeSafeDailyLoadCeiling(bball.loads, {
+      days: 7,
+      targetRisk: 0.20,
+      modelType: 'multi',
+      weights,
+      trainingFeatures: trainX,
+      l2: 0.01,
+    });
+    assert.equal(result.ceilings.length, 7);
+    assert.equal(result.allWithinTarget, true);
+    assert.ok(result.ceilings[0].ceilingLoad < 2500, `Day 1 ceiling ${result.ceilings[0].ceilingLoad} should drop sharply for red-zone athlete`);
+    for (const c of result.ceilings) {
+      assert.ok(c.projectedACWR <= SWEET_SPOT_MAX + 1e-9, `Day ${c.day} ACWR ${c.projectedACWR} exceeds safe ceiling ${SWEET_SPOT_MAX}`);
+      assert.ok(c.predictedRisk <= 0.20 + 1e-12, `Day ${c.day} risk ${c.predictedRisk} exceeds target 0.20`);
+      assert.equal(c.withinTarget, true, `Day ${c.day} should be withinTarget`);
+      assert.ok(c.ceilingLoad < 6000, `Day ${c.day} ceiling ${c.ceilingLoad} must not spike to 8377 AU`);
+      assert.ok(Number.isFinite(c.predictedRiskUpper95));
+      assert.ok(c.predictedRiskUpper95 >= c.predictedRisk && c.predictedRiskUpper95 <= 1);
+    }
+  });
+
+  test('P0 regression: non-monotonic U-shaped ACWR-only model finds safe loads for undertrained athlete', () => {
+    const track = getDataset('track-800m');
+    const result = computeSafeDailyLoadCeiling(track.loads, {
+      days: 7,
+      targetRisk: 0.12,
+      modelType: 'acwr',
+      coef: { b0: -2.5, b1: 0, b2: 3.0 },
+    });
+    assert.equal(result.ceilings.length, 7);
+    // Days 2-7 reach the sweet spot with risk <= 0.12 and ACWR <= 1.30
+    const feasibleDays = result.ceilings.filter((c) => c.withinTarget);
+    assert.ok(feasibleDays.length >= 5, `expected most days feasible on U-shaped curve, got ${feasibleDays.length}`);
+    for (const c of result.ceilings) {
+      assert.ok(c.projectedACWR <= SWEET_SPOT_MAX + 1e-9, `Day ${c.day} ACWR ${c.projectedACWR} exceeds 1.30`);
+    }
+  });
+
+  test('P0 regression: floor quantization never pushes predictedRisk above targetRisk', () => {
+    const pitcher = getDataset('baseball-pitcher');
+    const datasets = getAllDatasets();
+    const trainX = [];
+    const trainY = [];
+    for (const ds of datasets) {
+      const mat = buildMultiFeatureMatrix(ewmaACWR(ds.loads), computeFatigueSeries(ds.loads), computeMonotonySeries(ds.loads));
+      const split = trainTestSplit(mat, ds.injuries, 0.6);
+      trainX.push(...split.trainX.slice(7));
+      trainY.push(...split.trainY.slice(7));
+    }
+    const weights = fitMultiFeatureLogistic(trainX, trainY, { learningRate: 0.1, iterations: 3000, l2: 0.01 });
+    const result = computeSafeDailyLoadCeiling(pitcher.loads, {
+      days: 7,
+      targetRisk: 0.20,
+      modelType: 'multi',
+      weights,
+      trainingFeatures: trainX,
+      l2: 0.01,
+    });
+    assert.equal(result.allWithinTarget, true);
+    for (const c of result.ceilings) {
+      assert.ok(c.predictedRisk <= 0.20, `Day ${c.day} risk ${c.predictedRisk} must be <= 0.20 strictly`);
+      assert.equal(c.ceilingLoad, Math.floor(c.ceilingLoad * 10 + 1e-9) / 10);
+    }
+  });
+
+  test('P0 regression: extreme red-zone history monotonically tapers ACWR when even floor exceeds 1.30', () => {
+    const extreme = [...new Array(35).fill(300), ...new Array(7).fill(3000)];
+    const result = computeSafeDailyLoadCeiling(extreme, {
+      days: 7,
+      targetRisk: 0.20,
+      modelType: 'acwr',
+    });
+    // Day 1 starts in extreme danger; ACWR must decrease toward 1.30, never spike higher
+    assert.ok(result.ceilings[6].projectedACWR < result.ceilings[0].projectedACWR);
+    assert.ok(result.ceilings[6].projectedACWR <= SWEET_SPOT_MAX + 1e-9);
+  });
+
+  test('P0 regression: exact 28-day history never produces NaN in predictedRiskUpper95 (both models)', () => {
+    const bball28 = getDataset('bball-guard').loads.slice(0, 28);
+    assert.equal(bball28.length, 28);
+    for (const modelType of ['acwr', 'multi']) {
+      const result = computeSafeDailyLoadCeiling(bball28, {
+        days: 7,
+        targetRisk: 0.20,
+        modelType,
+        weights: [-2.0, 0.05, 0.04, -0.05, 0.8],
+      });
+      assert.equal(result.ceilings.length, 7);
+      for (const c of result.ceilings) {
+        assert.ok(Number.isFinite(c.predictedRisk), `${modelType} Day ${c.day} risk is not finite`);
+        assert.ok(Number.isFinite(c.predictedRiskUpper95), `${modelType} Day ${c.day} upper95 is NaN/infinite`);
+        assert.ok(c.predictedRiskUpper95 >= c.predictedRisk, `${modelType} Day ${c.day} upper95 < pointRisk`);
+        assert.ok(c.predictedRiskUpper95 <= 1, `${modelType} Day ${c.day} upper95 > 1`);
+      }
+    }
+  });
+
+  test('P0 regression: short histories (7, 14, 21 days) produce valid finite upper 95% CI', () => {
+    const loads = getDataset('soccer-mid').loads;
+    for (const len of [7, 14, 21]) {
+      const sub = loads.slice(0, len);
+      const result = computeSafeDailyLoadCeiling(sub, {
+        days: 7,
+        targetRisk: 0.20,
+        modelType: 'multi',
+        weights: [-2.0, 0.05, 0.04, -0.05, 0.8],
+      });
+      for (const c of result.ceilings) {
+        assert.ok(Number.isFinite(c.predictedRiskUpper95), `len=${len} Day ${c.day} upper95 is not finite`);
+        assert.ok(c.predictedRiskUpper95 >= c.predictedRisk && c.predictedRiskUpper95 <= 1);
+      }
+    }
+  });
+
+  test('P0 regression: Fisher-information upper 95% CI strictly exceeds pointRisk and narrows with larger training sample', () => {
+    const ds = getDataset('soccer-mid');
+    const fullMat = buildMultiFeatureMatrix(ewmaACWR(ds.loads), computeFatigueSeries(ds.loads), computeMonotonySeries(ds.loads));
+    const smallTrain = fullMat.slice(7, 35); // 28 rows
+    const largeTrain = [...fullMat.slice(7), ...fullMat.slice(7), ...fullMat.slice(7)]; // 315 rows
+    const weights = [-2.0, 0.05, 0.04, -0.05, 0.8];
+    const rSmall = computeSafeDailyLoadCeiling(ds.loads, { modelType: 'multi', weights, trainingFeatures: smallTrain, l2: 0.01 });
+    const rLarge = computeSafeDailyLoadCeiling(ds.loads, { modelType: 'multi', weights, trainingFeatures: largeTrain, l2: 0.01 });
+    assert.ok(rSmall.ceilings[0].predictedRiskUpper95 > rSmall.ceilings[0].predictedRisk);
+    assert.ok(rSmall.ceilings[0].predictedRiskUpper95 > rLarge.ceilings[0].predictedRiskUpper95);
   });
 });

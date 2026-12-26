@@ -241,30 +241,35 @@ export function bootstrapCI(predictions, labels, opts = {}) {
  * @returns {object[]} per-athlete results with metrics and bootstrap CIs
  */
 export function loaoCrossValidate(athleteData, opts = {}) {
-  const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42 } = opts;
+  const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42, warmupDays = 0 } = opts;
   const results = [];
 
   for (let i = 0; i < athleteData.length; i++) {
     const testAthlete = athleteData[i];
     const trainAthletes = athleteData.filter((_, j) => j !== i);
 
-    // Pool training data from all other athletes
+    // Pool training data from all other athletes (excluding optional warm-up days)
     const trainX = [];
     const trainY = [];
     for (const a of trainAthletes) {
-      trainX.push(...a.acwrValues);
-      trainY.push(...a.labels);
+      const start = warmupDays > 0 && a.labels.length > warmupDays ? warmupDays : 0;
+      trainX.push(...a.acwrValues.slice(start));
+      trainY.push(...a.labels.slice(start));
     }
 
+    const testStart = warmupDays > 0 && testAthlete.labels.length > warmupDays ? warmupDays : 0;
+    const testX = testAthlete.acwrValues.slice(testStart);
+    const labels = testAthlete.labels.slice(testStart);
+
     const coef = fitLogisticRegression(trainX, trainY, fitOpts);
-    const predicted = predictRisks(testAthlete.acwrValues, coef);
-    const labels = testAthlete.labels;
+    const predicted = predictRisks(testX, coef);
 
     const ci = bootstrapCI(predicted, labels, {
       iterations: bootstrapIterations,
       seed: bootstrapSeed + i,
     });
-    const baselineBrier = baseRateBrier(labels);
+    const baselineBrier = causalReferenceBrier(trainY, labels);
+    const trainPrevalence = trainY.length > 0 ? trainY.reduce((a, b) => a + b, 0) / trainY.length : 0;
     const calCurve = computeCalibrationCurve(predicted, labels, 10);
 
     results.push({
@@ -277,6 +282,7 @@ export function loaoCrossValidate(athleteData, opts = {}) {
       brier: ci.brier.point,
       brierCI: ci.brier,
       baselineBrier,
+      trainPrevalence,
       bss: brierSkillScore(ci.brier.point, baselineBrier),
       ece: calCurve.ece,
       calibrationCurve: calCurve.bins,
@@ -293,8 +299,7 @@ export function loaoCrossValidate(athleteData, opts = {}) {
 
 /**
  * Base-rate baseline Brier score: the Brier score achieved by always
- * predicting the observed injury base rate. A model is only useful if
- * its Brier score beats this baseline.
+ * predicting the observed injury base rate.
  *
  * @param {number[]} labels - binary outcomes (0/1)
  * @returns {number} baseline Brier score
@@ -308,6 +313,27 @@ export function baseRateBrier(labels) {
     sum += diff * diff;
   }
   return sum / labels.length;
+}
+
+/**
+ * Causal training-prevalence reference Brier score: mean((p_train - testY)^2),
+ * where p_train is computed strictly from training labels with zero future leakage.
+ *
+ * @param {number[]} trainLabels - binary training labels (0/1)
+ * @param {number[]} testLabels - binary test labels (0/1)
+ * @returns {number} causal climatology reference Brier score on testLabels
+ */
+export function causalReferenceBrier(trainLabels, testLabels) {
+  if (!Array.isArray(testLabels) || testLabels.length === 0) return 0;
+  const pTrain = Array.isArray(trainLabels) && trainLabels.length > 0
+    ? trainLabels.reduce((a, b) => a + b, 0) / trainLabels.length
+    : 0;
+  let sum = 0;
+  for (const l of testLabels) {
+    const diff = pTrain - l;
+    sum += diff * diff;
+  }
+  return sum / testLabels.length;
 }
 
 /**
@@ -607,12 +633,16 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     fitOpts = {},
     bootstrapIterations = 1000,
     bootstrapSeed = 42,
+    warmupDays = 0,
   } = opts;
 
   const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(acwrValues, injuryLabels, trainFraction);
+  const start = warmupDays > 0 && trainSize > warmupDays ? warmupDays : 0;
+  const fitTrainX = trainX.slice(start);
+  const fitTrainY = trainY.slice(start);
 
-  // Fit on training data only (earliest days, zero future leakage)
-  const coef = fitLogisticRegression(trainX, trainY, fitOpts);
+  // Fit on post-warm-up training data only (earliest days, zero future leakage)
+  const coef = fitLogisticRegression(fitTrainX, fitTrainY, fitOpts);
 
   // Evaluate out-of-sample on strictly future held-out test data
   const predicted = predictRisks(testX, coef);
@@ -620,7 +650,8 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     iterations: bootstrapIterations,
     seed: bootstrapSeed,
   });
-  const baselineBrier = baseRateBrier(testY);
+  const baselineBrier = causalReferenceBrier(fitTrainY, testY);
+  const trainPrevalence = fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : 0;
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
@@ -637,6 +668,7 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    trainPrevalence,
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
@@ -650,7 +682,9 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     bins,
     prAtThresholds,
     trainSize,
+    fitTrainSize: fitTrainY.length,
     testSize,
+    warmupDays: start,
     splitType: 'temporal',
   };
 }
@@ -787,6 +821,7 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     fitOpts = {},
     bootstrapIterations = 1000,
     bootstrapSeed = 42,
+    warmupDays = 0,
   } = opts;
 
   const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(
@@ -794,14 +829,18 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     injuryLabels,
     trainFraction
   );
+  const start = warmupDays > 0 && trainSize > warmupDays ? warmupDays : 0;
+  const fitTrainX = trainX.slice(start);
+  const fitTrainY = trainY.slice(start);
 
-  const weights = fitMultiFeatureLogistic(trainX, trainY, fitOpts);
+  const weights = fitMultiFeatureLogistic(fitTrainX, fitTrainY, fitOpts);
   const predicted = predictMultiFeatureRisks(testX, weights);
   const ci = bootstrapCI(predicted, testY, {
     iterations: bootstrapIterations,
     seed: bootstrapSeed,
   });
-  const baselineBrier = baseRateBrier(testY);
+  const baselineBrier = causalReferenceBrier(fitTrainY, testY);
+  const trainPrevalence = fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : 0;
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
@@ -818,6 +857,7 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    trainPrevalence,
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
@@ -831,7 +871,9 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     bins,
     prAtThresholds,
     trainSize,
+    fitTrainSize: fitTrainY.length,
     testSize,
+    warmupDays: start,
     splitType: 'temporal',
     modelType: 'multi-feature',
   };
@@ -848,10 +890,11 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
  * @param {object} [opts.fitOpts]
  * @param {number} [opts.bootstrapIterations=1000]
  * @param {number} [opts.bootstrapSeed=42]
+ * @param {number} [opts.warmupDays=0]
  * @returns {object[]} per-athlete LOAO results with bootstrap CIs
  */
 export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
-  const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42 } = opts;
+  const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42, warmupDays = 0 } = opts;
   const results = [];
 
   for (let i = 0; i < athleteData.length; i++) {
@@ -861,19 +904,24 @@ export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
     const trainX = [];
     const trainY = [];
     for (const a of trainAthletes) {
-      trainX.push(...a.featureMatrix);
-      trainY.push(...a.labels);
+      const start = warmupDays > 0 && a.labels.length > warmupDays ? warmupDays : 0;
+      trainX.push(...a.featureMatrix.slice(start));
+      trainY.push(...a.labels.slice(start));
     }
 
+    const testStart = warmupDays > 0 && testAthlete.labels.length > warmupDays ? warmupDays : 0;
+    const testX = testAthlete.featureMatrix.slice(testStart);
+    const labels = testAthlete.labels.slice(testStart);
+
     const weights = fitMultiFeatureLogistic(trainX, trainY, fitOpts);
-    const predicted = predictMultiFeatureRisks(testAthlete.featureMatrix, weights);
-    const labels = testAthlete.labels;
+    const predicted = predictMultiFeatureRisks(testX, weights);
 
     const ci = bootstrapCI(predicted, labels, {
       iterations: bootstrapIterations,
       seed: bootstrapSeed + i,
     });
-    const baselineBrier = baseRateBrier(labels);
+    const baselineBrier = causalReferenceBrier(trainY, labels);
+    const trainPrevalence = trainY.length > 0 ? trainY.reduce((a, b) => a + b, 0) / trainY.length : 0;
     const calCurve = computeCalibrationCurve(predicted, labels, 10);
 
     results.push({
@@ -886,6 +934,7 @@ export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
       brier: ci.brier.point,
       brierCI: ci.brier,
       baselineBrier,
+      trainPrevalence,
       bss: brierSkillScore(ci.brier.point, baselineBrier),
       ece: calCurve.ece,
       calibrationCurve: calCurve.bins,

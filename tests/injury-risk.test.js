@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   sigmoid, injuryRisk, brierScore, rocAUC, precisionRecallAtThreshold,
   rocCurve, calibrationBins, evaluateModel,
-  fitLogisticRegression, trainTestSplit, baseRateBrier, predictRisks,
+  fitLogisticRegression, trainTestSplit, baseRateBrier, causalReferenceBrier, predictRisks,
   acwrFeatures, evaluateModelHeldOut, bootstrapCI, loaoCrossValidate,
   mulberry32,
   multiFeatures, buildMultiFeatureMatrix, multiFeatureRisk,
@@ -1479,6 +1479,71 @@ describe('loaoCrossValidate() BSS/ECE integration', () => {
       assert.ok('calibrationCurve' in r);
       assert.equal(typeof r.bss, 'number');
       assert.equal(typeof r.ece, 'number');
+    }
+  });
+});
+
+describe('P1 regression: causalReferenceBrier() & post-warm-up BSS', () => {
+  test('computes mean((p_train - testY)^2) strictly from training prevalence', () => {
+    const trainY = [1, 0, 0, 0, 0]; // p_train = 0.2
+    const testY = [1, 0, 0, 0];     // oracle p_test = 0.25 -> oracle Brier = 0.1875
+    // Causal ref = ((0.2 - 1)^2 + 3 * (0.2 - 0)^2) / 4 = (0.64 + 0.12) / 4 = 0.19
+    const ref = causalReferenceBrier(trainY, testY);
+    assert.ok(Math.abs(ref - 0.19) < 1e-15, `expected 0.19, got ${ref}`);
+    assert.ok(ref > baseRateBrier(testY), 'causal ref exceeds oracle Brier when base rate shifts');
+  });
+
+  test('returns 0 for empty testLabels', () => {
+    assert.equal(causalReferenceBrier([1, 0], []), 0);
+  });
+
+  test('evaluateModelHeldOut uses causal training-set prevalence instead of oracle test prevalence', () => {
+    // Training prevalence 0.2, test prevalence 0.8
+    const acwr = Array.from({ length: 50 }, (_, i) => 0.8 + (i / 49) * 0.8);
+    const labels = acwr.map((_, i) => (i < 30 ? (i % 5 === 0 ? 1 : 0) : (i % 5 === 0 ? 0 : 1)));
+    const res = evaluateModelHeldOut(acwr, labels, { trainFraction: 0.6, warmupDays: 7 });
+    const expectedRef = causalReferenceBrier(labels.slice(7, 30), labels.slice(30));
+    assert.ok(Math.abs(res.baselineBrier - expectedRef) < 1e-15);
+    assert.equal(res.fitTrainSize, 23);
+    assert.equal(res.warmupDays, 7);
+    assert.ok(Math.abs(res.bss - brierSkillScore(res.brier, expectedRef)) < 1e-15);
+  });
+
+  test('evaluateMultiFeatureHeldOut uses causal training-set prevalence and excludes warmupDays', () => {
+    const X = Array.from({ length: 50 }, (_, i) => multiFeatures(0.9 + (i / 49) * 0.6, 1.0, 1.6));
+    const labels = X.map((_, i) => (i < 7 ? 0 : (i % 4 === 0 ? 1 : 0)));
+    const res = evaluateMultiFeatureHeldOut(X, labels, { trainFraction: 0.6, warmupDays: 7 });
+    const expectedRef = causalReferenceBrier(labels.slice(7, 30), labels.slice(30));
+    assert.ok(Math.abs(res.baselineBrier - expectedRef) < 1e-15);
+    assert.equal(res.fitTrainSize, 23);
+  });
+
+  test('loaoCrossValidate and loaoCrossValidateMultiFeature exclude warmupDays and use causal training prevalence', () => {
+    const datasets = [getDataset('bball-guard'), getDataset('soccer-mid'), getDataset('track-800m'), getDataset('baseball-pitcher')];
+    const acwrAthletes = datasets.map((ds) => ({
+      name: ds.name,
+      acwrValues: ewmaACWR(ds.loads).map((v) => (v === null ? 1.0 : v)),
+      labels: ds.injuries,
+    }));
+    const resA = loaoCrossValidate(acwrAthletes, { warmupDays: 7, bootstrapIterations: 100 });
+    for (let i = 0; i < resA.length; i++) {
+      assert.equal(resA[i].nSamples, 105);
+      const trainY = datasets.filter((_, j) => j !== i).flatMap((d) => d.injuries.slice(7));
+      const expectedRef = causalReferenceBrier(trainY, datasets[i].injuries.slice(7));
+      assert.ok(Math.abs(resA[i].baselineBrier - expectedRef) < 1e-15);
+    }
+
+    const multiAthletes = datasets.map((ds) => ({
+      name: ds.name,
+      featureMatrix: buildMultiFeatureMatrix(ewmaACWR(ds.loads), computeFatigueSeries(ds.loads), computeMonotonySeries(ds.loads)),
+      labels: ds.injuries,
+    }));
+    const resM = loaoCrossValidateMultiFeature(multiAthletes, { warmupDays: 7, bootstrapIterations: 100 });
+    for (let i = 0; i < resM.length; i++) {
+      assert.equal(resM[i].nSamples, 105);
+      const trainY = datasets.filter((_, j) => j !== i).flatMap((d) => d.injuries.slice(7));
+      const expectedRef = causalReferenceBrier(trainY, datasets[i].injuries.slice(7));
+      assert.ok(Math.abs(resM[i].baselineBrier - expectedRef) < 1e-15);
     }
   });
 });

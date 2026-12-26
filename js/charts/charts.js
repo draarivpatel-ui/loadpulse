@@ -677,13 +677,20 @@ export function renderReliabilityDiagram(container, opts) {
  * @param {number} [opts.height=320]
  */
 export function renderHeadToHeadChart(container, opts) {
-  const { dates, athleteA, athleteB, height = 320 } = opts;
+  const { dates = [], athleteA, athleteB, height = 320 } = opts;
   container.innerHTML = '';
-  if (!dates.length) return;
+  const totalLen = Math.max(
+    dates.length,
+    athleteA.acwr?.length || 0,
+    athleteB.acwr?.length || 0,
+    athleteA.risk?.length || 0,
+    athleteB.risk?.length || 0
+  );
+  if (totalLen === 0) return;
 
   const W = 800;
   const H = height;
-  const margin = { top: 30, right: 20, bottom: 40, left: 50 };
+  const margin = { top: 30, right: 50, bottom: 40, left: 50 };
   const iw = W - margin.left - margin.right;
   const ih = H - margin.top - margin.bottom;
 
@@ -694,10 +701,10 @@ export function renderHeadToHeadChart(container, opts) {
   });
 
   // Y domain: ACWR on left (0 to max), risk on right (0 to 1)
-  const allAcwr = [...athleteA.acwr, ...athleteB.acwr].filter((v) => v !== null && !Number.isNaN(v));
+  const allAcwr = [...(athleteA.acwr || []), ...(athleteB.acwr || [])].filter((v) => v !== null && v !== undefined && Number.isFinite(v));
   const yMaxAcwr = Math.max(2.0, ...allAcwr) * 1.1;
 
-  const x = (i) => margin.left + (i / Math.max(1, dates.length - 1)) * iw;
+  const x = (i) => margin.left + (i / Math.max(1, totalLen - 1)) * iw;
   const yAcwr = (v) => margin.top + ih - (v / yMaxAcwr) * ih;
   const yRisk = (v) => margin.top + ih - v * ih;
 
@@ -737,9 +744,10 @@ export function renderHeadToHeadChart(container, opts) {
   }
 
   // X-axis labels
-  const xLabelEvery = Math.max(1, Math.floor(dates.length / 6));
-  for (let i = 0; i < dates.length; i += xLabelEvery) {
-    el('text', { x: x(i), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = dates[i].slice(5);
+  const xLabelEvery = Math.max(1, Math.floor(totalLen / 6));
+  for (let i = 0; i < totalLen; i += xLabelEvery) {
+    const label = dates[i] ? dates[i].slice(5) : `D${i + 1}`;
+    el('text', { x: x(i), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = label;
   }
 
   // Axis lines
@@ -755,9 +763,10 @@ export function renderHeadToHeadChart(container, opts) {
   for (const athlete of [athleteA, athleteB]) {
     // ACWR line (solid)
     const acwrPts = [];
-    for (let i = 0; i < athlete.acwr.length; i++) {
-      const v = athlete.acwr[i];
-      if (v === null || Number.isNaN(v)) continue;
+    const acwrArr = athlete.acwr || [];
+    for (let i = 0; i < Math.min(totalLen, acwrArr.length); i++) {
+      const v = acwrArr[i];
+      if (v === null || v === undefined || !Number.isFinite(v)) continue;
       acwrPts.push(`${x(i)},${yAcwr(v)}`);
     }
     if (acwrPts.length > 1) {
@@ -769,9 +778,10 @@ export function renderHeadToHeadChart(container, opts) {
 
     // Risk line (dashed, thinner)
     const riskPts = [];
-    for (let i = 0; i < athlete.risk.length; i++) {
-      const v = athlete.risk[i];
-      if (v === null || Number.isNaN(v)) continue;
+    const riskArr = athlete.risk || [];
+    for (let i = 0; i < Math.min(totalLen, riskArr.length); i++) {
+      const v = riskArr[i];
+      if (v === null || v === undefined || !Number.isFinite(v)) continue;
       riskPts.push(`${x(i)},${yRisk(v)}`);
     }
     if (riskPts.length > 1) {
@@ -809,20 +819,22 @@ export function renderHeadToHeadChart(container, opts) {
     const rect = svg.getBoundingClientRect();
     const scaleX = W / rect.width;
     const mx = (evt.clientX - rect.left) * scaleX;
-    const idx = Math.round(((mx - margin.left) / iw) * (dates.length - 1));
-    const i = Math.max(0, Math.min(dates.length - 1, idx));
+    const idx = Math.round(((mx - margin.left) / iw) * Math.max(0, totalLen - 1));
+    const i = Math.max(0, Math.min(totalLen - 1, idx));
 
     hoverLine.setAttribute('x1', x(i));
     hoverLine.setAttribute('x2', x(i));
     hoverLine.setAttribute('opacity', 0.4);
 
-    let html = `<strong>${dates[i]}</strong><br>`;
+    let html = `<strong>${dates[i] || `Day ${i + 1}`}</strong><br>`;
     for (const athlete of [athleteA, athleteB]) {
-      const a = athlete.acwr[i];
-      const r = athlete.risk[i];
+      const a = athlete.acwr && i < athlete.acwr.length ? athlete.acwr[i] : null;
+      const r = athlete.risk && i < athlete.risk.length ? athlete.risk[i] : null;
+      const acwrText = (a !== null && a !== undefined && Number.isFinite(a)) ? fmt(a) : 'N/A';
+      const riskText = (r !== null && r !== undefined && Number.isFinite(r)) ? (r * 100).toFixed(1) + '%' : 'N/A';
       html += `<span style="color:${athlete.color}">&#9679;</span> <strong>${athlete.name}</strong><br>`;
-      html += `&nbsp;&nbsp;ACWR: ${a !== null ? fmt(a) : 'N/A'}<br>`;
-      html += `&nbsp;&nbsp;Risk: ${r !== null ? (r * 100).toFixed(1) + '%' : 'N/A'}<br>`;
+      html += `&nbsp;&nbsp;ACWR: ${acwrText}<br>`;
+      html += `&nbsp;&nbsp;Risk: ${riskText}<br>`;
     }
     showTooltip(evt, html);
   });

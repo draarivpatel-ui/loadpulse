@@ -11,10 +11,11 @@ import {
   evaluateModel, evaluateModelHeldOut, injuryRisk,
   fitLogisticRegression, trainTestSplit, predictRisks,
   brierScore, rocAUC, rocCurve, calibrationBins, precisionRecallAtThreshold,
-  baseRateBrier, bootstrapCI, loaoCrossValidate,
+  causalReferenceBrier, bootstrapCI, loaoCrossValidate,
   buildMultiFeatureMatrix, fitMultiFeatureLogistic, predictMultiFeatureRisks,
   evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
   computeCalibrationCurve, brierSkillScore, expectedCalibrationError,
+  acwrFeatures,
 } from './engine/injury-risk.js';
 import {
   getAllDatasets, getDataset, SPORT_PROFILES,
@@ -44,13 +45,17 @@ const state = {
   optimizerLoads: [],
   currentTab: 'overview',
   pooledCoef: null,
+  pooledTrainY: null,
+  pooledTrainAcwrX: null,
   loaoResults: null,
   pooledMultiWeights: null,
+  pooledTrainMultiX: null,
   loaoMultiResults: null,
   compareAthleteA: null,
   compareAthleteB: null,
 };
 
+const WARMUP_DAYS = 7;
 const ACWR_FIT_OPTS = { learningRate: 0.5, iterations: 3000, l2: 0.001 };
 const MULTI_FIT_OPTS = { learningRate: 0.1, iterations: 3000, l2: 0.01 };
 
@@ -83,9 +88,9 @@ function statCard(label, value, detail = '', valueClass = '') {
 
 /**
  * Fit a pooled logistic regression on the first 60% (chronological) of
- * ALL datasets' seasonal history. Uses temporal split: earliest 60% of
- * days for training, strictly future 40% held out for evaluation.
- * Returns fitted coefficients.
+ * ALL datasets' seasonal history, excluding the hard-coded zero-injury
+ * d < 7 warm-up days when history is long enough.
+ * Returns fitted coefficients alongside the causal training matrix and labels.
  */
 function fitPooledModel(datasets) {
   const allTrainX = [];
@@ -93,16 +98,22 @@ function fitPooledModel(datasets) {
   for (const ds of datasets) {
     const ewma = ewmaACWR(ds.loads);
     const acwrFilled = ewma.map((v) => (v === null ? 1.0 : v));
-    const { trainX, trainY } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
-    allTrainX.push(...trainX);
-    allTrainY.push(...trainY);
+    const { trainX, trainY, trainSize } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
+    const start = trainSize > WARMUP_DAYS ? WARMUP_DAYS : 0;
+    allTrainX.push(...trainX.slice(start));
+    allTrainY.push(...trainY.slice(start));
   }
-  return fitLogisticRegression(allTrainX, allTrainY, ACWR_FIT_OPTS);
+  const coef = fitLogisticRegression(allTrainX, allTrainY, ACWR_FIT_OPTS);
+  return {
+    coef,
+    trainFeatures: allTrainX.map((a) => acwrFeatures(a)),
+    trainY: allTrainY,
+  };
 }
 
 /**
  * Fit a pooled Multi-Feature Workload logistic model strictly on the
- * earliest 60% of chronological days (days 0-66) across all athletes.
+ * post-warm-up earliest 60% of chronological days (days 7-66) across all athletes.
  * Uses only strictly causal observable load features:
  * [1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]
  */
@@ -114,16 +125,22 @@ function fitPooledMultiModel(datasets) {
     const fat = computeFatigueSeries(ds.loads);
     const mon = computeMonotonySeries(ds.loads);
     const mat = buildMultiFeatureMatrix(ewma, fat, mon);
-    const { trainX, trainY } = trainTestSplit(mat, ds.injuries, 0.6);
-    allTrainX.push(...trainX);
-    allTrainY.push(...trainY);
+    const { trainX, trainY, trainSize } = trainTestSplit(mat, ds.injuries, 0.6);
+    const start = trainSize > WARMUP_DAYS ? WARMUP_DAYS : 0;
+    allTrainX.push(...trainX.slice(start));
+    allTrainY.push(...trainY.slice(start));
   }
-  return fitMultiFeatureLogistic(allTrainX, allTrainY, MULTI_FIT_OPTS);
+  const weights = fitMultiFeatureLogistic(allTrainX, allTrainY, MULTI_FIT_OPTS);
+  return {
+    weights,
+    trainFeatures: allTrainX,
+    trainY: allTrainY,
+  };
 }
 
 /**
  * Compute Leave-One-Athlete-Out Cross-Validation results across all datasets
- * for the ACWR-Only Baseline.
+ * for the ACWR-Only Baseline (excluding d < 7 warm-up days).
  */
 function computeLOAOResults(datasets) {
   const athleteData = datasets.map((ds) => {
@@ -138,12 +155,13 @@ function computeLOAOResults(datasets) {
     fitOpts: ACWR_FIT_OPTS,
     bootstrapIterations: 1000,
     bootstrapSeed: 42,
+    warmupDays: WARMUP_DAYS,
   });
 }
 
 /**
  * Compute Leave-One-Athlete-Out Cross-Validation results across all datasets
- * for the Multi-Feature Workload Logistic Model.
+ * for the Multi-Feature Workload Logistic Model (excluding d < 7 warm-up days).
  */
 function computeLOAOMultiResults(datasets) {
   const athleteData = datasets.map((ds) => {
@@ -160,19 +178,26 @@ function computeLOAOMultiResults(datasets) {
     fitOpts: MULTI_FIT_OPTS,
     bootstrapIterations: 1000,
     bootstrapSeed: 42,
+    warmupDays: WARMUP_DAYS,
   });
 }
 
 /**
  * Evaluate the pooled ACWR-Only Baseline on a single dataset's temporal
- * held-out final 40% (strictly future days, zero leakage).
+ * held-out final 40% (strictly future days, zero leakage), using the
+ * causal training-set prevalence p_train for BSS reference Brier.
  */
-function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
+function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0.3]) {
   const acwrFilled = ewma.map((v) => (v === null ? 1.0 : v));
-  const { testX, testY, trainSize, testSize } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
+  const { trainY, testX, testY, trainSize, testSize } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
+  const start = trainSize > WARMUP_DAYS ? WARMUP_DAYS : 0;
+  const refTrainY = Array.isArray(pooledTrainY) && pooledTrainY.length > 0
+    ? pooledTrainY
+    : trainY.slice(start);
   const predicted = predictRisks(testX, coef);
   const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
-  const baselineBrier = baseRateBrier(testY);
+  const baselineBrier = causalReferenceBrier(refTrainY, testY);
+  const trainPrevalence = refTrainY.length > 0 ? refTrainY.reduce((a, b) => a + b, 0) / refTrainY.length : 0;
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
@@ -190,6 +215,7 @@ function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    trainPrevalence,
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
@@ -204,6 +230,7 @@ function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
     prAtThresholds,
     trainSize,
     testSize,
+    warmupDays: start,
     splitType: 'temporal',
     modelType: 'acwr-only',
   };
@@ -211,13 +238,19 @@ function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
 
 /**
  * Evaluate the pooled Multi-Feature Workload Logistic Model on a single
- * dataset's temporal held-out final 40% (strictly future days, zero leakage).
+ * dataset's temporal held-out final 40% (strictly future days, zero leakage),
+ * using the causal training-set prevalence p_train for BSS reference Brier.
  */
-function evaluateMultiHeldOut(ds, featureMatrix, weights, thresholds = [0.1, 0.2, 0.3]) {
-  const { testX, testY, trainSize, testSize } = trainTestSplit(featureMatrix, ds.injuries, 0.6);
+function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, thresholds = [0.1, 0.2, 0.3]) {
+  const { trainY, testX, testY, trainSize, testSize } = trainTestSplit(featureMatrix, ds.injuries, 0.6);
+  const start = trainSize > WARMUP_DAYS ? WARMUP_DAYS : 0;
+  const refTrainY = Array.isArray(pooledTrainY) && pooledTrainY.length > 0
+    ? pooledTrainY
+    : trainY.slice(start);
   const predicted = predictMultiFeatureRisks(testX, weights);
   const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
-  const baselineBrier = baseRateBrier(testY);
+  const baselineBrier = causalReferenceBrier(refTrainY, testY);
+  const trainPrevalence = refTrainY.length > 0 ? refTrainY.reduce((a, b) => a + b, 0) / refTrainY.length : 0;
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
   const calCurve = computeCalibrationCurve(predicted, testY, 10);
@@ -235,6 +268,7 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, thresholds = [0.1, 0.2
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    trainPrevalence,
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
@@ -249,12 +283,13 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, thresholds = [0.1, 0.2
     prAtThresholds,
     trainSize,
     testSize,
+    warmupDays: start,
     splitType: 'temporal',
     modelType: 'multi-feature',
   };
 }
 
-function computeAnalysis(dataset, pooledCoef, pooledMultiWeights) {
+function computeAnalysis(dataset, pooledCoef, pooledMultiWeights, pooledTrainY = null) {
   const { loads, injuries, dates } = dataset;
   const ewma = ewmaACWR(loads);
   const coupled = coupledACWR(loads);
@@ -265,18 +300,18 @@ function computeAnalysis(dataset, pooledCoef, pooledMultiWeights) {
   const monotony7 = computeMonotonySeries(loads);
   const featureMatrix = buildMultiFeatureMatrix(ewma, fatigue14, monotony7);
   const riskEval = pooledCoef
-    ? evaluateHeldOut(dataset, ewma, pooledCoef)
+    ? evaluateHeldOut(dataset, ewma, pooledCoef, pooledTrainY)
     : evaluateModelHeldOut(
         ewma.map((v) => (v === null ? 1.0 : v)),
         injuries,
-        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, bootstrapIterations: 1000, bootstrapSeed: 42 }
+        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, warmupDays: WARMUP_DAYS, bootstrapIterations: 1000, bootstrapSeed: 42 }
       );
   const multiRiskEval = pooledMultiWeights
-    ? evaluateMultiHeldOut(dataset, featureMatrix, pooledMultiWeights)
+    ? evaluateMultiHeldOut(dataset, featureMatrix, pooledMultiWeights, pooledTrainY)
     : evaluateMultiFeatureHeldOut(
         featureMatrix,
         injuries,
-        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, fitOpts: MULTI_FIT_OPTS, bootstrapIterations: 1000, bootstrapSeed: 42 }
+        { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, warmupDays: WARMUP_DAYS, fitOpts: MULTI_FIT_OPTS, bootstrapIterations: 1000, bootstrapSeed: 42 }
       );
   return {
     ewma, coupled, uncoupled, bias, banister: ban,
@@ -288,7 +323,7 @@ function getActiveAnalysis() {
   const ds = state.activeDataset;
   if (!ds) return null;
   if (!state.analyses[ds.id]) {
-    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights);
+    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
   }
   return state.analyses[ds.id];
 }
@@ -333,7 +368,7 @@ function renderOverview() {
   if (!statsEl) return;
 
   const athletes = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights));
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
     const lastIdx = ds.loads.length - 1;
     const acwr = a.ewma[lastIdx];
     const zone = acwrZone(acwr);
@@ -376,7 +411,7 @@ function renderComparisonTable() {
   if (!container) return;
 
   const rows = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights));
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
     const lastIdx = ds.loads.length - 1;
     const currentACWR = a.ewma[lastIdx];
     const currentUncoupled = a.uncoupled[lastIdx];
@@ -445,7 +480,7 @@ function renderComparisonTable() {
       <thead>${header}</thead>
       <tbody>${body}</tbody>
     </table>
-    <p class="card-sub" style="margin-top:8px;margin-bottom:0">T = Temporal Held-Out (train days 0-66, test days 67-111). L = Leave-One-Athlete-Out CV (train 3 athletes, test unseen 4th).</p>`;
+    <p class="card-sub" style="margin-top:8px;margin-bottom:0">T = Temporal Held-Out (train post-warm-up days 7-66, test days 67-111). L = Leave-One-Athlete-Out CV (days 7-111: train 3 athletes, test unseen 4th). Reference Brier uses causal training-set prevalence.</p>`;
 }
 
 /* ============================================================
@@ -596,7 +631,7 @@ function renderRiskPanel() {
   const rocTitle = $('roc-chart-title');
   if (rocTitle) rocTitle.textContent = `ROC Curve (${activeLabel})`;
   const calTitle = $('cal-chart-title');
-  if (calTitle) calTitle.textContent = `Calibration Plot (${activeLabel})`;
+  if (calTitle) calTitle.textContent = `Single-Model 10-Bin Calibration Breakdown (${activeLabel})`;
 
   renderROCChart($('roc-chart'), {
     fpr: activeEval.curve.fpr,
@@ -623,14 +658,14 @@ function renderRiskPanel() {
     ];
     if (loaoResult) {
       tableRows.push({
-        split: `LOAO-CV (${loaoResult.trainAthleteCount} train athletes)`,
+        split: `LOAO-CV (${loaoResult.trainAthleteCount} train athletes, post-warm-up)`,
         model: 'ACWR-Only Baseline',
         evalObj: loaoResult,
       });
     }
     if (loaoMultiResult) {
       tableRows.push({
-        split: `LOAO-CV (${loaoMultiResult.trainAthleteCount} train athletes)`,
+        split: `LOAO-CV (${loaoMultiResult.trainAthleteCount} train athletes, post-warm-up)`,
         model: 'Multi-Feature Workload',
         evalObj: loaoMultiResult,
       });
@@ -643,9 +678,9 @@ function renderRiskPanel() {
             <th>Model</th>
             <th>AUC (95% CI)</th>
             <th>Brier (95% CI)</th>
-            <th>BSS</th>
+            <th>Causal BSS</th>
             <th>ECE</th>
-            <th>Baseline Brier</th>
+            <th>Causal Ref Brier</th>
             <th>Events</th>
           </tr>
         </thead>
@@ -711,9 +746,9 @@ function renderRiskPanel() {
   const beatsBaseline = activeEval.beatsBaseline ?? (activeEval.brier < baselineBrier);
 
   const temporalCards = [
-    statCard('Temporal AUC', fmtCI(activeEval.auc, activeEval.aucCI, 4), `${activeLabel}: train 0-${activeEval.trainSize - 1}, test ${activeEval.trainSize}-${activeEval.trainSize + activeEval.testSize - 1}`, activeEval.auc > 0.8 ? 'sweet' : activeEval.auc > 0.7 ? 'caution' : 'danger'),
-    statCard('Temporal Brier', fmtCI(activeEval.brier, activeEval.brierCI, 4), `baseline: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
-    statCard('Brier Skill Score', fmt(activeEval.bss, 4), 'BSS = 1 - Brier/climatology', activeEval.bss > 0 ? 'sweet' : 'danger'),
+    statCard('Temporal AUC', fmtCI(activeEval.auc, activeEval.aucCI, 4), `${activeLabel}: train ${activeEval.warmupDays ?? 0}-${activeEval.trainSize - 1}, test ${activeEval.trainSize}-${activeEval.trainSize + activeEval.testSize - 1}`, activeEval.auc > 0.8 ? 'sweet' : activeEval.auc > 0.7 ? 'caution' : 'danger'),
+    statCard('Temporal Brier', fmtCI(activeEval.brier, activeEval.brierCI, 4), `causal ref: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
+    statCard('Brier Skill Score', fmt(activeEval.bss, 4), 'BSS = 1 - Brier/ref(p_train)', activeEval.bss > 0 ? 'sweet' : 'danger'),
     statCard('ECE', fmt(activeEval.ece, 4), 'Expected Calibration Error', activeEval.ece < 0.05 ? 'sweet' : activeEval.ece < 0.10 ? 'caution' : 'danger'),
     statCard('Precision @ ' + threshold.toFixed(2), fmt(pr.precision, 3), `${pr.tp} TP / ${pr.fp} FP`, pr.precision > 0.3 ? 'sweet' : 'caution'),
     statCard('Recall @ ' + threshold.toFixed(2), fmt(pr.recall, 3), `${pr.tp} TP / ${pr.fn} FN`, pr.recall > 0.3 ? 'sweet' : 'caution'),
@@ -723,8 +758,8 @@ function renderRiskPanel() {
   if (activeLoao) {
     loaoCards = [
       statCard('LOAO AUC', fmtCI(activeLoao.auc, activeLoao.aucCI, 4), `${activeLabel}: trained on ${activeLoao.trainAthleteCount} other athletes`, activeLoao.auc > 0.8 ? 'sweet' : activeLoao.auc > 0.7 ? 'caution' : 'danger'),
-      statCard('LOAO Brier', fmtCI(activeLoao.brier, activeLoao.brierCI, 4), `baseline: ${fmt(activeLoao.baselineBrier, 4)}`, activeLoao.beatsBaseline ? 'sweet' : 'danger'),
-      statCard('LOAO BSS', fmt(activeLoao.bss, 4), 'Brier Skill Score vs climatology', activeLoao.bss > 0 ? 'sweet' : 'danger'),
+      statCard('LOAO Brier', fmtCI(activeLoao.brier, activeLoao.brierCI, 4), `causal ref: ${fmt(activeLoao.baselineBrier, 4)}`, activeLoao.beatsBaseline ? 'sweet' : 'danger'),
+      statCard('LOAO BSS', fmt(activeLoao.bss, 4), 'BSS vs training prevalence', activeLoao.bss > 0 ? 'sweet' : 'danger'),
       statCard('LOAO ECE', fmt(activeLoao.ece, 4), 'Expected Calibration Error', activeLoao.ece < 0.05 ? 'sweet' : activeLoao.ece < 0.10 ? 'caution' : 'danger'),
     ];
   }
@@ -840,6 +875,8 @@ function updateOptimizerProjection() {
       modelType: 'multi',
       weights: state.pooledMultiWeights || [0, 0, 0, 0, 0],
       coef: state.pooledCoef || { b0: -2.5, b1: 0, b2: 3.0 },
+      trainingFeatures: state.pooledTrainMultiX,
+      l2: MULTI_FIT_OPTS.l2,
     });
 
     if (ceilingResult.ceilings.length > 0) {
@@ -951,27 +988,28 @@ function renderHeadToHeadPanel() {
   const dsB = state.datasets.find((d) => d.id === state.compareAthleteB);
   if (!dsA || !dsB) return;
 
-  const analysisA = state.analyses[dsA.id] || (state.analyses[dsA.id] = computeAnalysis(dsA, state.pooledCoef, state.pooledMultiWeights));
-  const analysisB = state.analyses[dsB.id] || (state.analyses[dsB.id] = computeAnalysis(dsB, state.pooledCoef, state.pooledMultiWeights));
+  const analysisA = state.analyses[dsA.id] || (state.analyses[dsA.id] = computeAnalysis(dsA, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
+  const analysisB = state.analyses[dsB.id] || (state.analyses[dsB.id] = computeAnalysis(dsB, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
 
   const h2h = computeHeadToHead(
     { name: dsA.name, sport: dsA.sport, analysis: analysisA },
     { name: dsB.name, sport: dsB.sport, analysis: analysisB }
   );
 
-  // Render overlaid trajectory chart
+  // Render overlaid trajectory chart (supports mismatched season lengths)
   if (chartEl) {
     const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
     const danger = getComputedStyle(document.documentElement).getPropertyValue('--danger').trim();
-    const lastIdxA = analysisA.loads.length - 1;
-    const lastIdxB = analysisB.loads.length - 1;
 
     // Build risk series from fullPredicted
     const riskA = analysisA.multiRiskEval?.fullPredicted || analysisA.riskEval?.fullPredicted || [];
     const riskB = analysisB.multiRiskEval?.fullPredicted || analysisB.riskEval?.fullPredicted || [];
+    const unifiedDates = analysisA.dates.length >= analysisB.dates.length
+      ? analysisA.dates
+      : analysisB.dates;
 
     renderHeadToHeadChart(chartEl, {
-      dates: analysisA.dates,
+      dates: unifiedDates,
       athleteA: {
         name: dsA.name,
         acwr: analysisA.ewma,
@@ -990,11 +1028,14 @@ function renderHeadToHeadPanel() {
   // Render delta table
   if (tableEl) {
     const fmtDelta = (v, decimals = 2) => {
-      if (v === null || v === undefined || Number.isNaN(v)) return 'N/A';
+      if (v === null || v === undefined || !Number.isFinite(v)) return 'N/A';
       const sign = v > 0 ? '+' : '';
       return sign + v.toFixed(decimals);
     };
-    const fmtPct = (v) => v !== null ? (v * 100).toFixed(1) + '%' : 'N/A';
+    const fmtPct = (v) => (v !== null && v !== undefined && Number.isFinite(v)) ? (v * 100).toFixed(1) + '%' : 'N/A';
+    const riskDeltaDisplay = (h2h.a.calibratedRisk !== null && h2h.b.calibratedRisk !== null)
+      ? `${fmtDelta(h2h.deltas.calibratedRisk * 100, 1)}%`
+      : 'N/A';
 
     tableEl.innerHTML = `
       <table class="comparison-table">
@@ -1035,7 +1076,7 @@ function renderHeadToHeadPanel() {
             <td><strong>Calibrated Risk</strong></td>
             <td>${fmtPct(h2h.a.calibratedRisk)}</td>
             <td>${fmtPct(h2h.b.calibratedRisk)}</td>
-            <td>${fmtDelta(h2h.deltas.calibratedRisk * 100, 1)}%</td>
+            <td>${riskDeltaDisplay}</td>
           </tr>
           <tr>
             <td><strong>Close-Call Flag</strong></td>
@@ -1114,13 +1155,18 @@ function handleCSVUpload(file) {
       state.activeDataset = custom;
       delete state.analyses['custom-upload'];
       // Recompute pooled models and LOAO results with the new dataset included
-      state.pooledCoef = fitPooledModel(state.datasets);
+      const pooledAcwr = fitPooledModel(state.datasets);
+      state.pooledCoef = pooledAcwr.coef;
+      state.pooledTrainAcwrX = pooledAcwr.trainFeatures;
+      state.pooledTrainY = pooledAcwr.trainY;
       state.loaoResults = computeLOAOResults(state.datasets);
-      state.pooledMultiWeights = fitPooledMultiModel(state.datasets);
+      const pooledMulti = fitPooledMultiModel(state.datasets);
+      state.pooledMultiWeights = pooledMulti.weights;
+      state.pooledTrainMultiX = pooledMulti.trainFeatures;
       state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
       for (const ds of state.datasets) {
         delete state.analyses[ds.id];
-        state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights);
+        state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
       }
       populateAthleteSelects();
       setActiveDataset('custom-upload');
@@ -1176,7 +1222,7 @@ function handleExportCSV() {
   const ds = state.activeDataset;
   if (!ds) return;
   const analysis = getActiveAnalysis();
-  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights);
+  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2);
   exportCSV(report);
 }
 
@@ -1184,7 +1230,7 @@ function handleExportJSON() {
   const ds = state.activeDataset;
   if (!ds) return;
   const analysis = getActiveAnalysis();
-  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights);
+  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2);
   exportJSON(report);
 }
 
@@ -1197,9 +1243,15 @@ function init() {
   state.datasets = getAllDatasets();
   state.activeDataset = state.datasets[0];
 
-  // Fit pooled logistic models on first 60% (chronological) of all athletes' data
-  state.pooledCoef = fitPooledModel(state.datasets);
-  state.pooledMultiWeights = fitPooledMultiModel(state.datasets);
+  // Fit pooled logistic models on post-warm-up first 60% (chronological) of all athletes' data
+  const pooledAcwr = fitPooledModel(state.datasets);
+  state.pooledCoef = pooledAcwr.coef;
+  state.pooledTrainAcwrX = pooledAcwr.trainFeatures;
+  state.pooledTrainY = pooledAcwr.trainY;
+
+  const pooledMulti = fitPooledMultiModel(state.datasets);
+  state.pooledMultiWeights = pooledMulti.weights;
+  state.pooledTrainMultiX = pooledMulti.trainFeatures;
 
   // Compute Leave-One-Athlete-Out Cross-Validation results for both models
   state.loaoResults = computeLOAOResults(state.datasets);
@@ -1207,7 +1259,7 @@ function init() {
 
   // Pre-compute analyses using both pooled models
   for (const ds of state.datasets) {
-    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights);
+    state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
   }
 
   // Theme

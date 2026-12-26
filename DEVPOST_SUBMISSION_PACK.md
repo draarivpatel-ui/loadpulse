@@ -17,7 +17,7 @@ Zero-backend athlete workload and injury-risk workbench
 
 ## Elevator Pitch (280 chars)
 
-LoadPulse puts four sports-science engines in your browser: EWMA and rolling ACWR with coupling-bias visualization, Banister Fitness-Fatigue modeling, dual ACWR-only vs. causal multi-feature logistic injury-risk validation with temporal and LOAO-CV bootstrap CIs plus Brier Skill Score and ECE with a publication-grade reliability diagram, a 7-day taper optimizer with Safe Daily Load Ceiling prescription, and head-to-head athlete comparison. Zero backend, zero CDN, fully offline. 463 unit tests verify every formula.
+Zero-backend athlete workload workbench: EWMA and rolling ACWR with coupling bias, Banister Fitness-Fatigue, dual injury-risk validation (causal BSS, ECE, reliability diagram), 7-day taper + safe load ceiling, and head-to-head comparison. Fully offline, 479 tests.
 
 ---
 
@@ -49,16 +49,15 @@ LoadPulse is a static web app that runs entirely in the browser with zero backen
 
 - **ACWR-Only Baseline**: `risk = sigmoid(b0 + b1*(ACWR-1.0) + b2*(ACWR-1.0)^2)` kept intact so coaches and judges can inspect the single-ratio baseline directly.
 - **Multi-Feature Workload Logistic Model**: strictly causal observable daily-load features `[1, acwr - 1, (acwr - 1)^2, causalFatigue14 - 1, max(0, causalMonotony7 - 1.5)]`, combining EWMA ACWR, causal 14-day cumulative fatigue EWMA (normalized by expanding causal mean over days 0..d, zero future leakage), and causal trailing 7-day Foster (1998) Training Monotony (`mean / SD`, capped at 10 with SD floored at 10% of window mean).
-- **Deterministic fitting**: batch gradient descent with L2 regularization fitted strictly on training splits (days 0-66 for Temporal Held-Out; 3 training athletes for LOAO-CV).
-- **Temporal Held-Out Validation**: trains on the earliest 60% of days (days 0-66), tests on the strictly future 40% (days 67-111). Zero future leakage, matching time-ordered validation best practices.
-- **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on 3 athletes, tests on the completely unseen 4th. Tests true cross-athlete generalization.
+- **Deterministic fitting**: batch gradient descent with L2 regularization fitted strictly on post-warm-up training splits (days 7-66 for Temporal Held-Out; post-warm-up days 7-111 of 3 training athletes for LOAO-CV).
+- **Temporal Held-Out Validation**: trains on the post-warm-up earliest 60% of days (days 7-66, excluding hard-coded zero-injury warm-up days 0-6), tests on the strictly future 40% (days 67-111). Zero future leakage, matching time-ordered validation best practices.
+- **Leave-One-Athlete-Out Cross-Validation (LOAO-CV)**: trains on post-warm-up days 7-111 of 3 athletes, tests on post-warm-up days 7-111 of the completely unseen 4th. Tests true cross-athlete generalization.
 - **95% Bootstrap Confidence Intervals**: 1000 seeded bootstrap iterations (skipping single-class AUC resamples to avoid artificial 0.5 bias) for both AUC and Brier score, displayed alongside point estimates for both models.
 - **Low-Confidence Warnings**: automatic badges when positive injury events fall below 10 or CI width exceeds 0.25, honestly flagging unreliable metrics.
-- **Brier score** with base-rate baseline comparison: model is only marked green when it beats the baseline.
+- **Brier score** with causal training-prevalence reference comparison: model is only marked green when it beats the causal training-prevalence baseline `BS_ref = mean((p_train - testY)^2)`.
 - **Precision/Recall/F1** at configurable thresholds (0.10 sensitive, 0.20 balanced, 0.30 specific).
-- **Calibration plot**: 10-bin reliability diagram comparing predicted vs observed frequency.
-- **Publication-grade reliability diagram**: dual-model SVG comparing ACWR-Only vs Multi-Feature calibration curves against the perfect-calibration diagonal, with bin count labels and interactive tooltips.
-- **Brier Skill Score (BSS)**: `BSS = 1 - Brier/climatologyBrier` computed on every validation split for both models. Positive BSS means the model beats climatology.
+- **Publication-grade reliability diagram**: dual-model SVG paired alongside the ROC curve comparing ACWR-Only vs Multi-Feature calibration curves against the perfect-calibration diagonal, with bin count labels, interactive tooltips, and a collapsible single-model 10-bin breakdown.
+- **Causal Brier Skill Score (BSS)**: `BSS = 1 - Brier / BS_ref(p_train)` computed on every validation split for both models using strictly causal training-set prevalence `p_train` (no future oracle leakage). Positive BSS means the model beats causal climatology.
 - **Expected Calibration Error (ECE)**: weighted average of |predicted - observed| across 10 bins, computed on every validation split for both models.
 - **Four deterministic synthetic benchmark seasons**: Varsity Basketball Guard (ends in danger zone, ACWR > 1.5), Soccer Midfielder (sweet spot), Track 800m Sprinter (undertrained), Baseball Pitcher (caution). Each is 112 days with sport-specific weekly patterns, game-day spikes, and injury labels generated from a hazard model with non-quadratic ACWR thresholds, causal 14-day cumulative fatigue, causal 7-day Foster (1998) training monotony, unobserved sleep/recovery variability, and a 7-day warm-up. Synthetic seasons are a reproducible demonstration benchmark; real-world predictive validity requires uploading real team medical CSVs.
 - **Custom CSV upload**: judges can upload their own athlete logs in raw load format (date,load,injury,notes) or sRPE format (date,duration_min,rpe,injury,notes, load = duration x RPE per Foster method). Template download includes 35 days of sample data and passes the upload validator on round-trip.
@@ -76,16 +75,14 @@ LoadPulse is a static web app that runs entirely in the browser with zero backen
 - Enforces minimum load floor (30% of recent average) to prevent fitness decay
 - Validates every plan against hard danger caps (ACWR above 1.5)
 - Fitness preservation check: confirms at least 85% of current fitness is retained
-- **Safe Daily Load Ceiling (AU)**: binary-searches the maximum daily load for each of the next 7 days that keeps model-predicted injury risk at or below a 20% target threshold, with upper 95% bootstrap CI shown. Included in CSV and JSON exports.
+- **Safe Daily Load Ceiling (AU)**: deterministic dense grid scan plus local refinement (handling non-monotonic monotony and U-shaped ACWR risk curves) enforcing BOTH predicted injury risk <= 20% and projected ACWR <= 1.30, floored to 0.1 AU so rounding never exceeds the risk target, with a penalized Fisher-information / delta-method upper 95% CI. Included in CSV and JSON exports.
 
 ### 5. Head-to-Head Athlete Comparison
 
-- Dedicated "Compare Athletes" tab with two athlete selectors (includes uploaded CSV athletes)
-- **Overlaid dual-athlete SVG trajectory chart**: ACWR (solid lines, left axis) and calibrated risk (dashed lines, right axis) for both athletes across the full season
-- **Metric delta table**: ACWR, Foster Monotony, Training Strain, Banister Readiness, Calibrated Risk %, Close-Call flag with side-by-side values and deltas
-- **Plain-language Priority Action sentence**: explains which athlete needs load reduction first and why, based on zone severity, calibrated risk, and close-call status
-
-### 6. Guided Judge Demo
+- Dedicated "Compare Athletes" tab with two athlete selectors (includes uploaded CSV athletes of any season length)
+- **Overlaid dual-athlete SVG trajectory chart**: ACWR (solid lines, left axis) and calibrated risk (dashed lines, right axis) for both athletes across the unified season timeline
+- **Metric delta table**: ACWR, Foster Monotony, Training Strain, Banister Readiness, Calibrated Risk %, Close-Call flag with side-by-side values and deltas (with null-safe `N/A` formatting)
+- **Plain-language Priority Action sentence**: explains which athlete needs load reduction first and why, based on zone severity, calibrated risk, and close-call status, with clean guards for identical or tied selections
 
 ### 6. Guided Judge Demo
 
@@ -101,7 +98,7 @@ A 6-step interactive walkthrough covers: (1) welcome and offline architecture, (
 | Charts | Hand-rolled SVG | Interactive tooltips, responsive viewBox |
 | Styling | CSS custom properties | Light/dark theme, system preference detection |
 | Offline | Service worker (cache-first) | All 15 assets cached; cleanup scoped to loadpulse- prefix |
-| Tests | node:test (built-in) | 463 deterministic unit tests |
+| Tests | node:test (built-in) | 479 deterministic unit tests |
 | Checks | Custom Node script | Syntax, zero external URLs, .nojekyll |
 | Hosting | GitHub Pages / static | .nojekyll for zero-config deployment |
 
@@ -117,7 +114,7 @@ All computation is pure deterministic JavaScript. The synthetic data generator u
 
 ## Testing
 
-**Verified test count: 463 tests, 463 passed, 0 failed, 0 skipped.**
+**Verified test count: 479 tests, 479 passed, 0 failed, 0 skipped.**
 
 ```bash
 npm test        # node --test tests/
@@ -130,17 +127,17 @@ npm run check   # syntax + zero external URLs + .nojekyll
 |---|---|---|
 | ewma.js | 46 | Decay constants, recurrence relation, coupled vs uncoupled math, coupling bias direction, zone classification boundaries |
 | banister.js | 33 | Impulse response decay rates, steady-state convergence, readiness formula, taper supercompensation, normalization |
-| injury-risk.js | 162 | Sigmoid properties, U-shaped risk curve, ACWR-only and multi-feature logistic regression fitting (gradient descent + L2), chronological temporal split with zero future leakage, LOAO-CV for both models, deterministic bootstrap 95% CIs (skipping single-class AUC resamples) with low-confidence flags, held-out evaluation, base-rate Brier baseline, exact Brier scores, exact ROC-AUC values, precision/recall at thresholds, calibration bins, publication-grade calibration curve with bin edges and ECE, Brier Skill Score exact values and edge cases, Expected Calibration Error bounded in [0,1], BSS/ECE integration in temporal and LOAO results for both models |
+| injury-risk.js | 167 | Sigmoid properties, U-shaped risk curve, ACWR-only and multi-feature logistic regression fitting (gradient descent + L2), chronological temporal split with zero future leakage, LOAO-CV for both models, deterministic bootstrap 95% CIs (skipping single-class AUC resamples) with low-confidence flags, held-out evaluation, causal training-prevalence reference Brier (`causalReferenceBrier`) and post-warm-up filtering, exact Brier scores, exact ROC-AUC values, precision/recall at thresholds, calibration bins, publication-grade calibration curve with bin edges and ECE, Brier Skill Score exact values and edge cases, Expected Calibration Error bounded in [0,1], causal BSS/ECE integration in temporal and LOAO results for both models |
 | csv.js | 67 | Quoted fields, embedded commas, escaped quotes, CRLF/CR line endings, invalid rows, round-trip integrity, 35-row template validity, upload validator round-trip, sRPE mode (duration_min x rpe) |
-| optimizer.js | 79 | Projection accuracy, taper constraints (floor, cap, target), smooth daily ramp caps, projected-day danger-zone monotonic reduction without undertraining overshoot, Varsity Basketball Guard sweet-spot taper, non-degenerate close-call detection, zero-load trap fix, plan validation, determinism, fitness preservation, Safe Daily Load Ceiling (binary-search ceilings, risk target compliance, upper 95% bootstrap CI, floor/cap respect, determinism, both model types) |
+| optimizer.js | 86 | Projection accuracy, taper constraints (floor, cap, target), smooth daily ramp caps, projected-day danger-zone monotonic reduction without undertraining overshoot, Varsity Basketball Guard sweet-spot taper, non-degenerate close-call detection, zero-load trap fix, plan validation, determinism, fitness preservation, Safe Daily Load Ceiling (dense grid scan + local refinement on non-monotonic monotony and U-shaped ACWR curves, joint risk <= targetRisk and ACWR <= 1.30, floor quantization, Varsity Basketball Guard red-zone regression, penalized Fisher-information / delta-method upper 95% CI, short histories including exact 28-day and 7-day histories with zero NaN, determinism, both model types) |
 | datasets.js | 62 | PRNG determinism, uniform distribution, profile integrity, season generation, date consecutiveness, injury label validity, 7-day warm-up period, Foster (1998) causal monotony (`mean / SD`), causal 14-day fatigue EWMA, zero-future-leakage causality regression across days 67-111, ending-zone differentiation (red-zone > 1.5, sweet-spot 0.8-1.3, undertrained < 0.8, caution 1.3-1.5) |
-| compare.js | 14 | Head-to-head metric deltas (ACWR, monotony, strain, readiness, calibrated risk), priority action sentence generation, zone classification, close-call flags, determinism, red-zone priority detection |
+| compare.js | 18 | Head-to-head metric deltas (ACWR, monotony, strain, readiness, calibrated risk), priority action sentence generation, identical and tied selection guards, null calibratedRisk N/A formatting, mismatched season length handling (28d vs 112d), zone classification, close-call flags, determinism, red-zone priority detection |
 
 ---
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI assistance from Mistral Vibe (Mistral AI coding agent). The analytics engine, user interface, test suite, and documentation were authored collaboratively with the AI agent under continuous human direction and review. An automated suite of 463 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
+This project was developed by a solo developer with AI assistance from Mistral Vibe (Mistral AI coding agent). The analytics engine, user interface, test suite, and documentation were authored collaboratively with the AI agent under continuous human direction and review. An automated suite of 479 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
 
 ---
 
@@ -150,7 +147,7 @@ This project was developed by a solo developer with AI assistance from Mistral V
 
 2. **Dual validation with uncertainty quantification and calibration metrics, not just discrimination.** The injury-risk module validates with two complementary strategies: temporal held-out (train on past, test on strictly future days with zero leakage) and Leave-One-Athlete-Out CV (train on 3 athletes, test on the unseen 4th). Both report 95% bootstrap confidence intervals, Brier Skill Score vs climatology, Expected Calibration Error, and automatic low-confidence warnings for small samples. A publication-grade dual-model reliability diagram makes calibration visually inspectable. A model that ranks well but predicts poorly calibrated probabilities, or that cannot generalize to unseen athletes, is dangerous in practice.
 
-3. **Optimizer with constraints and explicit safe ceilings, not just alerts.** The tapering optimizer does not just warn about red-zone athletes. It computes actionable daily load targets that respect fitness preservation floors, hard safety caps, and smooth day-over-day ramp limits. The Safe Daily Load Ceiling prescribes the exact maximum AU per day for the next 7 days that keeps predicted injury risk below a 20% target, with upper 95% bootstrap CI.
+3. **Optimizer with constraints and explicit safe ceilings, not just alerts.** The tapering optimizer does not just warn about red-zone athletes. It computes actionable daily load targets that respect fitness preservation floors, hard safety caps, and smooth day-over-day ramp limits. The Safe Daily Load Ceiling scans non-monotonic risk surfaces to prescribe the exact maximum AU per day for the next 7 days that keeps predicted injury risk <= 20% and projected ACWR <= 1.30, with a penalized Fisher-information / delta-method upper 95% CI.
 
 4. **Head-to-head comparison for coach decision support.** Pick any two athletes and immediately see overlaid ACWR and calibrated risk trajectories, a metric delta table, and a plain-language priority action sentence explaining which athlete needs load reduction first and why.
 
@@ -164,53 +161,55 @@ This project was developed by a solo developer with AI assistance from Mistral V
 
 Exact, unmanipulated per-athlete metrics (deterministic, reproducible) comparing the **ACWR-Only Baseline** (`[1, acwr-1, (acwr-1)^2]`) against the **Multi-Feature Workload Logistic Model** (`[1, acwr-1, (acwr-1)^2, causalFatigue14-1, max(0, causalMonotony7-1.5)]`):
 
-### Temporal Held-Out (train days 0-66, test days 67-111)
+### Temporal Held-Out (train post-warm-up days 7-66, test days 67-111)
 
 #### ACWR-Only Baseline
 
-| Athlete | AUC (95% CI) | Brier (95% CI) | BSS | ECE | Baseline Brier | Events |
+| Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.8456 (0.6875 to 0.9712) | 0.2306 (0.1438 to 0.3160) | -0.0760 | 0.1426 | 0.2143 | 14/45 |
-| Soccer Midfielder | 0.5950 (0.2700 to 0.8409) | 0.1016 (0.0419 to 0.1761) | -0.0285 | 0.0532 | 0.0988 | 5/45 |
-| Track 800m Sprinter | 0.6043 (0.4101 to 0.8083) | 0.1898 (0.1159 to 0.2774) | -0.0278 | 0.0761 | 0.1847 | 11/45 |
-| Baseball Pitcher | 0.4585 (0.2727 to 0.6481) | 0.2359 (0.1465 to 0.3256) | -0.1008 | 0.1467 | 0.2143 | 14/45 |
+| Varsity Basketball Guard | 0.8226 (0.6313 to 0.9658) | 0.2257 (0.1437 to 0.3065) | 0.0213 | 0.1237 | 0.2306 | 14/45 |
+| Soccer Midfielder | 0.4900 (0.1136 to 0.9318) | 0.1039 (0.0476 to 0.1739) | 0.0012 | 0.0720 | 0.1040 | 5/45 |
+| Track 800m Sprinter | 0.5856 (0.3556 to 0.7838) | 0.1882 (0.1179 to 0.2724) | 0.0009 | 0.0606 | 0.1884 | 11/45 |
+| Baseball Pitcher | 0.6429 (0.4646 to 0.8221) | 0.2303 (0.1461 to 0.3148) | 0.0014 | 0.1276 | 0.2306 | 14/45 |
 
-ACWR-Only Temporal AUC range: 0.4585 to 0.8456
+ACWR-Only Temporal AUC range: 0.4900 to 0.8226
 
 #### Multi-Feature Workload Logistic Model
 
-| Athlete | AUC (95% CI) | Brier (95% CI) | BSS | ECE | Baseline Brier | Events |
+| Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.4516 (0.2740 to 0.6544) | 0.2421 (0.1505 to 0.3368) | -0.1298 | 0.1560 | 0.2143 | 14/45 |
-| Soccer Midfielder | 0.5400 (0.2619 to 0.7622) | 0.1108 (0.0599 to 0.1759) | -0.1221 | 0.0842 | 0.0988 | 5/45 |
-| Track 800m Sprinter | 0.3369 (0.1457 to 0.5441) | 0.2062 (0.1177 to 0.3084) | -0.1163 | 0.1286 | 0.1847 | 11/45 |
-| Baseball Pitcher | 0.4816 (0.3081 to 0.6587) | 0.2286 (0.1529 to 0.3140) | -0.0664 | 0.1114 | 0.2143 | 14/45 |
+| Varsity Basketball Guard | 0.4101 (0.2331 to 0.6176) | 0.2415 (0.1523 to 0.3332) | -0.0471 | 0.1448 | 0.2306 | 14/45 |
+| Soccer Midfielder | 0.5400 (0.2619 to 0.7622) | 0.1110 (0.0615 to 0.1740) | -0.0674 | 0.0929 | 0.1040 | 5/45 |
+| Track 800m Sprinter | 0.3342 (0.1514 to 0.5401) | 0.2013 (0.1173 to 0.2980) | -0.0682 | 0.1095 | 0.1884 | 11/45 |
+| Baseball Pitcher | 0.4839 (0.3065 to 0.6563) | 0.2262 (0.1519 to 0.3092) | 0.0193 | 0.1035 | 0.2306 | 14/45 |
 
-Multi-Feature Temporal AUC range: 0.3369 to 0.5400
+Multi-Feature Temporal AUC range: 0.3342 to 0.5400
 
-### Leave-One-Athlete-Out CV (train on 3 athletes, test on unseen 4th)
+### Leave-One-Athlete-Out CV (post-warm-up days 7-111: train on 3 athletes, test on unseen 4th)
 
 #### ACWR-Only Baseline
 
-| Athlete | AUC (95% CI) | Brier (95% CI) | BSS | ECE | Baseline Brier | Events |
+| Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.6547 (0.5155 to 0.7995) | 0.1530 (0.1144 to 0.1968) | 0.1419 | 0.0478 | 0.1783 | 26/112 |
-| Soccer Midfielder | 0.5523 (0.4066 to 0.7051) | 0.1289 (0.0905 to 0.1685) | -0.0009 | 0.0421 | 0.1287 | 17/112 |
-| Track 800m Sprinter | 0.3939 (0.2299 to 0.5547) | 0.1434 (0.1000 to 0.1887) | -0.0180 | 0.0614 | 0.1409 | 19/112 |
-| Baseball Pitcher | 0.5519 (0.4180 to 0.6753) | 0.1801 (0.1297 to 0.2297) | -0.0102 | 0.0688 | 0.1783 | 26/112 |
+| Varsity Basketball Guard | 0.6694 (0.5346 to 0.7965) | 0.1593 (0.1168 to 0.2053) | 0.1564 | 0.0733 | 0.1889 | 26/105 |
+| Soccer Midfielder | 0.5622 (0.4207 to 0.7075) | 0.1359 (0.0945 to 0.1808) | 0.0274 | 0.0362 | 0.1397 | 17/105 |
+| Track 800m Sprinter | 0.4015 (0.2528 to 0.5635) | 0.1511 (0.1069 to 0.1976) | -0.0098 | 0.0690 | 0.1497 | 19/105 |
+| Baseball Pitcher | 0.5453 (0.4091 to 0.6677) | 0.1887 (0.1388 to 0.2432) | 0.0010 | 0.0723 | 0.1889 | 26/105 |
 
-ACWR-Only LOAO AUC range: 0.3939 to 0.6547
+ACWR-Only LOAO AUC range: 0.4015 to 0.6694
 
 #### Multi-Feature Workload Logistic Model
 
-| Athlete | AUC (95% CI) | Brier (95% CI) | BSS | ECE | Baseline Brier | Events |
+| Athlete | AUC (95% CI) | Brier (95% CI) | Causal BSS | ECE | Causal Ref Brier | Events |
 |---|---|---|---|---|---|---|
-| Varsity Basketball Guard | 0.6695 (0.5399 to 0.7808) | 0.1740 (0.1306 to 0.2251) | 0.0239 | 0.0692 | 0.1783 | 26/112 |
-| Soccer Midfielder | 0.7115 (0.6031 to 0.8192) | 0.1274 (0.0915 to 0.1626) | 0.0107 | 0.0552 | 0.1287 | 17/112 |
-| Track 800m Sprinter | 0.4188 (0.2507 to 0.5880) | 0.1463 (0.0957 to 0.2017) | -0.0384 | 0.0597 | 0.1409 | 19/112 |
-| Baseball Pitcher | 0.5957 (0.4505 to 0.7159) | 0.1780 (0.1308 to 0.2260) | 0.0012 | 0.0507 | 0.1783 | 26/112 |
+| Varsity Basketball Guard | 0.6816 (0.5435 to 0.8141) | 0.1826 (0.1344 to 0.2324) | 0.0334 | 0.0703 | 0.1889 | 26/105 |
+| Soccer Midfielder | 0.6858 (0.5565 to 0.7978) | 0.1356 (0.0975 to 0.1778) | 0.0293 | 0.0530 | 0.1397 | 17/105 |
+| Track 800m Sprinter | 0.4119 (0.2547 to 0.5728) | 0.1535 (0.1032 to 0.2071) | -0.0256 | 0.0607 | 0.1497 | 19/105 |
+| Baseball Pitcher | 0.5234 (0.3796 to 0.6547) | 0.1884 (0.1404 to 0.2401) | 0.0025 | 0.0587 | 0.1889 | 26/105 |
 
-Multi-Feature LOAO AUC range: 0.4188 to 0.7115
+Multi-Feature LOAO AUC range: 0.4119 to 0.6858
+
+**Causal BSS & Late-Season Regime Note:** Brier Skill Score is computed strictly against the causal training-set prevalence reference `p_train` (`BS_ref = mean((p_train - testY)^2)` excluding hard-coded zero-injury warm-up days 0-6) rather than an oracle future test-set base rate. Held-out days 67-111 deliberately span late-season ending regimes (tournament crunches and post-season shutdowns), so base-rate shift and small event counts naturally produce modest or negative BSS and wide bootstrap CIs.
 
 **Scientific Honesty and Synthetic Benchmark Scope:** Synthetic seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. Comparing ACWR-only vs. multi-feature workload operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance: all held-out metrics, including sub-0.50 AUCs and wide confidence intervals, are reported as observed.
 

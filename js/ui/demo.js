@@ -8,7 +8,7 @@ const DEMO_STEPS = [
     title: 'Welcome to LoadPulse',
     body: `<p>LoadPulse is a <strong>zero-backend, offline-first</strong> athlete workload workbench built for the AQX Sports Analytics Data Bowl 5.0.</p>
            <p>Every computation runs deterministically in your browser. No server, no CDN, no external requests. Refresh the page offline and it still works.</p>
-           <p>This 6-step tour covers the four analytical engines, the tapering optimizer, and data export.</p>`,
+           <p>This 6-step tour covers the four analytical engines, the tapering optimizer with Safe Daily Load Ceiling, head-to-head athlete comparison, and data export.</p>`,
     action: null,
   },
   {
@@ -34,7 +34,7 @@ const DEMO_STEPS = [
     body: `<p>LoadPulse compares <strong>two logistic injury-risk models</strong> side by side, operationalizing Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance:</p>
            <p>&bull; <strong>ACWR-Only Baseline</strong>: <code>[1, acwr-1, (acwr-1)^2]</code>.<br>
               &bull; <strong>Multi-Feature Workload Model</strong>: strictly causal <code>[1, acwr-1, (acwr-1)^2, causalFatigue14-1, max(0, causalMonotony7-1.5)]</code> using causal 14-day fatigue and Foster (1998) training monotony (mean / SD).</p>
-           <p>Both are validated with <strong>Temporal Held-Out</strong> (train days 0-66, test days 67-111) and <strong>Leave-One-Athlete-Out CV</strong> (train on 3 athletes, test on the unseen 4th), reporting exact unmanipulated AUC, Brier score, and 95% bootstrap CIs with low-confidence warnings.</p>
+           <p>Both are validated with <strong>Temporal Held-Out</strong> (train post-warm-up days 7-66, test days 67-111) and <strong>Leave-One-Athlete-Out CV</strong> (days 7-111: train on 3 athletes, test on the unseen 4th), reporting exact unmanipulated AUC, Brier score, causal training-prevalence <strong>BSS</strong>, <strong>ECE</strong>, 95% bootstrap CIs, and a dual-model <strong>Reliability Diagram</strong>.</p>
            <p>Synthetic seasons are a reproducible demonstration benchmark with unobserved sleep/recovery noise and non-quadratic thresholds; real-world predictive validity requires uploading real team medical CSVs.</p>`,
     action: { label: 'Open Injury Risk', tab: 'risk' },
   },
@@ -42,14 +42,14 @@ const DEMO_STEPS = [
     title: '7-Day Load Taper Planner',
     body: `<p>The <strong>What-If planner</strong> projects your next 7 days. Adjust any daily load and watch the projected ACWR update in real time.</p>
            <p>Click <strong>Auto-Suggest Taper</strong> and the optimizer binary-searches the maximum safe load for each day to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness. Daily load changes are capped for smooth, realistic ramps.</p>
-           <p>Every plan is validated against hard danger caps. Violations are flagged inline.</p>`,
+           <p>Every plan is validated against hard danger caps, and the <strong>Safe Daily Load Ceiling</strong> scans non-monotonic risk surfaces to prescribe daily load limits keeping predicted risk &le; 20% and ACWR &le; 1.30 with Fisher-information 95% upper CIs.</p>`,
     action: { label: 'Open Taper Planner', tab: 'optimizer' },
   },
   {
     title: 'Your Data, Your Export',
     body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or sRPE mode (<code>date,duration_min,rpe,injury,notes</code>, where load = duration &times; RPE per Foster's method), or download the 35-day template to get started.</p>
-           <p>Export the full analysis as <strong>CSV</strong> or <strong>JSON</strong> for offline review. The service worker caches every asset, so LoadPulse works fully offline after the first visit.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 400+ deterministic unit tests.</p>`,
+           <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and calibrated risk trajectories with metric deltas and a plain-language priority action, then export the full analysis (including Safe Daily Load Ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 479 deterministic unit tests.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];
