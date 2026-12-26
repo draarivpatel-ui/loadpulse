@@ -4,6 +4,8 @@
  * Responsive via viewBox. Tooltips via mouse events.
  */
 
+import { ZONE_LABELS, formatPct } from '../engine/triage.js';
+
 const NS = 'http://www.w3.org/2000/svg';
 
 /** Create an SVG element with attributes. */
@@ -468,8 +470,8 @@ export function renderROCChart(container, opts) {
 
   // AUC annotation
   el('text', {
-    x: W - margin.right - 8, y: margin.top + 16, 'text-anchor': 'end',
-    'font-size': 13, 'font-weight': 800, fill: cssVar('--accent'),
+    x: W - margin.right - 8, y: H - margin.bottom - 12, 'text-anchor': 'end',
+    'font-size': 13, 'font-weight': 700, fill: cssVar('--accent'),
   }, svg).textContent = `AUC = ${auc.toFixed(3)}`;
 
   // Axis lines
@@ -848,87 +850,55 @@ export function renderHeadToHeadChart(container, opts) {
 }
 
 /**
- * Render the roster risk matrix: a grid of athletes x current ACWR zone.
+ * Render the roster risk matrix as track lanes. Each athlete runs in one lane
+ * and the marker sits at their current EWMA ACWR on a shared scale, with the
+ * sweet-spot, caution, and danger stretches marked across every lane.
  *
  * @param {HTMLElement} container
- * @param {object[]} athletes - [{name, sport, acwr, zone, readiness}]
+ * @param {{name: string, sport: string, acwr: number|null, zone: string, risk7: number|null, readiness: number}[]} athletes - in triage order
  */
 export function renderRiskMatrix(container, athletes) {
-  container.innerHTML = '';
-  if (!athletes.length) return;
-
-  const W = 800;
-  const rowH = 56;
-  const H = 40 + athletes.length * rowH + 20;
-  const margin = { top: 20, right: 20, bottom: 20, left: 200 };
-
-  const svg = el('svg', {
-    viewBox: `0 0 ${W} ${H}`,
-    role: 'img',
-    'aria-label': 'Roster risk matrix',
-  });
-
-  // Column headers
-  const cols = [
-    { label: 'Athlete', x: 8, anchor: 'start' },
-    { label: 'Sport', x: 210, anchor: 'start' },
-    { label: 'ACWR', x: 420, anchor: 'middle' },
-    { label: 'Zone', x: 520, anchor: 'middle' },
-    { label: 'Readiness', x: 680, anchor: 'middle' },
-  ];
-  for (const c of cols) {
-    el('text', {
-      x: c.x, y: 16, 'text-anchor': c.anchor,
-      'font-size': 10, 'font-weight': 700,
-      fill: cssVar('--text-muted'), 'text-transform': 'uppercase',
-      'letter-spacing': '0.05em',
-    }, svg).textContent = c.label;
+  if (!athletes.length) {
+    container.innerHTML = '';
+    return;
   }
 
-  athletes.forEach((a, i) => {
-    const y = 40 + i * rowH;
-    const cy = y + rowH / 2;
+  const max = Math.max(2, ...athletes.map((a) => (a.acwr ?? 0) * 1.05));
+  const pct = (v) => `${((v / max) * 100).toFixed(2)}%`;
+  const bands = [['low', 0, 0.8], ['sweet', 0.8, 1.3], ['caution', 1.3, 1.5], ['danger', 1.5, max]]
+    .map(([zone, from, to]) => `<i class="lane-band ${zone}" style="left:${pct(from)};width:${pct(to - from)}"></i>`)
+    .join('');
+  const ticks = [0.8, 1.3, 1.5]
+    .map((v) => `<span style="left:${pct(v)}">${v.toFixed(1)}</span>`).join('');
 
-    // Row background
-    el('rect', {
-      x: 0, y, width: W, height: rowH,
-      fill: i % 2 === 0 ? 'transparent' : cssVar('--bg-subtle'),
-      opacity: 0.5,
-    }, svg);
+  const rows = athletes.map((a, i) => `
+    <tr>
+      <td class="lane-no">${i + 1}</td>
+      <th scope="row"><strong>${a.name}</strong> <span class="lane-sport">${a.sport}</span></th>
+      <td class="lane-acwr zone-${a.zone}" data-label="ACWR">${fmt(a.acwr)}</td>
+      <td class="lane-track-cell" aria-hidden="true">
+        <div class="lane-track">${bands}${a.acwr === null ? '' : `<b class="lane-marker ${a.zone}" style="left:${pct(a.acwr)}"></b>`}</div>
+      </td>
+      <td class="lane-zone"><span class="zone-badge ${a.zone}">${ZONE_LABELS[a.zone]}</span></td>
+      <td class="lane-num" data-label="7-day risk">${formatPct(a.risk7)}</td>
+      <td class="lane-num" data-label="Readiness">${fmt(a.readiness, 0)}</td>
+    </tr>`).join('');
 
-    // Athlete name
-    el('text', { x: 8, y: cy + 4, 'font-size': 13, 'font-weight': 600, fill: cssVar('--text') }, svg).textContent = a.name;
-    // Sport
-    el('text', { x: 210, y: cy + 4, 'font-size': 12, fill: cssVar('--text-secondary') }, svg).textContent = a.sport;
-    // ACWR value
-    const acwrColor = a.zone === 'danger' ? cssVar('--danger')
-      : a.zone === 'caution' ? cssVar('--caution')
-      : a.zone === 'sweet' ? cssVar('--sweet')
-      : cssVar('--low');
-    el('text', { x: 420, y: cy + 4, 'text-anchor': 'middle', 'font-size': 14, 'font-weight': 800, fill: acwrColor, 'font-variant-numeric': 'tabular-nums' }, svg).textContent = fmt(a.acwr);
-    // Zone badge
-    const zoneColors = {
-      low: [cssVar('--low-subtle'), cssVar('--low')],
-      sweet: [cssVar('--sweet-subtle'), cssVar('--sweet')],
-      caution: [cssVar('--caution-subtle'), cssVar('--caution')],
-      danger: [cssVar('--danger-subtle'), cssVar('--danger')],
-      unknown: [cssVar('--bg-subtle'), cssVar('--text-muted')],
-    };
-    const [bg, fg] = zoneColors[a.zone] || zoneColors.unknown;
-    const badgeW = 80;
-    el('rect', { x: 520 - badgeW / 2, y: cy - 12, width: badgeW, height: 24, rx: 12, fill: bg }, svg);
-    el('text', { x: 520, y: cy + 4, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: fg, 'text-transform': 'uppercase', 'letter-spacing': '0.04em' }, svg).textContent = a.zone;
-    // Readiness bar
-    const barW = 120;
-    const barX = 680 - barW / 2;
-    el('rect', { x: barX, y: cy - 6, width: barW, height: 12, rx: 6, fill: cssVar('--bg-subtle') }, svg);
-    const readinessPct = Math.max(0, Math.min(100, a.readiness)) / 100;
-    const barColor = readinessPct > 0.6 ? cssVar('--sweet') : readinessPct > 0.4 ? cssVar('--caution') : cssVar('--danger');
-    el('rect', { x: barX, y: cy - 6, width: barW * readinessPct, height: 12, rx: 6, fill: barColor }, svg);
-    el('text', { x: 680, y: cy + 20, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = fmt(a.readiness, 0);
-  });
-
-  container.appendChild(svg);
+  container.innerHTML = `
+    <table class="lanes">
+      <thead>
+        <tr>
+          <th scope="col">Lane</th>
+          <th scope="col">Athlete</th>
+          <th scope="col">ACWR</th>
+          <th class="lane-scale" aria-hidden="true"><div>${ticks}</div></th>
+          <th scope="col">Zone</th>
+          <th scope="col">7-day risk</th>
+          <th scope="col">Readiness</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>`;
 }
 
 /**
@@ -992,7 +962,7 @@ export function renderRiskZoneChart(container, opts) {
     rect.addEventListener('mouseleave', hideTooltip);
 
     el('text', { x: cx, y: y(z.rate) - 6, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: cssVar('--text') }, svg).textContent = (z.rate * 100).toFixed(1) + '%';
-    el('text', { x: cx, y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = z.zone;
+    el('text', { x: cx, y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = ZONE_LABELS[z.zone];
     el('text', { x: cx, y: H - margin.bottom + 28, 'text-anchor': 'middle', 'font-size': 8, fill: cssVar('--text-muted') }, svg).textContent = `n=${z.count}`;
   });
 

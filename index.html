@@ -4,10 +4,10 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="LoadPulse: Athlete Workload, EWMA ACWR & Banister Fitness-Fatigue Injury-Risk Workbench. AQX Sports Analytics Data Bowl 5.0.">
-  <meta name="theme-color" content="#0e7c66">
+  <meta name="theme-color" content="#12181a">
   <title>LoadPulse | Athlete Workload & Injury-Risk Workbench</title>
   <link rel="stylesheet" href="css/styles.css">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e7c66'/%3E%3Cpath d='M6 20 L12 12 L18 16 L26 6' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2312181a'/%3E%3Cg fill='none' stroke-width='3'%3E%3Cpath d='M4 28V18A14 14 0 0 1 18 4H28' stroke='%23f4f1e6'/%3E%3Cpath d='M11 28V20A9 9 0 0 1 20 11H28' stroke='%2358cf8c'/%3E%3Cpath d='M18 28V22A4 4 0 0 1 22 18H28' stroke='%23f4f1e6'/%3E%3C/g%3E%3C/svg%3E">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -15,14 +15,12 @@
   <header class="site-header">
     <div class="header-inner">
       <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
-          <rect width="32" height="32" rx="8" fill="var(--accent)"/>
-          <path d="M6 20 L12 12 L18 16 L26 6" stroke="white" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <svg class="brand-mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true" fill="none" stroke-width="3">
+          <path d="M4 30V18A14 14 0 0 1 18 4H30" stroke="currentColor"/>
+          <path d="M11 30V20A9 9 0 0 1 20 11H30" stroke="var(--sweet)"/>
+          <path d="M18 30V22A4 4 0 0 1 22 18H30" stroke="currentColor"/>
         </svg>
-        <div class="brand-text">
-          <span class="brand-name">LoadPulse</span>
-          <span class="brand-sub">Athlete Workload &amp; Injury-Risk Workbench</span>
-        </div>
+        <span class="brand-name">LoadPulse</span>
       </div>
       <div class="header-actions">
         <button id="demo-btn" class="btn btn-outline" type="button">Show me</button>
@@ -48,17 +46,50 @@
 
     <!-- ===== OVERVIEW ===== -->
     <section id="panel-overview" class="panel active" role="tabpanel" aria-labelledby="tab-overview">
-      <div class="hero">
-        <h1>Athlete Workload Intelligence,<br>Built for the Sideline.</h1>
+      <section id="sideline-verdict" class="board" aria-labelledby="verdict-title">
+        <div class="board-strip">
+          <span id="verdict-zone"></span>
+          <span id="verdict-asof"></span>
+        </div>
+        <div class="board-body">
+          <h1 id="verdict-title"><span id="verdict-name"></span> <span id="verdict-action"></span></h1>
+          <div class="board-cta">
+            <button id="verdict-taper" class="btn btn-board" type="button">Open Taper Plan</button>
+            <button id="verdict-risk" class="btn btn-board-outline" type="button">Inspect Risk</button>
+          </div>
+        </div>
+        <dl class="board-lanes">
+          <div>
+            <dt>EWMA ACWR</dt>
+            <dd id="verdict-acwr" class="board-value"></dd>
+            <dd>sweet spot 0.8 to 1.3</dd>
+          </div>
+          <div>
+            <dt>Uncoupled ACWR</dt>
+            <dd id="verdict-uncoupled" class="board-value"></dd>
+            <dd id="verdict-uncoupled-detail"></dd>
+          </div>
+          <div>
+            <dt>7-day injury risk</dt>
+            <dd id="verdict-risk7" class="board-value"></dd>
+            <dd id="verdict-baseline"></dd>
+          </div>
+          <div>
+            <dt>Safe daily load ceiling</dt>
+            <dd class="board-value"><span id="verdict-ceiling"></span> <small>AU</small></dd>
+            <dd id="verdict-ceiling-detail"></dd>
+          </div>
+        </dl>
+        <p id="verdict-note" class="board-note"></p>
+      </section>
+
+      <div class="card">
+        <h2>Roster Risk Matrix</h2>
+        <div id="risk-matrix"></div>
       </div>
 
       <div class="stat-grid" id="overview-stats">
         <!-- Populated by main.js -->
-      </div>
-
-      <div class="card">
-        <h2>Roster Risk Matrix</h2>
-        <div id="risk-matrix" class="chart-container"></div>
       </div>
 
       <div class="card">

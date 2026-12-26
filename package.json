@@ -4,7 +4,7 @@
   "description": "LoadPulse: Athlete Workload, EWMA ACWR & Banister Fitness-Fatigue Injury-Risk Workbench for AQX Sports Analytics Data Bowl 5.0",
   "type": "module",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.js",
     "check": "node scripts/check.js"
   },
   "author": "draarivpatel-ui <287273626+draarivpatel-ui@users.noreply.github.com>",

@@ -5,10 +5,11 @@
 
 const DEMO_STEPS = [
   {
-    title: 'Welcome to LoadPulse',
-    body: `<p>LoadPulse is a <strong>zero-backend, offline-first</strong> athlete workload workbench built for the AQX Sports Analytics Data Bowl 5.0.</p>
-           <p>Every computation runs deterministically in your browser. No server, no CDN, no external requests. Refresh the page offline and it still works.</p>
-           <p>This 6-step tour covers the four analytical engines, the tapering optimizer with Safe Daily Load Ceiling, head-to-head athlete comparison, and data export.</p>`,
+    title: 'Who Needs Action First',
+    spotlight: true,
+    // Built from the live verdict each time, so it always matches the board.
+    body: (v) => `<p>LoadPulse ranks the roster and names who to act on first.${v ? ` Right now that is <strong>${v.name}</strong>.` : ''}</p>
+      <p>Every number on the board is computed in your browser from daily load logs, and changes when you load a new CSV.</p>`,
     action: null,
   },
   {
@@ -49,7 +50,7 @@ const DEMO_STEPS = [
     title: 'Your Data, Your Export',
     body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or sRPE mode (<code>date,duration_min,rpe,injury,notes</code>, where load = duration &times; RPE per Foster's method), or download the 35-day template to get started.</p>
            <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and calibrated risk trajectories with metric deltas and a plain-language priority action, then export the full analysis (including Safe Daily Load Ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 479 deterministic unit tests.</p>`,
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 491 deterministic unit tests.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];
@@ -58,9 +59,15 @@ const DEMO_STEPS = [
  * Guided demo controller.
  */
 export class GuidedDemo {
-  constructor(onNavigate) {
+  /**
+   * @param {(tab: string) => void} onNavigate
+   * @param {{highlight?: HTMLElement, getVerdict?: () => object|null}} [opts]
+   */
+  constructor(onNavigate, { highlight = null, getVerdict = () => null } = {}) {
     this.step = 0;
     this.onNavigate = onNavigate;
+    this.highlight = highlight;
+    this.getVerdict = getVerdict;
     this.modal = document.getElementById('demo-modal');
     this.titleEl = document.getElementById('demo-title');
     this.bodyEl = document.getElementById('demo-body');
@@ -69,6 +76,7 @@ export class GuidedDemo {
     this.prevBtn = document.getElementById('demo-prev');
     this.nextBtn = document.getElementById('demo-next');
     this.closeBtn = document.getElementById('demo-close');
+    this.dialog = this.modal.querySelector('[role="dialog"]');
     this.backdrop = document.getElementById('demo-backdrop');
 
     this._bind();
@@ -101,7 +109,8 @@ export class GuidedDemo {
     const s = DEMO_STEPS[this.step];
     this.badgeEl.textContent = `Step ${this.step + 1} of ${DEMO_STEPS.length}`;
     this.titleEl.textContent = s.title;
-    let html = s.body;
+    this._setSpotlight(Boolean(s.spotlight));
+    let html = typeof s.body === 'function' ? s.body(this.getVerdict()) : s.body;
     if (s.action) {
       html += `<br><button class="btn btn-outline demo-action-btn" data-tab="${s.action.tab}" type="button">${s.action.label}</button>`;
     }
@@ -111,7 +120,7 @@ export class GuidedDemo {
     if (actionBtn) {
       actionBtn.addEventListener('click', () => {
         const tab = actionBtn.getAttribute('data-tab');
-        this.close();
+        this.cancel();
         if (typeof this.onNavigate === 'function') this.onNavigate(tab);
       });
     }
@@ -122,14 +131,30 @@ export class GuidedDemo {
     this._renderDots();
   }
 
+  /** Dock the dialog and ring the live board so both stay readable. */
+  _setSpotlight(on) {
+    this.modal.classList.toggle('spotlight', on);
+    this.dialog.setAttribute('aria-modal', on ? 'false' : 'true');
+    this.highlight?.classList.toggle('demo-highlight', on);
+  }
+
   open() {
     this.step = 0;
     this.modal.hidden = false;
     this._render();
+    window.scrollTo(0, 0);
+    this.nextBtn.focus({ preventScroll: true });
+  }
+
+  /** End the tour without moving focus: the user has navigated elsewhere. */
+  cancel() {
+    this.modal.hidden = true;
+    this._setSpotlight(false);
   }
 
   close() {
-    this.modal.hidden = true;
+    this.cancel();
+    document.getElementById('demo-btn')?.focus({ preventScroll: true });
   }
 
   next() {

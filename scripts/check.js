@@ -191,6 +191,7 @@ const required = [
   'js/engine/csv.js',
   'js/engine/optimizer.js',
   'js/engine/compare.js',
+  'js/engine/triage.js',
   'js/charts/charts.js',
   'js/ui/theme.js',
   'js/ui/demo.js',

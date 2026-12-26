@@ -24,6 +24,7 @@ import {
 import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
 import { suggestTaper, validatePlan, projectACWR, evaluateCloseCall, computeSafeDailyLoadCeiling, SWEET_SPOT_MIN, SWEET_SPOT_MAX } from './engine/optimizer.js';
 import { computeHeadToHead } from './engine/compare.js';
+import { computeTriage, formatVerdict, formatCeiling, ZONE_LABELS } from './engine/triage.js';
 import {
   renderACWRChart, renderFitnessFatigueChart, renderROCChart,
   renderCalibrationChart, renderRiskMatrix, renderRiskZoneChart,
@@ -71,13 +72,13 @@ function fmt(v, d = 2) {
 }
 
 function zoneBadge(zone) {
-  return `<span class="zone-badge ${zone}">${zone}</span>`;
+  return `<span class="zone-badge ${zone}">${ZONE_LABELS[zone] || zone}</span>`;
 }
 
 function statCard(label, value, detail = '', valueClass = '') {
   return `<div class="stat-card">
     <div class="stat-label">${label}</div>
-    <div class="stat-value ${valueClass}">${value}</div>
+    <div class="stat-value ${valueClass}">${value.replace(/\((95% CI[^)]*)\)/, '<small>$1</small>')}</div>
     ${detail ? `<div class="stat-detail">${detail}</div>` : ''}
   </div>`;
 }
@@ -360,6 +361,74 @@ function renderCurrentTab() {
 }
 
 /* ============================================================
+   Sideline triage board
+   ============================================================ */
+
+/** Rank the active roster from live analyses and the fitted pooled model. */
+function getTriage() {
+  const athletes = state.datasets.map((ds) => {
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
+    return {
+      id: ds.id,
+      name: ds.name,
+      sport: ds.sport,
+      loads: ds.loads,
+      dates: ds.dates,
+      ewma: a.ewma,
+      uncoupled: a.uncoupled,
+      dailyRisk: a.multiRiskEval?.fullPredicted?.at(-1),
+    };
+  });
+  return computeTriage(athletes, {
+    weights: state.pooledMultiWeights,
+    trainingFeatures: state.pooledTrainMultiX,
+    trainLabels: state.pooledTrainY,
+    l2: MULTI_FIT_OPTS.l2,
+  });
+}
+
+function renderVerdict(triage) {
+  const v = formatVerdict(triage);
+  const board = $('sideline-verdict');
+  board.hidden = !v;
+  if (!v) return;
+  board.dataset.zone = v.zone;
+  board.dataset.athlete = v.id;
+  const text = {
+    'verdict-zone': v.zoneLabel,
+    'verdict-asof': v.asOf,
+    'verdict-name': v.name,
+    'verdict-action': v.action,
+    'verdict-acwr': v.acwr,
+    'verdict-uncoupled': v.uncoupled,
+    'verdict-uncoupled-detail': v.uncoupledDetail,
+    'verdict-risk7': v.risk,
+    'verdict-baseline': v.baseline,
+    'verdict-ceiling': v.ceiling,
+    'verdict-ceiling-detail': v.ceilingDetail,
+    'verdict-note': v.note,
+  };
+  for (const [id, value] of Object.entries(text)) $(id).textContent = value;
+  $('verdict-acwr').dataset.zone = v.zone;
+  $('verdict-uncoupled').dataset.zone = v.uncoupledZone;
+}
+
+/** Jump from the board to the flagged athlete's planner or risk view. */
+function openVerdictAthlete(tab) {
+  const id = $('sideline-verdict').dataset.athlete;
+  // Keep a plan the coach already edited; otherwise start from the suggested taper.
+  const freshPlan = state.optimizerDatasetId !== id;
+  state.activeDataset = state.datasets.find((d) => d.id === id);
+  populateAthleteSelects();
+  setActiveDataset(id);
+  switchTab(tab);
+  if (tab === 'optimizer' && freshPlan) autoSuggestTaper();
+  window.scrollTo(0, 0);
+  $(`tab-${tab}`).focus({ preventScroll: true });
+  $(`tab-${tab}`).scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
+/* ============================================================
    Overview panel
    ============================================================ */
 
@@ -367,20 +436,18 @@ function renderOverview() {
   const statsEl = $('overview-stats');
   if (!statsEl) return;
 
-  const athletes = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
-    const lastIdx = ds.loads.length - 1;
-    const acwr = a.ewma[lastIdx];
-    const zone = acwrZone(acwr);
-    const readinessNorm = normalizeReadiness(a.banister.readiness);
-    return {
-      name: ds.name,
-      sport: ds.sport,
-      acwr,
-      zone,
-      readiness: readinessNorm[lastIdx] ?? 50,
-    };
-  });
+  const triage = getTriage();
+  renderVerdict(triage);
+
+  // Roster in triage order, so lane 1 is always the athlete on the board
+  const athletes = triage.ranked.map(({ id, name, sport, acwr, zone, risk7 }) => ({
+    name,
+    sport,
+    acwr,
+    zone,
+    risk7,
+    readiness: normalizeReadiness(state.analyses[id].banister.readiness).at(-1) ?? 50,
+  }));
 
   // Summary stat cards
   const avgACWR = athletes.reduce((s, a) => s + (a.acwr ?? 0), 0) / athletes.length;
@@ -390,8 +457,11 @@ function renderOverview() {
     (s, ds) => s + ds.injuries.reduce((x, y) => x + y, 0), 0
   );
 
+  const uploads = state.customDataset ? 1 : 0;
+  const seasons = `${athletes.length - uploads} synthetic seasons${uploads ? ', 1 upload' : ''}`;
+
   statsEl.innerHTML = [
-    statCard('Athletes Tracked', String(athletes.length), '4 synthetic seasons'),
+    statCard('Athletes Tracked', String(athletes.length), seasons),
     statCard('Avg ACWR (EWMA)', fmt(avgACWR), 'across all athletes', acwrZone(avgACWR)),
     statCard('Sweet Spot', `${sweetCount}/${athletes.length}`, 'athletes in 0.8-1.3 zone', 'sweet'),
     statCard('Danger Zone', `${dangerCount}/${athletes.length}`, 'athletes above 1.5 ACWR', dangerCount > 0 ? 'danger' : ''),
@@ -883,7 +953,7 @@ function updateOptimizerProjection() {
       const rows = ceilingResult.ceilings.map((c) => `
         <tr>
           <td>Day ${c.day}</td>
-          <td><strong>${c.ceilingLoad.toFixed(0)} AU</strong></td>
+          <td><strong>${formatCeiling(c.ceilingLoad)} AU</strong></td>
           <td>${(c.predictedRisk * 100).toFixed(1)}%</td>
           <td>${(c.predictedRiskUpper95 * 100).toFixed(1)}%</td>
           <td>${fmt(c.projectedACWR)} ${zoneBadge(acwrZone(c.projectedACWR))}</td>
@@ -1154,6 +1224,7 @@ function handleCSVUpload(file) {
       else state.datasets.push(custom);
       state.activeDataset = custom;
       delete state.analyses['custom-upload'];
+      state.optimizerDatasetId = null; // new log, so any old 7-day plan is stale
       // Recompute pooled models and LOAO results with the new dataset included
       const pooledAcwr = fitPooledModel(state.datasets);
       state.pooledCoef = pooledAcwr.coef;
@@ -1265,9 +1336,30 @@ function init() {
   // Theme
   initTheme(() => renderCurrentTab());
 
+  // Guided demo: opens on the live verdict, and any manual navigation ends it
+  const demo = new GuidedDemo((tab) => switchTab(tab), {
+    highlight: $('sideline-verdict'),
+    getVerdict: () => formatVerdict(getTriage()),
+  });
+  $('demo-btn').addEventListener('click', () => {
+    switchTab('overview');
+    demo.open();
+  });
+
+  // Sideline board jumps
+  for (const [id, tab] of [['verdict-taper', 'optimizer'], ['verdict-risk', 'risk']]) {
+    $(id).addEventListener('click', () => {
+      demo.cancel();
+      openVerdictAthlete(tab);
+    });
+  }
+
   // Tabs
   document.querySelectorAll('.tab').forEach((tab) => {
-    tab.addEventListener('click', () => switchTab(tab.getAttribute('data-tab')));
+    tab.addEventListener('click', () => {
+      demo.cancel();
+      switchTab(tab.getAttribute('data-tab'));
+    });
   });
 
   // Athlete selects
@@ -1323,10 +1415,6 @@ function init() {
   // Export buttons
   $('export-csv').addEventListener('click', handleExportCSV);
   $('export-json').addEventListener('click', handleExportJSON);
-
-  // Guided demo
-  const demo = new GuidedDemo((tab) => switchTab(tab));
-  $('demo-btn').addEventListener('click', () => demo.open());
 
   // Service worker
   if ('serviceWorker' in navigator) {

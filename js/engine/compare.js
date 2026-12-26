@@ -24,6 +24,25 @@ function fmtRiskPct(val) {
 }
 
 /**
+ * Coach priority score shared by the head-to-head view and the sideline
+ * triage board. Combines zone severity, calibrated daily risk, and
+ * close-call status; higher means act sooner.
+ *
+ * @param {{acwr: number|null, zone: string, calibratedRisk: number|null, closeCall: boolean}} x
+ * @returns {number}
+ */
+export function priorityScore(x) {
+  let score = 0;
+  if (x.zone === 'danger') score += 100;
+  else if (x.zone === 'caution') score += 50;
+  else if (x.zone === 'low') score += 20;
+  if (x.calibratedRisk !== null) score += x.calibratedRisk * 200;
+  if (x.closeCall) score += 10;
+  if (x.acwr !== null && x.acwr > DANGER_ZONE) score += 50;
+  return score;
+}
+
+/**
  * Compute a head-to-head comparison between two athletes.
  *
  * @param {object} athleteA - {name, sport, analysis} where analysis has ewma, monotony7, banister, riskEval, multiRiskEval, loads
@@ -80,21 +99,9 @@ export function computeHeadToHead(athleteA, athleteB) {
     calibratedRisk: (a.calibratedRisk ?? 0) - (b.calibratedRisk ?? 0),
   };
 
-  // Determine priority athlete: higher risk score wins
-  // Risk score combines zone severity, calibrated risk, and close-call status
-  const riskScore = (x) => {
-    let score = 0;
-    if (x.zone === 'danger') score += 100;
-    else if (x.zone === 'caution') score += 50;
-    else if (x.zone === 'low') score += 20;
-    if (x.calibratedRisk !== null) score += x.calibratedRisk * 200;
-    if (x.closeCall) score += 10;
-    if (x.acwr !== null && x.acwr > DANGER_ZONE) score += 50;
-    return score;
-  };
-
-  const scoreA = riskScore(a);
-  const scoreB = riskScore(b);
+  // Determine priority athlete: higher priority score wins
+  const scoreA = priorityScore(a);
+  const scoreB = priorityScore(b);
   const eps = 1e-9;
   const isIdentical = a.name === b.name
     && a.sport === b.sport
