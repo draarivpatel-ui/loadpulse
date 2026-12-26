@@ -5,7 +5,7 @@ Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 - **Live app:** https://aariv.xyz/loadpulse/
-- **Demo video:** https://youtu.be/q8RRN8pwp84
+- **Demo video:** https://youtu.be/uSkDms3MHh0
 - **Repository:** https://github.com/draarivpatel-ui/loadpulse
 - **Competition:** https://aqxanalyticsfive.devpost.com/
 
