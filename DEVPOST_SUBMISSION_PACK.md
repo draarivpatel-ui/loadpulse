@@ -3,7 +3,7 @@
 **Competition:** AQX Sports Analytics Data Bowl 5.0
 **Project:** LoadPulse: Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 **Live URL:** https://aariv.xyz/loadpulse/
-**Demo Video:** https://youtu.be/uSkDms3MHh0
+**Demo Video:** https://youtu.be/OtZ-h6-V7yQ
 **Repo URL:** https://github.com/draarivpatel-ui/loadpulse
 **Deadline:** January 5, 2027
 
@@ -240,7 +240,7 @@ Multi-Feature LOAO AUC range: 0.4119 to 0.6858
 ## Links
 
 - **Live app:** https://aariv.xyz/loadpulse/
-- **Demo video:** https://youtu.be/uSkDms3MHh0
+- **Demo video:** https://youtu.be/OtZ-h6-V7yQ
 - **Source code:** https://github.com/draarivpatel-ui/loadpulse
 - **Competition page:** https://aqxanalyticsfive.devpost.com/
 
