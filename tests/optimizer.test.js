@@ -2,6 +2,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   projectACWR, projectBanister, suggestTaper, validatePlan, evaluateCloseCall,
+  computeSafeDailyLoadCeiling,
   SWEET_SPOT_MIN, SWEET_SPOT_MAX, DANGER_ZONE,
 } from '../js/engine/optimizer.js';
 import { getDataset, getAllDatasets } from '../js/engine/datasets.js';
@@ -542,5 +543,167 @@ describe('evaluateCloseCall()', () => {
     assert.equal(byId['soccer-mid'].closeCall, false, 'safe soccer-mid must not be a close call');
     assert.equal(byId['track-800m'].closeCall, false, 'undertrained track-800m must not be a close call');
     assert.equal(byId['baseball-pitcher'].closeCall, true, 'borderline baseball-pitcher (1.307) must be a close call');
+  });
+});
+
+describe('computeSafeDailyLoadCeiling()', () => {
+  test('empty history returns empty ceilings with message', () => {
+    const result = computeSafeDailyLoadCeiling([]);
+    assert.deepEqual(result.ceilings, []);
+    assert.ok(result.message.includes('No historical'));
+  });
+
+  test('null history returns empty ceilings', () => {
+    const result = computeSafeDailyLoadCeiling(null);
+    assert.deepEqual(result.ceilings, []);
+  });
+
+  test('returns 7 ceilings by default', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist);
+    assert.equal(result.ceilings.length, 7);
+  });
+
+  test('respects custom days option', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist, { days: 5 });
+    assert.equal(result.ceilings.length, 5);
+  });
+
+  test('each ceiling has required fields', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist);
+    for (const c of result.ceilings) {
+      assert.ok('day' in c);
+      assert.ok('ceilingLoad' in c);
+      assert.ok('predictedRisk' in c);
+      assert.ok('predictedRiskUpper95' in c);
+      assert.ok('projectedACWR' in c);
+      assert.ok('withinTarget' in c);
+      assert.equal(typeof c.ceilingLoad, 'number');
+      assert.equal(typeof c.predictedRisk, 'number');
+      assert.equal(typeof c.predictedRiskUpper95, 'number');
+    }
+  });
+
+  test('ceiling days are numbered 1 through N', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist, { days: 7 });
+    result.ceilings.forEach((c, i) => {
+      assert.equal(c.day, i + 1);
+    });
+  });
+
+  test('predicted risk at ceiling is at or below target (within tolerance)', () => {
+    const hist = constantHistory(500, 60);
+    const targetRisk = 0.20;
+    const result = computeSafeDailyLoadCeiling(hist, { targetRisk });
+    for (const c of result.ceilings) {
+      // Binary search converges to risk <= target (within floating point tolerance)
+      assert.ok(c.predictedRisk <= targetRisk + 0.01, `Day ${c.day} risk ${c.predictedRisk} exceeds target ${targetRisk}`);
+    }
+  });
+
+  test('upper 95% CI is >= point prediction', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist);
+    for (const c of result.ceilings) {
+      assert.ok(c.predictedRiskUpper95 >= c.predictedRisk, `Day ${c.day}: upper ${c.predictedRiskUpper95} < point ${c.predictedRisk}`);
+    }
+  });
+
+  test('predicted risk is bounded in [0, 1]', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist);
+    for (const c of result.ceilings) {
+      assert.ok(c.predictedRisk >= 0 && c.predictedRisk <= 1);
+      assert.ok(c.predictedRiskUpper95 >= 0 && c.predictedRiskUpper95 <= 1);
+    }
+  });
+
+  test('ceiling loads respect the floor', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist, { floorPct: 0.3 });
+    const recentAvg = hist.slice(-7).reduce((a, b) => a + b, 0) / 7;
+    const floor = recentAvg * 0.3;
+    for (const c of result.ceilings) {
+      assert.ok(c.ceilingLoad >= floor - 1, `ceiling ${c.ceilingLoad} below floor ${floor}`);
+    }
+  });
+
+  test('ceiling loads respect the absolute cap', () => {
+    const hist = constantHistory(200, 60);
+    const result = computeSafeDailyLoadCeiling(hist, { maxCap: 500 });
+    for (const c of result.ceilings) {
+      assert.ok(c.ceilingLoad <= 500.1, `ceiling ${c.ceilingLoad} exceeds cap 500`);
+    }
+  });
+
+  test('is deterministic', () => {
+    const hist = spikeHistory(500, 1000, 40, 7);
+    const r1 = computeSafeDailyLoadCeiling(hist);
+    const r2 = computeSafeDailyLoadCeiling(hist);
+    assert.deepEqual(r1.ceilings, r2.ceilings);
+    assert.equal(r1.avgCeiling, r2.avgCeiling);
+  });
+
+  test('lower target risk produces lower or equal ceilings', () => {
+    const hist = constantHistory(500, 60);
+    const lenient = computeSafeDailyLoadCeiling(hist, { targetRisk: 0.30 });
+    const strict = computeSafeDailyLoadCeiling(hist, { targetRisk: 0.10 });
+    const avgLenient = lenient.ceilings.reduce((s, c) => s + c.ceilingLoad, 0) / lenient.ceilings.length;
+    const avgStrict = strict.ceilings.reduce((s, c) => s + c.ceilingLoad, 0) / strict.ceilings.length;
+    assert.ok(avgStrict <= avgLenient + 1, `strict avg ${avgStrict} should be <= lenient avg ${avgLenient}`);
+  });
+
+  test('acwr model type works', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist, {
+      modelType: 'acwr',
+      coef: { b0: -2.5, b1: 0, b2: 3.0 },
+    });
+    assert.equal(result.ceilings.length, 7);
+    assert.equal(result.modelType, 'acwr');
+  });
+
+  test('multi model type works', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist, {
+      modelType: 'multi',
+      weights: [0, 0, 0, 0, 0],
+    });
+    assert.equal(result.ceilings.length, 7);
+    assert.equal(result.modelType, 'multi');
+  });
+
+  test('result includes targetRisk, modelType, avgCeiling, allWithinTarget, message', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist);
+    assert.ok('targetRisk' in result);
+    assert.ok('modelType' in result);
+    assert.ok('avgCeiling' in result);
+    assert.ok('allWithinTarget' in result);
+    assert.ok('message' in result);
+    assert.equal(typeof result.message, 'string');
+    assert.ok(result.message.length > 0);
+  });
+
+  test('works with real dataset loads', () => {
+    const ds = getDataset('soccer-mid');
+    const result = computeSafeDailyLoadCeiling(ds.loads, { days: 7, targetRisk: 0.20 });
+    assert.equal(result.ceilings.length, 7);
+    for (const c of result.ceilings) {
+      assert.ok(c.ceilingLoad > 0);
+      assert.ok(c.predictedRisk >= 0 && c.predictedRisk <= 1);
+    }
+  });
+
+  test('ceiling loads are rounded to 1 decimal place', () => {
+    const hist = constantHistory(500, 60);
+    const result = computeSafeDailyLoadCeiling(hist);
+    for (const c of result.ceilings) {
+      const rounded = Math.round(c.ceilingLoad * 10) / 10;
+      assert.equal(c.ceilingLoad, rounded);
+    }
   });
 });

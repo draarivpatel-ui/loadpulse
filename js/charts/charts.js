@@ -558,6 +558,284 @@ export function renderCalibrationChart(container, opts) {
 }
 
 /**
+ * Render a publication-grade reliability diagram (calibration curve)
+ * comparing two models side by side against the perfect-calibration diagonal.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {{bins: object[], label: string, color: string}} opts.seriesA - first model curve
+ * @param {{bins: object[], label: string, color: string}} opts.seriesB - second model curve
+ * @param {number} [opts.height=340]
+ */
+export function renderReliabilityDiagram(container, opts) {
+  const { seriesA, seriesB, height = 340 } = opts;
+  container.innerHTML = '';
+
+  const W = 480;
+  const H = height;
+  const margin = { top: 30, right: 20, bottom: 50, left: 55 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'Reliability diagram comparing model calibration',
+  });
+
+  const x = (v) => margin.left + v * iw;
+  const y = (v) => margin.top + ih - v * ih;
+
+  // Perfect calibration diagonal (y = x)
+  el('line', {
+    x1: x(0), y1: y(0), x2: x(1), y2: y(1),
+    stroke: cssVar('--chart-axis'), 'stroke-width': 1.5, 'stroke-dasharray': '5 4',
+  }, svg);
+  el('text', {
+    x: x(0.82), y: y(0.88), 'font-size': 9, fill: cssVar('--text-muted'),
+    'font-style': 'italic',
+  }, svg).textContent = 'Perfect calibration';
+
+  // Grid
+  for (let i = 0; i <= 5; i++) {
+    const v = i / 5;
+    el('line', { x1: x(v), y1: y(0), x2: x(v), y2: y(1), stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('line', { x1: x(0), y1: y(v), x2: x(1), y2: y(v), stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: x(v), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(1);
+    el('text', { x: margin.left - 6, y: y(v) + 3, 'text-anchor': 'end', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(1);
+  }
+
+  // Axis labels
+  el('text', { x: margin.left + iw / 2, y: H - 8, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = 'Mean Predicted Risk';
+  const yLabel = el('text', { x: 14, y: margin.top + ih / 2, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600, transform: `rotate(-90 14 ${margin.top + ih / 2})` }, svg);
+  yLabel.textContent = 'Observed Injury Rate';
+
+  // Draw each series
+  for (const series of [seriesA, seriesB]) {
+    if (!series || !series.bins || series.bins.length === 0) continue;
+    const sorted = [...series.bins].sort((a, b) => a.meanPredicted - b.meanPredicted);
+
+    // Connect points with a line
+    if (sorted.length > 1) {
+      const pts = sorted.map((b) => `${x(b.meanPredicted)},${y(b.observedFreq)}`).join(' ');
+      el('polyline', {
+        points: pts, fill: 'none', stroke: series.color,
+        'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+        opacity: 0.7,
+      }, svg);
+    }
+
+    // Draw points sized by bin count
+    for (const b of sorted) {
+      const cx = x(b.meanPredicted);
+      const cy = y(b.observedFreq);
+      const r = Math.max(4, Math.min(14, Math.sqrt(b.count) * 1.8));
+      const circle = el('circle', {
+        cx, cy, r,
+        fill: series.color, opacity: 0.55,
+        stroke: series.color, 'stroke-width': 2,
+      }, svg);
+      circle.addEventListener('mousemove', (evt) => {
+        showTooltip(evt, `<strong>${series.label}</strong><br>Bin ${(b.binLower).toFixed(1)}-${(b.binUpper).toFixed(1)}<br>Predicted: <strong>${fmt(b.meanPredicted, 3)}</strong><br>Observed: <strong>${fmt(b.observedFreq, 3)}</strong><br>n = ${b.count}`);
+      });
+      circle.addEventListener('mouseleave', hideTooltip);
+
+      // Bin count label
+      el('text', {
+        x: cx, y: cy - r - 3, 'text-anchor': 'middle',
+        'font-size': 8, fill: cssVar('--text-muted'), 'font-weight': 600,
+      }, svg).textContent = `n=${b.count}`;
+    }
+  }
+
+  // Axis lines
+  el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  // Legend
+  let legendX = margin.left;
+  for (const series of [seriesA, seriesB]) {
+    if (!series) continue;
+    el('line', { x1: legendX, y1: 14, x2: legendX + 20, y2: 14, stroke: series.color, 'stroke-width': 3 }, svg);
+    el('circle', { cx: legendX + 10, cy: 14, r: 4, fill: series.color, opacity: 0.55, stroke: series.color, 'stroke-width': 1.5 }, svg);
+    el('text', { x: legendX + 26, y: 17, 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = series.label;
+    legendX += 26 + series.label.length * 5.5 + 20;
+  }
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render an overlaid dual-athlete trajectory chart for head-to-head comparison.
+ * Shows ACWR and calibrated risk for two athletes on the same axes.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {string[]} opts.dates - x-axis date labels
+ * @param {{name: string, acwr: (number|null)[], risk: (number|null)[], color: string}} opts.athleteA
+ * @param {{name: string, acwr: (number|null)[], risk: (number|null)[], color: string}} opts.athleteB
+ * @param {number} [opts.height=320]
+ */
+export function renderHeadToHeadChart(container, opts) {
+  const { dates, athleteA, athleteB, height = 320 } = opts;
+  container.innerHTML = '';
+  if (!dates.length) return;
+
+  const W = 800;
+  const H = height;
+  const margin = { top: 30, right: 20, bottom: 40, left: 50 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'Head-to-head athlete comparison chart',
+  });
+
+  // Y domain: ACWR on left (0 to max), risk on right (0 to 1)
+  const allAcwr = [...athleteA.acwr, ...athleteB.acwr].filter((v) => v !== null && !Number.isNaN(v));
+  const yMaxAcwr = Math.max(2.0, ...allAcwr) * 1.1;
+
+  const x = (i) => margin.left + (i / Math.max(1, dates.length - 1)) * iw;
+  const yAcwr = (v) => margin.top + ih - (v / yMaxAcwr) * ih;
+  const yRisk = (v) => margin.top + ih - v * ih;
+
+  // Danger zone bands for ACWR
+  const bands = [
+    { from: 0, to: 0.8, color: cssVar('--low-subtle') },
+    { from: 0.8, to: 1.3, color: cssVar('--sweet-subtle') },
+    { from: 1.3, to: 1.5, color: cssVar('--caution-subtle') },
+    { from: 1.5, to: yMaxAcwr, color: cssVar('--danger-subtle') },
+  ];
+  for (const band of bands) {
+    const y1 = yAcwr(Math.min(band.to, yMaxAcwr));
+    const y2 = yAcwr(Math.max(band.from, 0));
+    el('rect', { x: margin.left, y: y1, width: iw, height: Math.max(0, y2 - y1), fill: band.color, opacity: 0.4 }, svg);
+  }
+
+  // Zone lines
+  for (const z of [0.8, 1.3, 1.5]) {
+    if (z > yMaxAcwr) continue;
+    el('line', { x1: margin.left, y1: yAcwr(z), x2: W - margin.right, y2: yAcwr(z), stroke: cssVar('--chart-axis'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.5 }, svg);
+    el('text', { x: margin.left - 6, y: yAcwr(z) + 3, 'text-anchor': 'end', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = z.toFixed(1);
+  }
+
+  // Grid + left y-axis (ACWR)
+  for (let i = 0; i <= 4; i++) {
+    const v = (i / 4) * yMaxAcwr;
+    const yy = yAcwr(v);
+    el('line', { x1: margin.left, y1: yy, x2: W - margin.right, y2: yy, stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: margin.left - 6, y: yy + 3, 'text-anchor': 'end', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(1);
+  }
+
+  // Right y-axis (Risk %)
+  for (let i = 0; i <= 4; i++) {
+    const v = i / 4;
+    const yy = yRisk(v);
+    el('text', { x: W - margin.right + 6, y: yy + 3, 'text-anchor': 'start', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = (v * 100).toFixed(0) + '%';
+  }
+
+  // X-axis labels
+  const xLabelEvery = Math.max(1, Math.floor(dates.length / 6));
+  for (let i = 0; i < dates.length; i += xLabelEvery) {
+    el('text', { x: x(i), y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = dates[i].slice(5);
+  }
+
+  // Axis lines
+  el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: W - margin.right, y1: margin.top, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  // Axis titles
+  el('text', { x: margin.left - 40, y: margin.top - 8, 'font-size': 9, fill: cssVar('--text-secondary'), 'font-weight': 700 }, svg).textContent = 'ACWR';
+  el('text', { x: W - margin.right + 6, y: margin.top - 8, 'font-size': 9, fill: cssVar('--text-secondary'), 'font-weight': 700 }, svg).textContent = 'Risk';
+
+  // Draw ACWR lines (solid) and Risk lines (dashed) for each athlete
+  for (const athlete of [athleteA, athleteB]) {
+    // ACWR line (solid)
+    const acwrPts = [];
+    for (let i = 0; i < athlete.acwr.length; i++) {
+      const v = athlete.acwr[i];
+      if (v === null || Number.isNaN(v)) continue;
+      acwrPts.push(`${x(i)},${yAcwr(v)}`);
+    }
+    if (acwrPts.length > 1) {
+      el('polyline', {
+        points: acwrPts.join(' '), fill: 'none', stroke: athlete.color,
+        'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
+      }, svg);
+    }
+
+    // Risk line (dashed, thinner)
+    const riskPts = [];
+    for (let i = 0; i < athlete.risk.length; i++) {
+      const v = athlete.risk[i];
+      if (v === null || Number.isNaN(v)) continue;
+      riskPts.push(`${x(i)},${yRisk(v)}`);
+    }
+    if (riskPts.length > 1) {
+      el('polyline', {
+        points: riskPts.join(' '), fill: 'none', stroke: athlete.color,
+        'stroke-width': 1.5, 'stroke-dasharray': '5 3', 'stroke-linejoin': 'round',
+        opacity: 0.6,
+      }, svg);
+    }
+  }
+
+  // Legend
+  let legendX = margin.left;
+  for (const athlete of [athleteA, athleteB]) {
+    el('line', { x1: legendX, y1: 14, x2: legendX + 20, y2: 14, stroke: athlete.color, 'stroke-width': 2.5 }, svg);
+    el('text', { x: legendX + 24, y: 17, 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = `${athlete.name} ACWR`;
+    legendX += 24 + athlete.name.length * 5.5 + 50;
+    el('line', { x1: legendX, y1: 14, x2: legendX + 20, y2: 14, stroke: athlete.color, 'stroke-width': 1.5, 'stroke-dasharray': '5 3', opacity: 0.6 }, svg);
+    el('text', { x: legendX + 24, y: 17, 'font-size': 10, fill: cssVar('--text-secondary') }, svg).textContent = 'Risk';
+    legendX += 24 + 30 + 20;
+  }
+
+  // Hover
+  const hoverLine = el('line', {
+    y1: margin.top, y2: H - margin.bottom,
+    stroke: cssVar('--accent'), 'stroke-width': 1, opacity: 0, 'pointer-events': 'none',
+  }, svg);
+
+  const overlay = el('rect', {
+    x: margin.left, y: margin.top, width: iw, height: ih,
+    fill: 'transparent', style: 'cursor: crosshair',
+  }, svg);
+
+  overlay.addEventListener('mousemove', (evt) => {
+    const rect = svg.getBoundingClientRect();
+    const scaleX = W / rect.width;
+    const mx = (evt.clientX - rect.left) * scaleX;
+    const idx = Math.round(((mx - margin.left) / iw) * (dates.length - 1));
+    const i = Math.max(0, Math.min(dates.length - 1, idx));
+
+    hoverLine.setAttribute('x1', x(i));
+    hoverLine.setAttribute('x2', x(i));
+    hoverLine.setAttribute('opacity', 0.4);
+
+    let html = `<strong>${dates[i]}</strong><br>`;
+    for (const athlete of [athleteA, athleteB]) {
+      const a = athlete.acwr[i];
+      const r = athlete.risk[i];
+      html += `<span style="color:${athlete.color}">&#9679;</span> <strong>${athlete.name}</strong><br>`;
+      html += `&nbsp;&nbsp;ACWR: ${a !== null ? fmt(a) : 'N/A'}<br>`;
+      html += `&nbsp;&nbsp;Risk: ${r !== null ? (r * 100).toFixed(1) + '%' : 'N/A'}<br>`;
+    }
+    showTooltip(evt, html);
+  });
+
+  overlay.addEventListener('mouseleave', () => {
+    hoverLine.setAttribute('opacity', 0);
+    hideTooltip();
+  });
+
+  container.appendChild(svg);
+}
+
+/**
  * Render the roster risk matrix: a grid of athletes x current ACWR zone.
  *
  * @param {HTMLElement} container

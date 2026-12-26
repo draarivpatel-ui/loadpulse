@@ -25,7 +25,7 @@
         </div>
       </div>
       <div class="header-actions">
-        <button id="demo-btn" class="btn btn-outline" type="button">Guided Demo</button>
+        <button id="demo-btn" class="btn btn-outline" type="button">Show me</button>
         <button id="theme-toggle" class="btn btn-icon" type="button" aria-label="Toggle dark mode" title="Toggle theme">
           <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
           <svg class="icon-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
@@ -40,6 +40,7 @@
     <button class="tab" role="tab" aria-selected="false" data-tab="fitness" id="tab-fitness">Fitness-Fatigue</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="risk" id="tab-risk">Injury Risk</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="optimizer" id="tab-optimizer">Taper Planner</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="compare" id="tab-compare">Compare Athletes</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="data" id="tab-data">Data &amp; Export</button>
   </nav>
 
@@ -163,6 +164,11 @@
         <p class="card-sub" style="margin-top:12px;margin-bottom:0"><strong>Scientific Honesty Note:</strong> Preset seasons are a reproducible demonstration benchmark whose hazard incorporates unobserved sleep/recovery noise and non-quadratic thresholds, so real-world predictive validity requires uploading real team medical CSVs. Comparing ACWR-only vs. multi-feature workload operationalizes Impellizzeri et al. (2020)'s critique without overclaiming synthetic performance: all held-out metrics are reported unmanipulated, including sub-0.50 AUCs and wide confidence intervals.</p>
       </div>
       <div id="risk-stats"></div>
+      <div class="card">
+        <h2>Reliability Diagram</h2>
+        <p class="card-sub">Publication-grade calibration curve comparing ACWR-Only vs Multi-Feature models against perfect calibration (diagonal). Point size reflects bin count. BSS and ECE reported above.</p>
+        <div id="reliability-chart" class="chart-container"></div>
+      </div>
       <div class="chart-row">
         <div class="card">
           <h2 id="roc-chart-title">ROC Curve</h2>
@@ -200,6 +206,33 @@
         </div>
         <div id="optimizer-chart" class="chart-container chart-tall"></div>
         <div id="optimizer-validation" class="validation-box"></div>
+        <div id="optimizer-ceiling" class="ceiling-box" hidden></div>
+      </div>
+    </section>
+
+    <!-- ===== COMPARE ATHLETES ===== -->
+    <section id="panel-compare" class="panel" role="tabpanel" aria-labelledby="tab-compare" hidden>
+      <div class="panel-header">
+        <h1>Head-to-Head Athlete Comparison</h1>
+        <div class="controls-row">
+          <label class="control-label" for="compare-athlete-a">Athlete A</label>
+          <select id="compare-athlete-a" class="select"></select>
+          <label class="control-label" for="compare-athlete-b">Athlete B</label>
+          <select id="compare-athlete-b" class="select"></select>
+        </div>
+      </div>
+      <div class="card">
+        <h2>Overlaid Trajectories</h2>
+        <p class="card-sub">ACWR (solid lines, left axis) and Calibrated Risk (dashed lines, right axis) for both athletes across the full season.</p>
+        <div id="compare-chart" class="chart-container chart-tall"></div>
+      </div>
+      <div class="card">
+        <h2>Metric Delta Table</h2>
+        <div id="compare-delta-table" class="comparison-table-container"></div>
+      </div>
+      <div class="card">
+        <h2>Priority Action</h2>
+        <div id="compare-priority-action"></div>
       </div>
     </section>
 

@@ -264,6 +264,8 @@ export function loaoCrossValidate(athleteData, opts = {}) {
       iterations: bootstrapIterations,
       seed: bootstrapSeed + i,
     });
+    const baselineBrier = baseRateBrier(labels);
+    const calCurve = computeCalibrationCurve(predicted, labels, 10);
 
     results.push({
       name: testAthlete.name || `Athlete ${i + 1}`,
@@ -274,8 +276,11 @@ export function loaoCrossValidate(athleteData, opts = {}) {
       aucCI: ci.auc,
       brier: ci.brier.point,
       brierCI: ci.brier,
-      baselineBrier: baseRateBrier(labels),
-      beatsBaseline: ci.brier.point < baseRateBrier(labels),
+      baselineBrier,
+      bss: brierSkillScore(ci.brier.point, baselineBrier),
+      ece: calCurve.ece,
+      calibrationCurve: calCurve.bins,
+      beatsBaseline: ci.brier.point < baselineBrier,
       nEvents: ci.nEvents,
       nSamples: ci.nSamples,
       lowConfidence: ci.lowConfidence,
@@ -440,6 +445,91 @@ export function rocCurve(scores, labels) {
 }
 
 /**
+ * Compute a deterministic out-of-sample binned calibration curve.
+ * Groups predictions into equal-width bins over [0, 1], computing the
+ * mean predicted probability and observed event frequency per bin.
+ * Used for publication-grade reliability diagrams.
+ *
+ * @param {number[]} predicted - predicted probabilities in [0, 1]
+ * @param {number[]} actual - binary outcomes (0/1)
+ * @param {number} [numBins=10] - number of equal-width bins
+ * @returns {{bins: {bin: number, binLower: number, binUpper: number, meanPredicted: number, observedFreq: number, count: number}[], ece: number}}
+ */
+export function computeCalibrationCurve(predicted, actual, numBins = 10) {
+  if (predicted.length !== actual.length) {
+    throw new Error('predicted and actual must have same length');
+  }
+  const bins = [];
+  for (let b = 0; b < numBins; b++) {
+    bins.push({
+      bin: b,
+      binLower: b / numBins,
+      binUpper: (b + 1) / numBins,
+      sumPred: 0,
+      sumActual: 0,
+      count: 0,
+    });
+  }
+  for (let i = 0; i < predicted.length; i++) {
+    let b = Math.floor(predicted[i] * numBins);
+    if (b >= numBins) b = numBins - 1;
+    if (b < 0) b = 0;
+    bins[b].sumPred += predicted[i];
+    bins[b].sumActual += actual[i];
+    bins[b].count++;
+  }
+  const nonEmpty = bins
+    .filter((b) => b.count > 0)
+    .map((b) => ({
+      bin: b.bin,
+      binLower: b.binLower,
+      binUpper: b.binUpper,
+      meanPredicted: b.sumPred / b.count,
+      observedFreq: b.sumActual / b.count,
+      count: b.count,
+    }));
+
+  // ECE: weighted average of |meanPredicted - observedFreq| across bins
+  let ece = 0;
+  const n = predicted.length;
+  if (n > 0) {
+    for (const b of nonEmpty) {
+      ece += (b.count / n) * Math.abs(b.meanPredicted - b.observedFreq);
+    }
+  }
+
+  return { bins: nonEmpty, ece };
+}
+
+/**
+ * Compute the Brier Skill Score (BSS) against a climatology reference.
+ * BSS = 1 - (modelBrier / climatologyBrier).
+ * BSS > 0 means the model beats climatology; BSS = 1 is perfect.
+ *
+ * @param {number} modelBrier - model Brier score
+ * @param {number} climatologyBrier - climatology (base-rate) Brier score
+ * @returns {number} Brier Skill Score (can be negative)
+ */
+export function brierSkillScore(modelBrier, climatologyBrier) {
+  if (climatologyBrier <= 0) return 0;
+  return 1 - modelBrier / climatologyBrier;
+}
+
+/**
+ * Compute the Expected Calibration Error (ECE).
+ * ECE = sum over bins of (binCount / n) * |meanPredicted - observedFreq|.
+ * Lower is better; 0 is perfectly calibrated.
+ *
+ * @param {number[]} predicted - predicted probabilities
+ * @param {number[]} actual - binary outcomes (0/1)
+ * @param {number} [numBins=10] - number of equal-width bins
+ * @returns {number} ECE in [0, 1]
+ */
+export function expectedCalibrationError(predicted, actual, numBins = 10) {
+  return computeCalibrationCurve(predicted, actual, numBins).ece;
+}
+
+/**
  * Calibration bins: group predictions into bins and compare mean
  * predicted probability vs observed frequency.
  *
@@ -533,6 +623,8 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
   const baselineBrier = baseRateBrier(testY);
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
+  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -545,6 +637,9 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    bss,
+    ece: calCurve.ece,
+    calibrationCurve: calCurve.bins,
     beatsBaseline: ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
@@ -709,6 +804,8 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
   const baselineBrier = baseRateBrier(testY);
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
+  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -721,6 +818,9 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    bss,
+    ece: calCurve.ece,
+    calibrationCurve: calCurve.bins,
     beatsBaseline: ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
@@ -774,6 +874,7 @@ export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
       seed: bootstrapSeed + i,
     });
     const baselineBrier = baseRateBrier(labels);
+    const calCurve = computeCalibrationCurve(predicted, labels, 10);
 
     results.push({
       name: testAthlete.name || `Athlete ${i + 1}`,
@@ -785,6 +886,9 @@ export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
       brier: ci.brier.point,
       brierCI: ci.brier,
       baselineBrier,
+      bss: brierSkillScore(ci.brier.point, baselineBrier),
+      ece: calCurve.ece,
+      calibrationCurve: calCurve.bins,
       beatsBaseline: ci.brier.point < baselineBrier,
       nEvents: ci.nEvents,
       nSamples: ci.nSamples,

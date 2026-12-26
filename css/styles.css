@@ -687,6 +687,28 @@ body {
 .action-badge.danger { background: var(--danger-subtle); color: var(--danger); }
 .action-badge.low { background: var(--low-subtle); color: var(--low); }
 
+/* ---------- Ceiling box ---------- */
+.ceiling-box {
+  margin-top: 20px;
+  padding: 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+.ceiling-box[hidden] { display: none; }
+
+/* ---------- Priority action box ---------- */
+.priority-action-box {
+  padding: 16px 20px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--accent-subtle);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  color: var(--text);
+}
+.priority-action-box strong { color: var(--accent); }
+
 /* ---------- Print ---------- */
 @media print {
   .site-header, .tab-bar, .site-footer, .modal, .btn { display: none !important; }

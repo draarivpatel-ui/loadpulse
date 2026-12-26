@@ -9,6 +9,7 @@ import {
   multiFeatures, buildMultiFeatureMatrix, multiFeatureRisk,
   predictMultiFeatureRisks, fitMultiFeatureLogistic,
   evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
+  computeCalibrationCurve, brierSkillScore, expectedCalibrationError,
 } from '../js/engine/injury-risk.js';
 import { ewmaACWR } from '../js/engine/ewma.js';
 import { computeFatigueSeries, computeMonotonySeries, getDataset } from '../js/engine/datasets.js';
@@ -1249,6 +1250,235 @@ describe('loaoCrossValidateMultiFeature()', () => {
       assert.equal(r1[i].auc, r2[i].auc);
       assert.equal(r1[i].brier, r2[i].brier);
       assert.deepEqual(r1[i].weights, r2[i].weights);
+    }
+  });
+
+  test('LOAO results include bss, ece, and calibrationCurve fields', () => {
+    const athletes = [
+      makeMultiAthlete('A', 0.0),
+      makeMultiAthlete('B', 0.05),
+      makeMultiAthlete('C', -0.05),
+    ];
+    const results = loaoCrossValidateMultiFeature(athletes);
+    for (const r of results) {
+      assert.ok('bss' in r, 'missing bss');
+      assert.ok('ece' in r, 'missing ece');
+      assert.ok('calibrationCurve' in r, 'missing calibrationCurve');
+      assert.equal(typeof r.bss, 'number');
+      assert.equal(typeof r.ece, 'number');
+      assert.ok(Array.isArray(r.calibrationCurve));
+      assert.ok(r.ece >= 0 && r.ece <= 1, `ece ${r.ece} out of [0,1]`);
+    }
+  });
+});
+
+describe('computeCalibrationCurve()', () => {
+  test('returns bins and ece fields', () => {
+    const predicted = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95];
+    const actual =    [0,   0,   0,   0,   1,   1,   1,   1,   1,   1];
+    const result = computeCalibrationCurve(predicted, actual, 10);
+    assert.ok('bins' in result);
+    assert.ok('ece' in result);
+    assert.ok(Array.isArray(result.bins));
+    assert.equal(typeof result.ece, 'number');
+  });
+
+  test('empty input returns empty bins and zero ece', () => {
+    const result = computeCalibrationCurve([], [], 10);
+    assert.deepEqual(result.bins, []);
+    assert.equal(result.ece, 0);
+  });
+
+  test('mismatched lengths throw', () => {
+    assert.throws(() => computeCalibrationCurve([0.5], [0, 1]), /same length/);
+  });
+
+  test('perfectly calibrated data has ece near zero', () => {
+    // 10 predictions at 0.1, exactly 1 positive -> observed = 0.1 = predicted
+    const predicted = new Array(10).fill(0.1);
+    const actual = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const result = computeCalibrationCurve(predicted, actual, 10);
+    assert.ok(result.ece < 1e-15, `ece ${result.ece} should be ~0`);
+  });
+
+  test('fully miscalibrated data has high ece', () => {
+    // All predictions 0.1 but all actual 1 -> |0.1 - 1.0| = 0.9
+    const predicted = new Array(10).fill(0.1);
+    const actual = new Array(10).fill(1);
+    const result = computeCalibrationCurve(predicted, actual, 10);
+    assert.ok(Math.abs(result.ece - 0.9) < 1e-15, `ece ${result.ece} should be 0.9`);
+  });
+
+  test('bins include binLower and binUpper edges', () => {
+    const predicted = [0.05, 0.15, 0.25];
+    const actual = [0, 0, 1];
+    const result = computeCalibrationCurve(predicted, actual, 10);
+    for (const b of result.bins) {
+      assert.ok('binLower' in b);
+      assert.ok('binUpper' in b);
+      assert.ok(b.binLower < b.binUpper);
+      assert.ok(Math.abs(b.binUpper - b.binLower - 0.1) < 1e-15);
+    }
+  });
+
+  test('bin counts sum to total', () => {
+    const predicted = [0.05, 0.15, 0.25, 0.35, 0.45, 0.55, 0.65, 0.75, 0.85, 0.95];
+    const actual = [0, 0, 0, 0, 1, 1, 1, 1, 1, 1];
+    const result = computeCalibrationCurve(predicted, actual, 10);
+    const total = result.bins.reduce((s, b) => s + b.count, 0);
+    assert.equal(total, 10);
+  });
+
+  test('is deterministic', () => {
+    const predicted = [0.1, 0.4, 0.3, 0.8, 0.5, 0.9, 0.2, 0.7];
+    const actual =    [0,   0,   0,   1,   1,   1,   0,   1];
+    const r1 = computeCalibrationCurve(predicted, actual, 10);
+    const r2 = computeCalibrationCurve(predicted, actual, 10);
+    assert.deepEqual(r1, r2);
+  });
+
+  test('prediction of 1.0 falls in last bin', () => {
+    const result = computeCalibrationCurve([1.0], [1], 10);
+    assert.equal(result.bins.length, 1);
+    assert.equal(result.bins[0].bin, 9);
+  });
+
+  test('custom bin count is respected', () => {
+    const predicted = [0.1, 0.3, 0.5, 0.7, 0.9];
+    const actual = [0, 0, 1, 1, 1];
+    const result = computeCalibrationCurve(predicted, actual, 5);
+    for (const b of result.bins) {
+      assert.ok(Math.abs(b.binUpper - b.binLower - 0.2) < 1e-15);
+    }
+  });
+});
+
+describe('brierSkillScore()', () => {
+  test('BSS = 0 when model matches climatology', () => {
+    assert.equal(brierSkillScore(0.15, 0.15), 0);
+  });
+
+  test('BSS = 1 when model is perfect (brier = 0)', () => {
+    assert.equal(brierSkillScore(0, 0.15), 1);
+  });
+
+  test('BSS is negative when model is worse than climatology', () => {
+    const bss = brierSkillScore(0.20, 0.15);
+    assert.ok(bss < 0, `bss ${bss} should be negative`);
+    assert.ok(Math.abs(bss - (1 - 0.20 / 0.15)) < 1e-15);
+  });
+
+  test('BSS is positive when model beats climatology', () => {
+    const bss = brierSkillScore(0.10, 0.15);
+    assert.ok(bss > 0, `bss ${bss} should be positive`);
+    assert.ok(Math.abs(bss - (1 - 0.10 / 0.15)) < 1e-15);
+  });
+
+  test('returns 0 when climatology brier is zero', () => {
+    assert.equal(brierSkillScore(0.1, 0), 0);
+  });
+
+  test('known value: brier=0.05, climatology=0.20 -> BSS = 0.75', () => {
+    assert.ok(Math.abs(brierSkillScore(0.05, 0.20) - 0.75) < 1e-15);
+  });
+});
+
+describe('expectedCalibrationError()', () => {
+  test('returns 0 for empty input', () => {
+    assert.equal(expectedCalibrationError([], []), 0);
+  });
+
+  test('perfectly calibrated data has ECE = 0', () => {
+    const predicted = new Array(10).fill(0.2);
+    const actual = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert.ok(expectedCalibrationError(predicted, actual, 10) < 1e-15);
+  });
+
+  test('ECE matches computeCalibrationCurve ece', () => {
+    const predicted = [0.1, 0.4, 0.3, 0.8, 0.5, 0.9, 0.2, 0.7];
+    const actual =    [0,   0,   0,   1,   1,   1,   0,   1];
+    const ece1 = expectedCalibrationError(predicted, actual, 10);
+    const ece2 = computeCalibrationCurve(predicted, actual, 10).ece;
+    assert.equal(ece1, ece2);
+  });
+
+  test('ECE is bounded in [0, 1]', () => {
+    const predicted = [0.01, 0.99, 0.5, 0.02, 0.98];
+    const actual = [1, 0, 1, 1, 0];
+    const ece = expectedCalibrationError(predicted, actual, 10);
+    assert.ok(ece >= 0 && ece <= 1, `ece ${ece} out of range`);
+  });
+
+  test('mismatched lengths throw', () => {
+    assert.throws(() => expectedCalibrationError([0.5], [0, 1]), /same length/);
+  });
+});
+
+describe('evaluateModelHeldOut() BSS/ECE integration', () => {
+  test('held-out result includes bss, ece, and calibrationCurve', () => {
+    const x = Array.from({ length: 50 }, (_, i) => 0.5 + (i / 49) * 1.5);
+    const y = x.map((a) => (a > 1.2 ? 1 : 0));
+    const result = evaluateModelHeldOut(x, y);
+    assert.ok('bss' in result);
+    assert.ok('ece' in result);
+    assert.ok('calibrationCurve' in result);
+    assert.equal(typeof result.bss, 'number');
+    assert.equal(typeof result.ece, 'number');
+    assert.ok(Array.isArray(result.calibrationCurve));
+  });
+
+  test('bss equals brierSkillScore(brier, baselineBrier)', () => {
+    const x = Array.from({ length: 50 }, (_, i) => 0.5 + (i / 49) * 1.5);
+    const y = x.map((a) => (a > 1.2 ? 1 : 0));
+    const result = evaluateModelHeldOut(x, y);
+    const expectedBss = brierSkillScore(result.brier, result.baselineBrier);
+    assert.ok(Math.abs(result.bss - expectedBss) < 1e-15);
+  });
+});
+
+describe('evaluateMultiFeatureHeldOut() BSS/ECE integration', () => {
+  test('multi-feature held-out result includes bss, ece, and calibrationCurve', () => {
+    const X = [];
+    const y = [];
+    for (let i = 0; i < 60; i++) {
+      const phase = Math.sin((i / 59) * 6 * Math.PI);
+      X.push(multiFeatures(1.1 + 0.4 * phase, 1.0 + 0.5 * phase, 1.5 + 1.5 * Math.max(0, phase)));
+      y.push(phase > 0.3 ? 1 : 0);
+    }
+    const result = evaluateMultiFeatureHeldOut(X, y);
+    assert.ok('bss' in result);
+    assert.ok('ece' in result);
+    assert.ok('calibrationCurve' in result);
+    assert.equal(typeof result.bss, 'number');
+    assert.equal(typeof result.ece, 'number');
+    assert.ok(Array.isArray(result.calibrationCurve));
+  });
+});
+
+describe('loaoCrossValidate() BSS/ECE integration', () => {
+  test('LOAO ACWR-only results include bss, ece, and calibrationCurve', () => {
+    const makeAthlete = (name, offset) => {
+      const acwrValues = [];
+      const labels = [];
+      for (let i = 0; i < 50; i++) {
+        const acwr = offset + (i / 49) * 1.0;
+        acwrValues.push(acwr);
+        labels.push(acwr > 0.8 ? 1 : 0);
+      }
+      return { name, acwrValues, labels };
+    };
+    const athletes = [
+      makeAthlete('A', 0.3),
+      makeAthlete('B', 0.5),
+      makeAthlete('C', 0.4),
+    ];
+    const results = loaoCrossValidate(athletes);
+    for (const r of results) {
+      assert.ok('bss' in r);
+      assert.ok('ece' in r);
+      assert.ok('calibrationCurve' in r);
+      assert.equal(typeof r.bss, 'number');
+      assert.equal(typeof r.ece, 'number');
     }
   });
 });

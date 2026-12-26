@@ -9,8 +9,10 @@
  * Pure deterministic JS. Zero external dependencies.
  */
 
-import { ewma, LAMBDA_ACUTE, LAMBDA_CHRONIC } from './ewma.js';
+import { ewma, ewmaACWR, LAMBDA_ACUTE, LAMBDA_CHRONIC } from './ewma.js';
 import { banister } from './banister.js';
+import { injuryRisk, multiFeatureRisk, multiFeatures, mulberry32 } from './injury-risk.js';
+import { computeFatigueSeries, computeMonotonySeries } from './datasets.js';
 
 export const SWEET_SPOT_MIN = 0.8;
 export const SWEET_SPOT_MAX = 1.3;
@@ -334,5 +336,175 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
     valid: violations.length === 0,
     violations,
     projectedACWR,
+  };
+}
+
+/* ============================================================
+   Safe Daily Load Ceiling Prescription
+   ============================================================ */
+
+/**
+ * Compute the Safe Daily Load Ceiling (AU) for the next N days.
+ * For each future day, binary-searches the maximum daily load that keeps
+ * the model-predicted injury risk at or below a target threshold.
+ * Also computes a deterministic upper 95% bootstrap CI on the predicted
+ * risk at each ceiling load by resampling historical one-step-ahead
+ * prediction errors with a seeded PRNG.
+ *
+ * @param {number[]} historicalLoads - past daily loads (at least 28 days recommended)
+ * @param {object} [opts]
+ * @param {number} [opts.days=7] - planning horizon
+ * @param {number} [opts.targetRisk=0.20] - maximum acceptable predicted injury risk
+ * @param {string} [opts.modelType='acwr'] - 'acwr' or 'multi'
+ * @param {{b0: number, b1: number, b2: number}} [opts.coef] - ACWR-only model coefficients
+ * @param {number[]} [opts.weights] - multi-feature model weights (length 5)
+ * @param {number} [opts.floorPct=0.3] - min load as fraction of recent avg
+ * @param {number} [opts.maxCap] - absolute max daily load cap
+ * @param {number} [opts.bootstrapIterations=500] - bootstrap resamples for risk CI
+ * @param {number} [opts.bootstrapSeed=42] - PRNG seed for determinism
+ * @returns {{ceilings: object[], targetRisk: number, modelType: string, message: string}}
+ */
+export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
+  const {
+    days = 7,
+    targetRisk = 0.20,
+    modelType = 'acwr',
+    coef = { b0: -2.5, b1: 0, b2: 3.0 },
+    weights = [0, 0, 0, 0, 0],
+    floorPct = 0.3,
+    maxCap = null,
+    bootstrapIterations = 500,
+    bootstrapSeed = 42,
+  } = opts;
+
+  if (!Array.isArray(historicalLoads) || historicalLoads.length === 0) {
+    return {
+      ceilings: [],
+      targetRisk,
+      modelType,
+      message: 'No historical load data provided.',
+    };
+  }
+
+  const hLen = historicalLoads.length;
+
+  // Compute causal feature series for historical data
+  const histAcwr = ewmaACWR(historicalLoads);
+  const histFatigue = computeFatigueSeries(historicalLoads);
+  const histMonotony = computeMonotonySeries(historicalLoads);
+
+  // Base load for floor/cap
+  const chronicHist = ewma(historicalLoads, LAMBDA_CHRONIC);
+  let baseAvg = chronicHist[hLen - 1];
+  if (baseAvg < 1) {
+    const nonZero = historicalLoads.filter((l) => l > 0);
+    baseAvg = nonZero.length > 0 ? nonZero.reduce((a, b) => a + b, 0) / nonZero.length : 100;
+  }
+  const loadFloor = Math.max(baseAvg * floorPct, 1);
+  const absMax = maxCap ?? baseAvg * 2.5;
+
+  // Build a risk prediction function for a candidate extended load series.
+  // Given historical + planned loads, returns predicted risk for the LAST day.
+  const predictRiskForLoads = (extendedLoads) => {
+    const n = extendedLoads.length;
+    const acwrSeries = ewmaACWR(extendedLoads);
+    const acwr = acwrSeries[n - 1];
+    const effectiveAcwr = acwr === null ? 1.0 : acwr;
+    if (modelType === 'multi') {
+      const fatSeries = computeFatigueSeries(extendedLoads);
+      const monSeries = computeMonotonySeries(extendedLoads);
+      const features = multiFeatures(effectiveAcwr, fatSeries[n - 1], monSeries[n - 1]);
+      return multiFeatureRisk(features, weights);
+    }
+    return injuryRisk(effectiveAcwr, coef);
+  };
+
+  // Compute historical one-step-ahead prediction errors for bootstrap CI.
+  // For each historical day d >= 28, predict risk using only data up to d-1,
+  // then compare to the actual risk prediction using data up to d.
+  // The residual distribution estimates one-step-ahead prediction uncertainty.
+  const residuals = [];
+  for (let d = 28; d < hLen; d++) {
+    const prevLoads = historicalLoads.slice(0, d);
+    const currLoads = historicalLoads.slice(0, d + 1);
+    const prevRisk = predictRiskForLoads(prevLoads);
+    const currRisk = predictRiskForLoads(currLoads);
+    residuals.push(currRisk - prevRisk);
+  }
+
+  // Deterministic bootstrap: resample residuals to estimate upper CI bound
+  // on the one-step-ahead risk change, then apply to point predictions.
+  const rng = mulberry32(bootstrapSeed);
+  const bootRiskDeltas = [];
+  for (let it = 0; it < bootstrapIterations; it++) {
+    let sumDelta = 0;
+    const sampleSize = Math.min(residuals.length, 14);
+    for (let s = 0; s < sampleSize; s++) {
+      const idx = Math.floor(rng() * residuals.length);
+      sumDelta += residuals[idx];
+    }
+    bootRiskDeltas.push(sumDelta / sampleSize);
+  }
+  bootRiskDeltas.sort((a, b) => a - b);
+  const ciIdx = Math.min(bootRiskDeltas.length - 1, Math.ceil(0.95 * bootRiskDeltas.length) - 1);
+  const upperRiskDelta = bootRiskDeltas.length > 0 ? Math.max(0, bootRiskDeltas[ciIdx]) : 0;
+
+  // Binary-search the ceiling load for each future day
+  const ceilings = [];
+  const plannedLoads = [];
+
+  for (let d = 0; d < days; d++) {
+    let lo = loadFloor;
+    let hi = absMax;
+    let bestLoad = loadFloor;
+
+    for (let iter = 0; iter < 60; iter++) {
+      const mid = (lo + hi) / 2;
+      const candidateLoads = [...historicalLoads, ...plannedLoads, mid];
+      const risk = predictRiskForLoads(candidateLoads);
+      if (risk <= targetRisk) {
+        bestLoad = mid;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+
+    const ceilingLoad = Math.round(bestLoad * 10) / 10;
+    const finalCandidateLoads = [...historicalLoads, ...plannedLoads, ceilingLoad];
+    const pointRisk = predictRiskForLoads(finalCandidateLoads);
+    const upperRisk = Math.min(1, pointRisk + upperRiskDelta);
+    const projectedAcwrSeries = ewmaACWR(finalCandidateLoads);
+    const projectedAcwr = projectedAcwrSeries[projectedAcwrSeries.length - 1];
+
+    ceilings.push({
+      day: d + 1,
+      ceilingLoad,
+      predictedRisk: pointRisk,
+      predictedRiskUpper95: upperRisk,
+      projectedACWR: projectedAcwr,
+      withinTarget: pointRisk <= targetRisk,
+    });
+
+    plannedLoads.push(ceilingLoad);
+  }
+
+  const avgCeiling = ceilings.reduce((s, c) => s + c.ceilingLoad, 0) / ceilings.length;
+  const allWithin = ceilings.every((c) => c.withinTarget);
+
+  let message;
+  if (allWithin) {
+    message = `Safe Daily Load Ceiling: avg ${avgCeiling.toFixed(0)} AU/day keeps predicted risk at or below ${(targetRisk * 100).toFixed(0)}% for all ${days} days.`;
+  } else {
+    message = `Warning: even at minimum safe load, some days exceed the ${(targetRisk * 100).toFixed(0)}% risk target. Consider rest days.`;
+  }
+
+  return {
+    ceilings,
+    targetRisk,
+    modelType,
+    avgCeiling: Math.round(avgCeiling * 10) / 10,
+    allWithinTarget: allWithin,
+    message,
   };
 }

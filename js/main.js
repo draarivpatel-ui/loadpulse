@@ -14,17 +14,19 @@ import {
   baseRateBrier, bootstrapCI, loaoCrossValidate,
   buildMultiFeatureMatrix, fitMultiFeatureLogistic, predictMultiFeatureRisks,
   evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
+  computeCalibrationCurve, brierSkillScore, expectedCalibrationError,
 } from './engine/injury-risk.js';
 import {
   getAllDatasets, getDataset, SPORT_PROFILES,
   computeFatigueSeries, computeMonotonySeries,
 } from './engine/datasets.js';
 import { parseCSV, rowsToLoadSeries, csvTemplate } from './engine/csv.js';
-import { suggestTaper, validatePlan, projectACWR, evaluateCloseCall, SWEET_SPOT_MIN, SWEET_SPOT_MAX } from './engine/optimizer.js';
+import { suggestTaper, validatePlan, projectACWR, evaluateCloseCall, computeSafeDailyLoadCeiling, SWEET_SPOT_MIN, SWEET_SPOT_MAX } from './engine/optimizer.js';
+import { computeHeadToHead } from './engine/compare.js';
 import {
   renderACWRChart, renderFitnessFatigueChart, renderROCChart,
   renderCalibrationChart, renderRiskMatrix, renderRiskZoneChart,
-  renderOptimizerChart,
+  renderOptimizerChart, renderReliabilityDiagram, renderHeadToHeadChart,
 } from './charts/charts.js';
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
@@ -45,6 +47,8 @@ const state = {
   loaoResults: null,
   pooledMultiWeights: null,
   loaoMultiResults: null,
+  compareAthleteA: null,
+  compareAthleteB: null,
 };
 
 const ACWR_FIT_OPTS = { learningRate: 0.5, iterations: 3000, l2: 0.001 };
@@ -171,6 +175,8 @@ function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
   const baselineBrier = baseRateBrier(testY);
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
+  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -184,6 +190,9 @@ function evaluateHeldOut(ds, ewma, coef, thresholds = [0.1, 0.2, 0.3]) {
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    bss,
+    ece: calCurve.ece,
+    calibrationCurve: calCurve.bins,
     beatsBaseline: ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
@@ -211,6 +220,8 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, thresholds = [0.1, 0.2
   const baselineBrier = baseRateBrier(testY);
   const curve = rocCurve(predicted, testY);
   const bins = calibrationBins(predicted, testY, 10);
+  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(predicted, testY, t),
@@ -224,6 +235,9 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, thresholds = [0.1, 0.2
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
+    bss,
+    ece: calCurve.ece,
+    calibrationCurve: calCurve.bins,
     beatsBaseline: ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
@@ -305,6 +319,7 @@ function renderCurrentTab() {
     case 'fitness': renderFitnessPanel(); break;
     case 'risk': renderRiskPanel(); break;
     case 'optimizer': renderOptimizerPanel(); break;
+    case 'compare': renderHeadToHeadPanel(); break;
     case 'data': renderDataPanel(); break;
   }
 }
@@ -628,6 +643,8 @@ function renderRiskPanel() {
             <th>Model</th>
             <th>AUC (95% CI)</th>
             <th>Brier (95% CI)</th>
+            <th>BSS</th>
+            <th>ECE</th>
             <th>Baseline Brier</th>
             <th>Events</th>
           </tr>
@@ -639,11 +656,32 @@ function renderRiskPanel() {
               <td><strong>${row.model}</strong></td>
               <td>${fmtCI(row.evalObj.auc, row.evalObj.aucCI, 4)}</td>
               <td>${fmtCI(row.evalObj.brier, row.evalObj.brierCI, 4)}</td>
+              <td>${fmt(row.evalObj.bss, 4)}</td>
+              <td>${fmt(row.evalObj.ece, 4)}</td>
               <td>${fmt(row.evalObj.baselineBrier, 4)}</td>
               <td>${row.evalObj.nEvents}/${row.evalObj.nSamples}${row.evalObj.lowConfidence ? ' <span class="warning-badge low-confidence">Low Conf</span>' : ''}</td>
             </tr>`).join('')}
         </tbody>
       </table>`;
+  }
+
+  // Render publication-grade reliability diagram comparing both models
+  const reliabilityEl = $('reliability-chart');
+  if (reliabilityEl) {
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    const danger = getComputedStyle(document.documentElement).getPropertyValue('--danger').trim();
+    renderReliabilityDiagram(reliabilityEl, {
+      seriesA: {
+        bins: riskEval.calibrationCurve || [],
+        label: 'ACWR-Only',
+        color: danger,
+      },
+      seriesB: {
+        bins: multiRiskEval.calibrationCurve || [],
+        label: 'Multi-Feature',
+        color: accent,
+      },
+    });
   }
 
   // Risk by zone
@@ -675,6 +713,8 @@ function renderRiskPanel() {
   const temporalCards = [
     statCard('Temporal AUC', fmtCI(activeEval.auc, activeEval.aucCI, 4), `${activeLabel}: train 0-${activeEval.trainSize - 1}, test ${activeEval.trainSize}-${activeEval.trainSize + activeEval.testSize - 1}`, activeEval.auc > 0.8 ? 'sweet' : activeEval.auc > 0.7 ? 'caution' : 'danger'),
     statCard('Temporal Brier', fmtCI(activeEval.brier, activeEval.brierCI, 4), `baseline: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
+    statCard('Brier Skill Score', fmt(activeEval.bss, 4), 'BSS = 1 - Brier/climatology', activeEval.bss > 0 ? 'sweet' : 'danger'),
+    statCard('ECE', fmt(activeEval.ece, 4), 'Expected Calibration Error', activeEval.ece < 0.05 ? 'sweet' : activeEval.ece < 0.10 ? 'caution' : 'danger'),
     statCard('Precision @ ' + threshold.toFixed(2), fmt(pr.precision, 3), `${pr.tp} TP / ${pr.fp} FP`, pr.precision > 0.3 ? 'sweet' : 'caution'),
     statCard('Recall @ ' + threshold.toFixed(2), fmt(pr.recall, 3), `${pr.tp} TP / ${pr.fn} FN`, pr.recall > 0.3 ? 'sweet' : 'caution'),
   ];
@@ -684,6 +724,8 @@ function renderRiskPanel() {
     loaoCards = [
       statCard('LOAO AUC', fmtCI(activeLoao.auc, activeLoao.aucCI, 4), `${activeLabel}: trained on ${activeLoao.trainAthleteCount} other athletes`, activeLoao.auc > 0.8 ? 'sweet' : activeLoao.auc > 0.7 ? 'caution' : 'danger'),
       statCard('LOAO Brier', fmtCI(activeLoao.brier, activeLoao.brierCI, 4), `baseline: ${fmt(activeLoao.baselineBrier, 4)}`, activeLoao.beatsBaseline ? 'sweet' : 'danger'),
+      statCard('LOAO BSS', fmt(activeLoao.bss, 4), 'Brier Skill Score vs climatology', activeLoao.bss > 0 ? 'sweet' : 'danger'),
+      statCard('LOAO ECE', fmt(activeLoao.ece, 4), 'Expected Calibration Error', activeLoao.ece < 0.05 ? 'sweet' : activeLoao.ece < 0.10 ? 'caution' : 'danger'),
     ];
   }
 
@@ -788,6 +830,48 @@ function updateOptimizerProjection() {
     valEl.className = 'validation-box invalid visible';
     valEl.innerHTML = `<strong>${validation.violations.length} violation(s):</strong><ul>${validation.violations.map((v) => `<li>${v}</li>`).join('')}</ul>`;
   }
+
+  // Safe Daily Load Ceiling
+  const ceilingEl = $('optimizer-ceiling');
+  if (ceilingEl) {
+    const ceilingResult = computeSafeDailyLoadCeiling(loads, {
+      days: 7,
+      targetRisk: 0.20,
+      modelType: 'multi',
+      weights: state.pooledMultiWeights || [0, 0, 0, 0, 0],
+      coef: state.pooledCoef || { b0: -2.5, b1: 0, b2: 3.0 },
+    });
+
+    if (ceilingResult.ceilings.length > 0) {
+      const rows = ceilingResult.ceilings.map((c) => `
+        <tr>
+          <td>Day ${c.day}</td>
+          <td><strong>${c.ceilingLoad.toFixed(0)} AU</strong></td>
+          <td>${(c.predictedRisk * 100).toFixed(1)}%</td>
+          <td>${(c.predictedRiskUpper95 * 100).toFixed(1)}%</td>
+          <td>${fmt(c.projectedACWR)} ${zoneBadge(acwrZone(c.projectedACWR))}</td>
+        </tr>`).join('');
+
+      ceilingEl.innerHTML = `
+        <h3 class="stat-section-header">Safe Daily Load Ceiling (AU)</h3>
+        <p class="card-sub">${ceilingResult.message}</p>
+        <table class="comparison-table">
+          <thead>
+            <tr>
+              <th>Day</th>
+              <th>Ceiling Load</th>
+              <th>Predicted Risk</th>
+              <th>Upper 95% CI</th>
+              <th>Projected ACWR</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+      ceilingEl.hidden = false;
+    } else {
+      ceilingEl.hidden = true;
+    }
+  }
 }
 
 function autoSuggestTaper() {
@@ -828,6 +912,145 @@ function resetOptimizer() {
   state.optimizerLoads = Array(7).fill(Math.round(recentAvg));
   renderOptimizerPlan();
   updateOptimizerProjection();
+}
+
+/* ============================================================
+   Head-to-Head Comparison panel
+   ============================================================ */
+
+function renderHeadToHeadPanel() {
+  const containerA = $('compare-athlete-a');
+  const containerB = $('compare-athlete-b');
+  const chartEl = $('compare-chart');
+  const tableEl = $('compare-delta-table');
+  const actionEl = $('compare-priority-action');
+
+  if (!containerA || !containerB) return;
+
+  // Populate selects
+  const options = state.datasets.map((ds) =>
+    `<option value="${ds.id}">${ds.name} (${ds.sport})</option>`
+  ).join('');
+
+  if (containerA.innerHTML !== options) {
+    containerA.innerHTML = options;
+    containerB.innerHTML = options;
+  }
+
+  // Default selections
+  if (!state.compareAthleteA && state.datasets.length > 0) {
+    state.compareAthleteA = state.datasets[0].id;
+    containerA.value = state.compareAthleteA;
+  }
+  if (!state.compareAthleteB && state.datasets.length > 1) {
+    state.compareAthleteB = state.datasets[1].id;
+    containerB.value = state.compareAthleteB;
+  }
+
+  const dsA = state.datasets.find((d) => d.id === state.compareAthleteA);
+  const dsB = state.datasets.find((d) => d.id === state.compareAthleteB);
+  if (!dsA || !dsB) return;
+
+  const analysisA = state.analyses[dsA.id] || (state.analyses[dsA.id] = computeAnalysis(dsA, state.pooledCoef, state.pooledMultiWeights));
+  const analysisB = state.analyses[dsB.id] || (state.analyses[dsB.id] = computeAnalysis(dsB, state.pooledCoef, state.pooledMultiWeights));
+
+  const h2h = computeHeadToHead(
+    { name: dsA.name, sport: dsA.sport, analysis: analysisA },
+    { name: dsB.name, sport: dsB.sport, analysis: analysisB }
+  );
+
+  // Render overlaid trajectory chart
+  if (chartEl) {
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    const danger = getComputedStyle(document.documentElement).getPropertyValue('--danger').trim();
+    const lastIdxA = analysisA.loads.length - 1;
+    const lastIdxB = analysisB.loads.length - 1;
+
+    // Build risk series from fullPredicted
+    const riskA = analysisA.multiRiskEval?.fullPredicted || analysisA.riskEval?.fullPredicted || [];
+    const riskB = analysisB.multiRiskEval?.fullPredicted || analysisB.riskEval?.fullPredicted || [];
+
+    renderHeadToHeadChart(chartEl, {
+      dates: analysisA.dates,
+      athleteA: {
+        name: dsA.name,
+        acwr: analysisA.ewma,
+        risk: riskA,
+        color: accent,
+      },
+      athleteB: {
+        name: dsB.name,
+        acwr: analysisB.ewma,
+        risk: riskB,
+        color: danger,
+      },
+    });
+  }
+
+  // Render delta table
+  if (tableEl) {
+    const fmtDelta = (v, decimals = 2) => {
+      if (v === null || v === undefined || Number.isNaN(v)) return 'N/A';
+      const sign = v > 0 ? '+' : '';
+      return sign + v.toFixed(decimals);
+    };
+    const fmtPct = (v) => v !== null ? (v * 100).toFixed(1) + '%' : 'N/A';
+
+    tableEl.innerHTML = `
+      <table class="comparison-table">
+        <thead>
+          <tr>
+            <th>Metric</th>
+            <th>${h2h.a.name}</th>
+            <th>${h2h.b.name}</th>
+            <th>Delta (A - B)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>ACWR</strong></td>
+            <td>${fmt(h2h.a.acwr)} ${zoneBadge(h2h.a.zone)}</td>
+            <td>${fmt(h2h.b.acwr)} ${zoneBadge(h2h.b.zone)}</td>
+            <td>${fmtDelta(h2h.deltas.acwr)}</td>
+          </tr>
+          <tr>
+            <td><strong>Foster Monotony</strong></td>
+            <td>${fmt(h2h.a.monotony)}</td>
+            <td>${fmt(h2h.b.monotony)}</td>
+            <td>${fmtDelta(h2h.deltas.monotony)}</td>
+          </tr>
+          <tr>
+            <td><strong>Training Strain</strong></td>
+            <td>${fmt(h2h.a.strain, 0)}</td>
+            <td>${fmt(h2h.b.strain, 0)}</td>
+            <td>${fmtDelta(h2h.deltas.strain, 0)}</td>
+          </tr>
+          <tr>
+            <td><strong>Banister Readiness</strong></td>
+            <td>${fmt(h2h.a.readiness, 1)}</td>
+            <td>${fmt(h2h.b.readiness, 1)}</td>
+            <td>${fmtDelta(h2h.deltas.readiness, 1)}</td>
+          </tr>
+          <tr>
+            <td><strong>Calibrated Risk</strong></td>
+            <td>${fmtPct(h2h.a.calibratedRisk)}</td>
+            <td>${fmtPct(h2h.b.calibratedRisk)}</td>
+            <td>${fmtDelta(h2h.deltas.calibratedRisk * 100, 1)}%</td>
+          </tr>
+          <tr>
+            <td><strong>Close-Call Flag</strong></td>
+            <td>${h2h.a.closeCall ? '<span class="warning-badge close-call">Yes</span>' : 'No'}</td>
+            <td>${h2h.b.closeCall ? '<span class="warning-badge close-call">Yes</span>' : 'No'}</td>
+            <td>-</td>
+          </tr>
+        </tbody>
+      </table>`;
+  }
+
+  // Render priority action
+  if (actionEl) {
+    actionEl.innerHTML = `<div class="priority-action-box"><strong>Priority Action:</strong> ${h2h.priorityAction}</div>`;
+  }
 }
 
 /* ============================================================
@@ -917,7 +1140,7 @@ function handleCSVUpload(file) {
    ============================================================ */
 
 function populateAthleteSelects() {
-  const selects = ['acwr-athlete', 'ff-athlete', 'risk-athlete', 'opt-athlete'];
+  const selects = ['acwr-athlete', 'ff-athlete', 'risk-athlete', 'opt-athlete', 'compare-athlete-a', 'compare-athlete-b'];
   for (const id of selects) {
     const sel = $(id);
     if (!sel) continue;
@@ -953,7 +1176,7 @@ function handleExportCSV() {
   const ds = state.activeDataset;
   if (!ds) return;
   const analysis = getActiveAnalysis();
-  const report = buildReport(ds, analysis);
+  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights);
   exportCSV(report);
 }
 
@@ -961,7 +1184,7 @@ function handleExportJSON() {
   const ds = state.activeDataset;
   if (!ds) return;
   const analysis = getActiveAnalysis();
-  const report = buildReport(ds, analysis);
+  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights);
   exportJSON(report);
 }
 
@@ -1000,6 +1223,16 @@ function init() {
   for (const sid of ['acwr-athlete', 'ff-athlete', 'risk-athlete', 'opt-athlete']) {
     const sel = $(sid);
     if (sel) sel.addEventListener('change', () => setActiveDataset(sel.value));
+  }
+
+  // Compare athlete selects
+  for (const sid of ['compare-athlete-a', 'compare-athlete-b']) {
+    const sel = $(sid);
+    if (sel) sel.addEventListener('change', () => {
+      if (sid === 'compare-athlete-a') state.compareAthleteA = sel.value;
+      else state.compareAthleteB = sel.value;
+      renderHeadToHeadPanel();
+    });
   }
 
   // ACWR method select

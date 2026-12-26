@@ -190,6 +190,7 @@ const required = [
   'js/engine/datasets.js',
   'js/engine/csv.js',
   'js/engine/optimizer.js',
+  'js/engine/compare.js',
   'js/charts/charts.js',
   'js/ui/theme.js',
   'js/ui/demo.js',
