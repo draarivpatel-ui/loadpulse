@@ -295,13 +295,13 @@ describe('doc-parity: README.md matches live engine output', () => {
     assert.ok(!README.includes('predicted injury risk <= 20%'), 'README must not claim model-risk-constrained ceiling');
   });
 
-  test('cache version is loadpulse-v14', () => {
-    assert.ok(README.includes('loadpulse-v14'), 'README must reference loadpulse-v14 cache');
-    assert.ok(!README.includes('loadpulse-v13'), 'README must not reference loadpulse-v13 cache');
+  test('cache version is loadpulse-v15', () => {
+    assert.ok(README.includes('loadpulse-v15'), 'README must reference loadpulse-v15 cache');
+    assert.ok(!README.includes('loadpulse-v14'), 'README must not reference loadpulse-v14 cache');
   });
 
-  test('version header is v14', () => {
-    assert.ok(README.includes('# LoadPulse v14'), 'README title must be LoadPulse v14');
+  test('version header is v15', () => {
+    assert.ok(README.includes('# LoadPulse v15'), 'README title must be LoadPulse v15');
   });
 });
 
@@ -393,9 +393,9 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     assert.ok(!DEVPOST.includes('predicted injury risk <= 20%'), 'DEVPOST must not claim model-risk-constrained ceiling');
   });
 
-  test('cache version is loadpulse-v14', () => {
-    assert.ok(DEVPOST.includes('loadpulse-v14'), 'DEVPOST must reference loadpulse-v14 cache');
-    assert.ok(!DEVPOST.includes('loadpulse-v13'), 'DEVPOST must not reference loadpulse-v13 cache');
+  test('cache version is loadpulse-v15', () => {
+    assert.ok(DEVPOST.includes('loadpulse-v15'), 'DEVPOST must reference loadpulse-v15 cache');
+    assert.ok(!DEVPOST.includes('loadpulse-v14'), 'DEVPOST must not reference loadpulse-v14 cache');
   });
 });
 
@@ -427,7 +427,7 @@ describe('doc-parity: cross-doc consistency', () => {
   test('claimed test count in docs matches actual suite count', () => {
     // Expected count from `node --test tests/*.test.js` (npm test).
     // Update this constant AND the docs whenever tests are added or removed.
-    const EXPECTED_TEST_COUNT = 642;
+    const EXPECTED_TEST_COUNT = 654;
     const readmeMatch = README.match(/(\d+) tests, \d+ passed/);
     assert.ok(readmeMatch, 'README must claim a test count');
     assert.equal(parseInt(readmeMatch[1], 10), EXPECTED_TEST_COUNT,

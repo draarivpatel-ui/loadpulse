@@ -21,7 +21,7 @@ import {
   getAllDatasets, getDataset, SPORT_PROFILES,
   computeFatigueSeries, computeMonotonySeries,
 } from './engine/datasets.js';
-import { parseCSV, rowsToLoadSeries, csvTemplate, escapeHtml } from './engine/csv.js';
+import { parseCSV, rowsToLoadSeries, csvTemplate, escapeHtml, buildUploadDiagnostics } from './engine/csv.js';
 import { computeAblationStudy } from './engine/ablation.js';
 import { validatePlan, projectACWR, computeSafeDailyLoadCeiling, describeShortfall, TARGET_RISK } from './engine/optimizer.js';
 import { PlanSession } from './engine/plan-session.js';
@@ -1369,18 +1369,23 @@ function handleCSVUpload(file) {
   reader.onload = (e) => {
     try {
       const text = e.target.result;
-      const { rows, errors } = parseCSV(text);
+      const parseResult = parseCSV(text);
+      const { rows, errors } = parseResult;
       if (errors.length > 0 && rows.length === 0) {
         statusEl.className = 'upload-status error';
         statusEl.textContent = 'Parse errors: ' + errors.slice(0, 3).join('; ');
         return;
       }
-      const { loads, injuries, dates, unknownLabels, notice, filledGapDays, mergedSameDayCount, reordered } = rowsToLoadSeries(rows);
+      const seriesResult = rowsToLoadSeries(rows);
+      const { loads, injuries, dates, unknownLabels, notice, filledGapDays, mergedSameDayCount, reordered } = seriesResult;
       // P1-3: loads.length is now calendar days (after gap filling), so the
       // 28-day minimum counts calendar days, not just logged rows.
       if (loads.length < 28) {
+        // v15: Surface row-level causes (malformed dates, invalid loads,
+        // duplicate dates, missing columns) so the user can fix the file.
+        const diagnostics = buildUploadDiagnostics(parseResult, seriesResult, 28);
         statusEl.className = 'upload-status error';
-        statusEl.textContent = `Need at least 28 calendar days of data, got ${loads.length}.`;
+        statusEl.textContent = diagnostics.summary;
         return;
       }
       // P1-4: Keep null injury labels as null (never coerce to 0). The engine

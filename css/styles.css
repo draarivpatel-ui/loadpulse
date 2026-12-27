@@ -129,7 +129,7 @@ strong, b { font-weight: 700; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 16px;
   border-radius: 2px;
   border: 1px solid transparent;
@@ -144,7 +144,7 @@ strong, b { font-weight: 700; }
 .btn-primary:hover { background: var(--accent-hover); }
 .btn-outline { background: transparent; color: var(--text); border-color: var(--border-strong); }
 .btn-outline:hover { background: var(--bg-subtle); border-color: var(--text); }
-.btn-icon { width: 40px; padding: 0; background: transparent; color: var(--text); }
+.btn-icon { width: 44px; padding: 0; background: transparent; color: var(--text); }
 .btn-icon:hover { background: var(--bg-subtle); }
 /* WCAG 1.4.11: the icon button boundary must be perceivable in dark mode */
 [data-theme="dark"] .btn-icon { border-color: var(--border-strong); }
@@ -171,7 +171,7 @@ strong, b { font-weight: 700; }
 }
 .tab-bar::-webkit-scrollbar { display: none; }
 .tab {
-  min-height: 42px;
+  min-height: 44px;
   padding: 0 14px;
   background: none;
   border: none;
@@ -353,7 +353,7 @@ strong, b { font-weight: 700; }
 .control-label { font-size: 0.875rem; font-weight: 600; color: var(--text-secondary); }
 .select + .control-label { margin-left: 8px; }
 .select {
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 10px;
   border-radius: 2px;
   border: 1px solid var(--border-strong);
@@ -467,6 +467,7 @@ strong, b { font-weight: 700; }
 .plan-day-label { font-size: 0.8125rem; font-weight: 700; color: var(--text-muted); margin-bottom: 4px; }
 .plan-day-input {
   width: 100%;
+  min-height: 44px;
   padding: 6px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 2px;
@@ -823,9 +824,6 @@ strong, b { font-weight: 700; }
     background: linear-gradient(to right, transparent, var(--bg));
     pointer-events: none;
   }
-  .btn, .select, .tab { min-height: 44px; }
-  .btn-icon { width: 44px; }
-  .plan-day-input { min-height: 44px; }
   .chart-row { grid-template-columns: 1fr; gap: 0; }
   .panel-header { flex-direction: column; align-items: stretch; }
   .controls-row { display: grid; grid-template-columns: auto minmax(0, 1fr); }
@@ -867,6 +865,20 @@ strong, b { font-weight: 700; }
   .lanes .lane-zone { grid-area: 3 / 1 / 4 / 3; }
   .lanes .lane-num { grid-row: 3; font-size: 1.125rem; margin-left: 6px; }
   .lane-num::before { content: attr(data-label) " "; font-family: var(--font); font-size: 0.8125rem; font-weight: 400; color: var(--text-muted); }
+}
+
+/* Narrow phones (e.g. 390px): single-column board lanes so long values like
+   "200% of normal (high)" fit in 1-2 lines with zero horizontal overflow. */
+@media (max-width: 560px) {
+  .board-lanes { grid-template-columns: 1fr; }
+  .board-lanes > div { border-left: 0; padding: 10px 16px 12px; }
+  .board-lanes > div:nth-child(n + 2) { border-top: 1px solid var(--board-line); }
+  .board-lanes .board-value {
+    font-size: clamp(1.75rem, 8vw, 2.25rem);
+    overflow-wrap: break-word;
+    line-height: 1.1;
+  }
+  .board-value small { font-size: 1rem; }
 }
 
 @media (max-width: 360px) {

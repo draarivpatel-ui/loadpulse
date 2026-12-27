@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCSV, rowsToLoadSeries, toCSV, csvTemplate, escapeHtml, isISODate } from '../js/engine/csv.js';
+import { parseCSV, rowsToLoadSeries, toCSV, csvTemplate, escapeHtml, isISODate, buildUploadDiagnostics } from '../js/engine/csv.js';
 
 describe('parseCSV()', () => {
   test('parses simple CSV with header', () => {
@@ -801,5 +801,140 @@ describe('P1-3: character-by-character parsing and date handling', () => {
     assert.equal(isISODate('2026-1-5'), false);
     assert.equal(isISODate(''), false);
     assert.equal(isISODate(null), false);
+  });
+});
+
+// ============================================================
+// v15: buildUploadDiagnostics - row-level causes at the 28-day gate
+// ============================================================
+describe('buildUploadDiagnostics()', () => {
+  test('reports valid-day count and minDays for a clean short file', () => {
+    const text = 'date,load\n2026-01-01,500\n2026-01-02,600';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.equal(d.validDays, 2);
+    assert.equal(d.minDays, 28);
+    assert.equal(d.skippedRows, 0);
+    assert.equal(d.invalidDateCount, 0);
+    assert.equal(d.mergedSameDayCount, 0);
+    assert.deepEqual(d.missingColumns, []);
+    assert.ok(d.summary.includes('Need at least 28 calendar days'));
+    assert.ok(d.summary.includes('got 2'));
+  });
+
+  test('surfaces row-level parse errors with row numbers and reasons', () => {
+    const text = 'date,load\n2026-01-01,abc\n2026-01-02,-5\n2026-01-03,300';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.equal(d.skippedRows, 2);
+    assert.equal(d.skippedDetails.length, 2);
+    assert.ok(d.skippedDetails[0].includes('Row 2'));
+    assert.ok(d.skippedDetails[0].includes('abc'));
+    assert.ok(d.skippedDetails[1].includes('Row 3'));
+    assert.ok(d.summary.includes('2 rows skipped'));
+    assert.ok(d.summary.includes('Row 2'));
+  });
+
+  test('caps skippedDetails at 5 and notes the remainder', () => {
+    const lines = ['date,load'];
+    for (let i = 0; i < 8; i++) lines.push(`2026-01-0${i + 1},bad`);
+    const parseResult = parseCSV(lines.join('\n'));
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.equal(d.skippedRows, 8);
+    assert.equal(d.skippedDetails.length, 5);
+    assert.ok(d.summary.includes('and 3 more'));
+  });
+
+  test('reports malformed (non-ISO) dates via invalidDateCount', () => {
+    const text = 'date,load\n01/15/2026,500\n2026-01-02,600';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.equal(d.invalidDateCount, 1);
+    assert.ok(d.summary.includes('malformed dates'));
+    assert.ok(d.summary.includes('YYYY-MM-DD'));
+  });
+
+  test('reports duplicate dates via mergedSameDayCount', () => {
+    const text = 'date,load\n2026-01-01,300\n2026-01-01,200\n2026-01-02,500';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.equal(d.mergedSameDayCount, 1);
+    assert.ok(d.summary.includes('duplicate date'));
+  });
+
+  test('detects a missing date column', () => {
+    const text = 'load,notes\n500,hello\n600,world';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.ok(d.missingColumns.includes('date'));
+    assert.ok(d.summary.includes('Missing required column'));
+    assert.ok(d.summary.includes('date'));
+  });
+
+  test('detects missing load column when no sRPE columns present', () => {
+    const text = 'date,notes\n2026-01-01,hello\n2026-01-02,world';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.ok(d.missingColumns.some((c) => c.includes('load')));
+    assert.ok(d.summary.includes('Missing required column'));
+  });
+
+  test('does not flag missing load when sRPE columns are present', () => {
+    const text = 'date,duration_min,rpe\n2026-01-01,60,5\n2026-01-02,90,8';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.deepEqual(d.missingColumns, []);
+  });
+
+  test('valid CSV at or above 28 days produces no error components', () => {
+    const t = csvTemplate();
+    const parseResult = parseCSV(t);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.ok(d.validDays >= 28);
+    assert.equal(d.skippedRows, 0);
+    assert.equal(d.invalidDateCount, 0);
+    assert.deepEqual(d.missingColumns, []);
+    // Summary still states the requirement and the (sufficient) count
+    assert.ok(d.summary.includes('Need at least 28 calendar days'));
+  });
+
+  test('summary is plain text with no HTML tags (safe for textContent)', () => {
+    const text = 'date,load\n<script>alert(1)</script>,500\n2026-01-02,abc';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    // The summary may contain the raw string but must not contain raw HTML
+    // tags that would be parsed if sinked via innerHTML. Since main.js uses
+    // textContent, the raw string is displayed as-is (inert). We assert the
+    // summary is a plain string with no markup introduced by the function.
+    assert.equal(typeof d.summary, 'string');
+    assert.ok(!d.summary.includes('<div'));
+    assert.ok(!d.summary.includes('<span'));
+  });
+
+  test('handles null/undefined inputs gracefully', () => {
+    const d = buildUploadDiagnostics(null, null, 28);
+    assert.equal(d.validDays, 0);
+    assert.equal(d.skippedRows, 0);
+    assert.ok(d.summary.includes('got 0'));
+  });
+
+  test('combines multiple causes into one concise summary', () => {
+    const text = 'date,load\n2026-01-01,abc\n01/02/2026,300\n2026-01-03,200\n2026-01-03,100';
+    const parseResult = parseCSV(text);
+    const seriesResult = rowsToLoadSeries(parseResult.rows);
+    const d = buildUploadDiagnostics(parseResult, seriesResult, 28);
+    assert.ok(d.summary.includes('Need at least 28'));
+    assert.ok(d.summary.includes('row') && d.summary.includes('skipped'));
+    assert.ok(d.summary.includes('malformed dates') || d.summary.includes('duplicate'));
   });
 });

@@ -366,6 +366,72 @@ export function rowsToLoadSeries(rows) {
 }
 
 /**
+ * Build a concise, actionable diagnostic summary for the CSV upload 28-day
+ * gate. When a file fails the minimum-day requirement, this surfaces the
+ * row-level causes (malformed dates, invalid loads, duplicate dates, missing
+ * columns) so the user can fix the file instead of guessing.
+ *
+ * Pure deterministic JS. All output is plain text intended for textContent
+ * sinks (never innerHTML), so no escaping is needed here.
+ *
+ * @param {object} parseResult - {headers, rows, errors} from parseCSV
+ * @param {object} seriesResult - result from rowsToLoadSeries(parseResult.rows)
+ * @param {number} minDays - minimum required calendar days (default 28)
+ * @returns {{validDays: number, minDays: number, skippedRows: number,
+ *   skippedDetails: string[], invalidDateCount: number, mergedSameDayCount: number,
+ *   missingColumns: string[], summary: string}}
+ */
+export function buildUploadDiagnostics(parseResult, seriesResult, minDays = 28) {
+  const { headers = [], errors = [] } = parseResult || {};
+  const {
+    loads = [], invalidDateCount = 0, mergedSameDayCount = 0,
+  } = seriesResult || {};
+
+  const validDays = loads.length;
+  const skippedRows = errors.length;
+  const skippedDetails = errors.slice(0, 5);
+
+  // Detect missing required columns
+  const missingColumns = [];
+  const hasDate = headers.some((h) => h.toLowerCase() === 'date');
+  const hasLoad = headers.some((h) => h.toLowerCase() === 'load');
+  const hasDuration = headers.some((h) => ['duration_min', 'duration', 'duration_minutes', 'minutes'].includes(h.toLowerCase()));
+  const hasRpe = headers.some((h) => ['rpe', 'session_rpe', 'srpe'].includes(h.toLowerCase()));
+  if (!hasDate) missingColumns.push('date');
+  if (!hasLoad && !(hasDuration && hasRpe)) missingColumns.push('load (or duration_min + rpe)');
+
+  // Build concise summary parts
+  const parts = [];
+  parts.push(`Need at least ${minDays} calendar days of data, got ${validDays}.`);
+
+  if (missingColumns.length > 0) {
+    parts.push(`Missing required column(s): ${missingColumns.join(', ')}.`);
+  }
+  if (skippedRows > 0) {
+    const detailText = skippedDetails.join('; ');
+    const more = skippedRows > skippedDetails.length ? ` (and ${skippedRows - skippedDetails.length} more)` : '';
+    parts.push(`${skippedRows} ${skippedRows === 1 ? 'row' : 'rows'} skipped: ${detailText}${more}.`);
+  }
+  if (invalidDateCount > 0) {
+    parts.push(`${invalidDateCount} ${invalidDateCount === 1 ? 'row' : 'rows'} with malformed dates (use YYYY-MM-DD).`);
+  }
+  if (mergedSameDayCount > 0) {
+    parts.push(`${mergedSameDayCount} duplicate ${mergedSameDayCount === 1 ? 'date' : 'dates'} merged into single days.`);
+  }
+
+  return {
+    validDays,
+    minDays,
+    skippedRows,
+    skippedDetails,
+    invalidDateCount,
+    mergedSameDayCount,
+    missingColumns,
+    summary: parts.join(' '),
+  };
+}
+
+/**
  * Format an array of objects as a CSV string.
  * @param {object[]} rows
  * @param {string[]} [headers] - if omitted, uses keys of first row
