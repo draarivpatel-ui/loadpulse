@@ -4,7 +4,7 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v15';
+const CACHE_NAME = 'loadpulse-v16';
 const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [
@@ -29,6 +29,7 @@ const ASSETS = [
   'js/ui/export.js',
   'js/data/real-runners-summary.js',
   'js/data/multiseed-ablation.js',
+  'js/data/wilson.js',
 ];
 
 self.addEventListener('install', (event) => {

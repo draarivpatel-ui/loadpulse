@@ -31,12 +31,14 @@ import {
   renderACWRChart, renderFitnessFatigueChart, renderROCChart,
   renderCalibrationChart, renderRiskMatrix, renderRiskZoneChart,
   renderOptimizerChart, renderReliabilityDiagram, renderHeadToHeadChart,
+  renderEmpiricalInjuryRateChart, renderAUCComparisonStrip,
 } from './charts/charts.js';
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
 import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
 import { REAL_RUNNERS_SUMMARY } from './data/real-runners-summary.js';
 import { MULTISEED_ABLATION } from './data/multiseed-ablation.js';
+import { wilsonCI } from './data/wilson.js';
 import { VERSION_LABEL } from './version.js';
 
 /* ============================================================
@@ -621,6 +623,90 @@ function renderRealRunnersPanel() {
 }
 
 /* ============================================================
+   Real 74-Runner Empirical Evidence panel (Model Validation view)
+   ============================================================ */
+
+function renderEmpiricalEvidencePanel() {
+  const el = $('empirical-evidence-panel');
+  if (!el || !REAL_RUNNERS_SUMMARY) return;
+  const s = REAL_RUNNERS_SUMMARY;
+
+  // Compute Wilson 95% CIs for each ACWR band from the live precomputed data
+  const bandsWithCI = s.acwrBands.map((b) => {
+    const ci = wilsonCI(b.injuries, b.count);
+    return {
+      label: b.label,
+      count: b.count,
+      injuries: b.injuries,
+      rate: b.rate,
+      ciLow: ci.low,
+      ciHigh: ci.high,
+    };
+  });
+
+  // AUC comparison entries from the live precomputed data
+  const aucEntries = [
+    {
+      label: 'Uncoupled Ratio',
+      auc: s.uncoupledRatio.auc,
+      ciLow: s.uncoupledRatio.ci95Low,
+      ciHigh: s.uncoupledRatio.ci95High,
+      color: getComputedStyle(document.documentElement).getPropertyValue('--caution').trim(),
+    },
+    {
+      label: 'Raw Last-Week km',
+      auc: s.lastWeekKm.auc,
+      ciLow: s.lastWeekKm.ci95Low,
+      ciHigh: s.lastWeekKm.ci95High,
+      color: getComputedStyle(document.documentElement).getPropertyValue('--danger').trim(),
+    },
+  ];
+
+  const fmtPct = (v) => `${(v * 100).toFixed(2)}%`;
+  const fmtCI = (lo, hi) => `[${(lo * 100).toFixed(2)}%, ${(hi * 100).toFixed(2)}%]`;
+
+  el.innerHTML = `
+    <p class="table-note" style="margin-bottom:16px">Precomputed from 74 real competitive runners (42,798 weekly rows, 575 injuries, CC0). Zero runtime network calls. Every number below is computed live from <code>js/data/real-runners-summary.js</code>.</p>
+
+    <h3 class="stat-section-header">Empirical Injury Rate by ACWR Band (95% Wilson CI)</h3>
+    <div id="empirical-injury-chart" class="chart-container"></div>
+    <div class="comparison-table-container" style="margin-top:12px">
+      <table class="comparison-table">
+        <thead>
+          <tr><th>ACWR Band</th><th>Weeks</th><th>Injuries</th><th>Empirical Rate</th><th>95% Wilson CI</th></tr>
+        </thead>
+        <tbody>
+          ${bandsWithCI.map((b) => `
+            <tr>
+              <td><strong>${escapeHtml(b.label)}</strong></td>
+              <td>${b.count.toLocaleString('en-US')}</td>
+              <td>${b.injuries}</td>
+              <td>${fmtPct(b.rate)}</td>
+              <td>${fmtCI(b.ciLow, b.ciHigh)}</td>
+            </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>
+    <p class="table-note">The injury rate barely moves across ACWR bands and every 95% Wilson CI overlaps the others. Naive ACWR cutoffs (0.8, 1.3, 1.5) do not separate high-risk from low-risk weeks on 74 real runners.</p>
+
+    <h3 class="stat-section-header" style="margin-top:24px">AUC Comparison: Workload Ratio vs Raw Volume vs Chance</h3>
+    <div id="auc-comparison-strip" class="chart-container"></div>
+    <p class="table-note">Both the uncoupled workload ratio (AUC ${s.uncoupledRatio.auc.toFixed(3)}) and raw last-week km (AUC ${s.lastWeekKm.auc.toFixed(3)}) have 95% CIs that include or nearly include chance (0.500). Neither predicts injury meaningfully better than a coin flip on real runners.</p>
+
+    <div class="reproducibility-box">
+      <h3 class="stat-section-header" style="margin-top:0">Reproducibility Proof</h3>
+      <p><strong>Source:</strong> Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021.</p>
+      <p><strong>DOI:</strong> <code>10.34894/UWU9PV</code> &middot; <strong>License:</strong> CC0-1.0 &middot; <strong>Runners:</strong> ${s.totalAthletes} &middot; <strong>Rows:</strong> ${s.totalRows.toLocaleString('en-US')} &middot; <strong>Injuries:</strong> ${s.totalInjuries}</p>
+      <p><strong>Rebuild:</strong> <code>node scripts/build-real-runners.mjs</code></p>
+    </div>
+  `;
+
+  // Render the SVG charts after the HTML is in the DOM
+  renderEmpiricalInjuryRateChart($('empirical-injury-chart'), { bands: bandsWithCI });
+  renderAUCComparisonStrip($('auc-comparison-strip'), { entries: aucEntries, chance: 0.5 });
+}
+
+/* ============================================================
    Multi-Seed Ablation panel
    ============================================================ */
 
@@ -933,6 +1019,7 @@ function renderRiskPanel() {
       <p class="table-note">Single seed. Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111. LOAO-CV holds out one athlete entirely (train on 3, test on the unseen 4th, days 7-111). Means are averaged across all ${temporal[0].perAthlete.length} athletes. Deterministic: same inputs always produce these exact numbers.</p>`;
   }
   renderMultiseedAblation();
+  renderEmpiricalEvidencePanel();
 
   // Risk by zone
   const zoneData = { low: { count: 0, injuries: 0 }, sweet: { count: 0, injuries: 0 }, caution: { count: 0, injuries: 0 }, danger: { count: 0, injuries: 0 } };

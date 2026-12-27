@@ -208,6 +208,7 @@ const required = [
   'js/ui/export.js',
   'js/data/real-runners-summary.js',
   'js/data/multiseed-ablation.js',
+  'js/data/wilson.js',
   'README.md',
   'DEVPOST_SUBMISSION_PACK.md',
 ];

@@ -1092,3 +1092,273 @@ export function renderOptimizerChart(container, opts) {
 
   container.appendChild(svg);
 }
+
+/**
+ * Render an empirical injury-rate bar chart with Wilson 95% CI whiskers.
+ * Used for the real-runner ACWR band evidence panel.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {{label: string, count: number, injuries: number, rate: number, ciLow: number, ciHigh: number}[]} opts.bands
+ * @param {number} [opts.height=300]
+ */
+export function renderEmpiricalInjuryRateChart(container, opts) {
+  const { bands, height = 300 } = opts;
+  container.innerHTML = '';
+  if (!bands || bands.length === 0) return;
+
+  const W = 800;
+  const H = height;
+  const margin = { top: 30, right: 20, bottom: 50, left: 60 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'Empirical injury rate by ACWR band with 95% Wilson confidence intervals, 74 real runners',
+  });
+
+  // Y domain: 0 to max CI high * 1.15
+  const maxVal = Math.max(...bands.map((b) => b.ciHigh)) * 1.15;
+  const y = (v) => margin.top + ih - (v / maxVal) * ih;
+
+  // Grid + y-axis labels (as percentages)
+  for (let i = 0; i <= 4; i++) {
+    const v = (i / 4) * maxVal;
+    const yy = y(v);
+    el('line', { x1: margin.left, y1: yy, x2: W - margin.right, y2: yy, stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: margin.left - 6, y: yy + 3, 'text-anchor': 'end', 'font-size': 10, fill: cssVar('--text-muted') }, svg).textContent = (v * 100).toFixed(1) + '%';
+  }
+
+  const bandW = iw / bands.length;
+  const barW = Math.min(100, bandW * 0.5);
+
+  const bandColors = [
+    cssVar('--low'),
+    cssVar('--sweet'),
+    cssVar('--caution'),
+    cssVar('--danger'),
+  ];
+
+  bands.forEach((b, i) => {
+    const cx = margin.left + i * bandW + bandW / 2;
+    const color = bandColors[i % bandColors.length];
+
+    // Bar
+    const barH = (b.rate / maxVal) * ih;
+    const bar = el('rect', {
+      x: cx - barW / 2, y: y(b.rate), width: barW, height: Math.max(0, barH),
+      fill: color, rx: 3, opacity: 0.85,
+      'data-role': 'empirical-bar',
+      'data-band': b.label,
+      tabindex: 0,
+      role: 'img',
+      'aria-label': `ACWR band ${b.label}: injury rate ${(b.rate * 100).toFixed(2)} percent, 95% CI ${(b.ciLow * 100).toFixed(2)} to ${(b.ciHigh * 100).toFixed(2)} percent, ${b.injuries} injuries in ${b.count} weeks`,
+    }, svg);
+
+    // CI whisker: vertical line from ciLow to ciHigh
+    const whiskerTop = y(b.ciHigh);
+    const whiskerBot = y(b.ciLow);
+    el('line', {
+      x1: cx, y1: whiskerTop, x2: cx, y2: whiskerBot,
+      stroke: cssVar('--text'), 'stroke-width': 2,
+      'data-role': 'ci-whisker',
+    }, svg);
+    // CI caps (horizontal ticks at top and bottom)
+    const capW = barW * 0.3;
+    el('line', {
+      x1: cx - capW, y1: whiskerTop, x2: cx + capW, y2: whiskerTop,
+      stroke: cssVar('--text'), 'stroke-width': 2,
+      'data-role': 'ci-cap-top',
+    }, svg);
+    el('line', {
+      x1: cx - capW, y1: whiskerBot, x2: cx + capW, y2: whiskerBot,
+      stroke: cssVar('--text'), 'stroke-width': 2,
+      'data-role': 'ci-cap-bot',
+    }, svg);
+
+    // Point estimate marker (small diamond on the bar top)
+    el('circle', {
+      cx, cy: y(b.rate), r: 4,
+      fill: cssVar('--text'), stroke: cssVar('--bg-elevated'), 'stroke-width': 1.5,
+      'data-role': 'ci-point',
+    }, svg);
+
+    // Value label above the whisker
+    el('text', {
+      x: cx, y: whiskerTop - 8, 'text-anchor': 'middle',
+      'font-size': 11, 'font-weight': 700, fill: cssVar('--text'),
+    }, svg).textContent = (b.rate * 100).toFixed(2) + '%';
+
+    // CI range label below the value
+    el('text', {
+      x: cx, y: whiskerTop - 22, 'text-anchor': 'middle',
+      'font-size': 8, fill: cssVar('--text-muted'),
+    }, svg).textContent = `[${(b.ciLow * 100).toFixed(2)}-${(b.ciHigh * 100).toFixed(2)}]`;
+
+    // X-axis band label
+    el('text', {
+      x: cx, y: H - margin.bottom + 18, 'text-anchor': 'middle',
+      'font-size': 11, 'font-weight': 600, fill: cssVar('--text-secondary'),
+    }, svg).textContent = b.label;
+
+    // Count label below band label
+    el('text', {
+      x: cx, y: H - margin.bottom + 32, 'text-anchor': 'middle',
+      'font-size': 8, fill: cssVar('--text-muted'),
+    }, svg).textContent = `n=${b.count.toLocaleString('en-US')}`;
+
+    // Tooltip on hover and focus
+    const tooltipHtml = `<strong>ACWR ${escapeHtml(b.label)}</strong><br>`
+      + `Injury rate: <strong>${(b.rate * 100).toFixed(2)}%</strong><br>`
+      + `95% Wilson CI: [${(b.ciLow * 100).toFixed(2)}%, ${(b.ciHigh * 100).toFixed(2)}%]<br>`
+      + `${b.injuries} injuries / ${b.count.toLocaleString('en-US')} weeks`;
+    bar.addEventListener('mousemove', (evt) => showTooltip(evt, tooltipHtml));
+    bar.addEventListener('mouseleave', hideTooltip);
+    bar.addEventListener('focus', (evt) => {
+      const rect = bar.getBoundingClientRect();
+      showTooltip({ clientX: rect.left + rect.width / 2, clientY: rect.top }, tooltipHtml);
+    });
+    bar.addEventListener('blur', hideTooltip);
+  });
+
+  // Axis lines
+  el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  // Y-axis title
+  const yLabel = el('text', {
+    x: 14, y: margin.top + ih / 2, 'text-anchor': 'middle',
+    'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600,
+    transform: `rotate(-90 14 ${margin.top + ih / 2})`,
+  }, svg);
+  yLabel.textContent = 'Injury Rate';
+
+  container.appendChild(svg);
+}
+
+/**
+ * Render a horizontal AUC comparison strip with 95% CI bars.
+ * Shows point estimates and confidence intervals side by side against chance.
+ *
+ * @param {HTMLElement} container
+ * @param {object} opts
+ * @param {{label: string, auc: number, ciLow: number, ciHigh: number, color?: string}[]} opts.entries
+ * @param {number} [opts.chance=0.5] - chance reference line value
+ * @param {number} [opts.height=200]
+ */
+export function renderAUCComparisonStrip(container, opts) {
+  const { entries, chance = 0.5, height = 200 } = opts;
+  container.innerHTML = '';
+  if (!entries || entries.length === 0) return;
+
+  const W = 800;
+  const H = height;
+  const margin = { top: 20, right: 30, bottom: 40, left: 180 };
+  const iw = W - margin.left - margin.right;
+  const ih = H - margin.top - margin.bottom;
+
+  const svg = el('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    role: 'img',
+    'aria-label': 'AUC comparison strip with 95% confidence intervals versus chance',
+  });
+
+  // X domain: 0.4 to 0.65 (covers all AUCs and CIs with padding)
+  const xMin = 0.40;
+  const xMax = 0.65;
+  const x = (v) => margin.left + ((v - xMin) / (xMax - xMin)) * iw;
+
+  // Grid + x-axis labels
+  for (let i = 0; i <= 5; i++) {
+    const v = xMin + (i / 5) * (xMax - xMin);
+    const xx = x(v);
+    el('line', { x1: xx, y1: margin.top, x2: xx, y2: H - margin.bottom, stroke: cssVar('--chart-grid'), 'stroke-width': 1 }, svg);
+    el('text', { x: xx, y: H - margin.bottom + 16, 'text-anchor': 'middle', 'font-size': 9, fill: cssVar('--text-muted') }, svg).textContent = v.toFixed(2);
+  }
+
+  // Chance reference line
+  el('line', {
+    x1: x(chance), y1: margin.top, x2: x(chance), y2: H - margin.bottom,
+    stroke: cssVar('--text-muted'), 'stroke-width': 1.5, 'stroke-dasharray': '5 4',
+    'data-role': 'chance-line',
+  }, svg);
+  el('text', {
+    x: x(chance), y: margin.top - 6, 'text-anchor': 'middle',
+    'font-size': 9, 'font-weight': 700, fill: cssVar('--text-muted'),
+  }, svg).textContent = 'Chance 0.500';
+
+  const rowH = ih / entries.length;
+  const barH = Math.min(28, rowH * 0.5);
+
+  entries.forEach((entry, i) => {
+    const cy = margin.top + i * rowH + rowH / 2;
+    const color = entry.color || cssVar('--accent');
+
+    // Row label (left of chart)
+    el('text', {
+      x: margin.left - 8, y: cy + 3, 'text-anchor': 'end',
+      'font-size': 11, 'font-weight': 600, fill: cssVar('--text-secondary'),
+    }, svg).textContent = entry.label;
+
+    // CI bar (horizontal line from ciLow to ciHigh)
+    el('line', {
+      x1: x(entry.ciLow), y1: cy, x2: x(entry.ciHigh), y2: cy,
+      stroke: color, 'stroke-width': barH, 'stroke-linecap': 'round',
+      opacity: 0.35,
+      'data-role': 'auc-ci-bar',
+      'data-label': entry.label,
+    }, svg);
+
+    // CI caps
+    el('line', {
+      x1: x(entry.ciLow), y1: cy - barH / 2, x2: x(entry.ciLow), y2: cy + barH / 2,
+      stroke: color, 'stroke-width': 2,
+      'data-role': 'auc-ci-cap',
+    }, svg);
+    el('line', {
+      x1: x(entry.ciHigh), y1: cy - barH / 2, x2: x(entry.ciHigh), y2: cy + barH / 2,
+      stroke: color, 'stroke-width': 2,
+      'data-role': 'auc-ci-cap',
+    }, svg);
+
+    // Point estimate marker
+    const dot = el('circle', {
+      cx: x(entry.auc), cy, r: 7,
+      fill: color, stroke: cssVar('--bg-elevated'), 'stroke-width': 2,
+      'data-role': 'auc-point',
+      tabindex: 0,
+      role: 'img',
+      'aria-label': `${entry.label}: AUC ${entry.auc.toFixed(3)}, 95% CI ${entry.ciLow.toFixed(3)} to ${entry.ciHigh.toFixed(3)}`,
+    }, svg);
+
+    // Value label to the right of the CI bar
+    el('text', {
+      x: x(entry.ciHigh) + 10, y: cy + 3,
+      'font-size': 10, 'font-weight': 700, fill: cssVar('--text'),
+    }, svg).textContent = `${entry.auc.toFixed(3)} [${entry.ciLow.toFixed(3)}-${entry.ciHigh.toFixed(3)}]`;
+
+    const tooltipHtml = `<strong>${escapeHtml(entry.label)}</strong><br>`
+      + `AUC: <strong>${entry.auc.toFixed(3)}</strong><br>`
+      + `95% CI: [${entry.ciLow.toFixed(3)}, ${entry.ciHigh.toFixed(3)}]`;
+    dot.addEventListener('mousemove', (evt) => showTooltip(evt, tooltipHtml));
+    dot.addEventListener('mouseleave', hideTooltip);
+    dot.addEventListener('focus', (evt) => {
+      const rect = dot.getBoundingClientRect();
+      showTooltip({ clientX: rect.left + rect.width / 2, clientY: rect.top }, tooltipHtml);
+    });
+    dot.addEventListener('blur', hideTooltip);
+  });
+
+  // Axis line at bottom
+  el('line', { x1: margin.left, y1: H - margin.bottom, x2: W - margin.right, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);
+
+  // X-axis title
+  el('text', {
+    x: margin.left + iw / 2, y: H - 4, 'text-anchor': 'middle',
+    'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600,
+  }, svg).textContent = 'AUC';
+
+  container.appendChild(svg);
+}

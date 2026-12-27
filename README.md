@@ -1,4 +1,4 @@
-# LoadPulse v15
+# LoadPulse v16
 
 Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 
@@ -13,7 +13,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 ## Real-World Benchmark (74 Competitive Runners, CC0)
 
-LoadPulse v15 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
+LoadPulse v16 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
 
 | Metric | Value |
 |--------|-------|
@@ -23,7 +23,7 @@ LoadPulse v15 includes a precomputed benchmark from the CC0 weekly dataset at do
 | Uncoupled ratio AUC | 0.530 (95% CI: 0.509 to 0.551) |
 | Last-week km AUC | 0.536 (95% CI: 0.508 to 0.571) |
 
-The uncoupled workload ratio (last week km / mean of prior 2 weeks km) barely predicts injury (AUC 0.530), and raw last-week km is no better (AUC 0.536). Empirical injury rates across ACWR bands barely move: 1.19% (<0.8), 1.46% (0.8-1.3), 1.33% (1.3-1.5), 1.60% (>1.5). This is the honest headline: on 74 real competitive runners, the workload ratio barely predicts injury.
+The uncoupled workload ratio (last week km / mean of prior 2 weeks km) barely predicts injury (AUC 0.530), and raw last-week km is no better (AUC 0.536). Empirical injury rates across ACWR bands barely move: 1.19% (<0.8, 95% Wilson CI 1.01% to 1.42%), 1.46% (0.8-1.3, 95% Wilson CI 1.30% to 1.65%), 1.33% (1.3-1.5, 95% Wilson CI 1.00% to 1.75%), 1.60% (>1.5, 95% Wilson CI 1.33% to 1.93%). Every band's 95% Wilson CI overlaps the others, proving naive ACWR cutoffs fail on 74 real runners. This is the honest headline: on 74 real competitive runners, the workload ratio barely predicts injury.
 
 Reproduce with `node scripts/build-real-runners.mjs`. Zero runtime network calls; the summary is precomputed into `js/data/real-runners-summary.js`.
 
@@ -66,9 +66,9 @@ A 6-step guided judge demo walks through every feature, opening on the red-zone 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v15`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v16`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
-- **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, and optimizer projection chart.
+- **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, optimizer projection chart, empirical injury-rate bar chart with Wilson 95% CI whiskers, and AUC comparison strip with 95% CI bars.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
 - **Responsive.** Zero horizontal overflow at 390px (mobile) and 1280px (desktop).
 - **CSV and JSON export.** Download full analysis reports for offline review.
@@ -106,6 +106,10 @@ loadpulse-aqx/
 │   │   └── plan-session.js    # 7-day plan state + coach-edit tracking
 │   ├── charts/
 │   │   └── charts.js          # Interactive SVG chart library
+│   ├── data/
+│   │   ├── real-runners-summary.js  # Precomputed 74-runner CC0 benchmark
+│   │   ├── multiseed-ablation.js    # 50-seed ablation stability study
+│   │   └── wilson.js                # Wilson score interval for binomial CIs
 │   └── ui/
 │       ├── theme.js           # Light/dark toggle
 │       ├── demo.js            # 6-step guided demo
@@ -122,7 +126,8 @@ loadpulse-aqx/
 │   ├── triage.test.js
 │   ├── plan-session.test.js
 │   ├── accessibility.test.js   # Single h1, SW lifecycle, WCAG 1.4.11 border contrast
-│   └── doc-parity.test.js      # README/DEVPOST numbers match live engine output
+│   ├── doc-parity.test.js      # README/DEVPOST numbers match live engine output
+│   └── empirical-evidence.test.js # Wilson CI, SVG accessibility, zero engine diff
 └── scripts/
     ├── check.js               # Syntax + zero-external-URL + .nojekyll check
     ├── build-real-runners.mjs # Rebuilds the CC0 real-runner benchmark summary
@@ -149,11 +154,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 654 deterministic unit tests (node --test)
+npm test        # Run 706 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 654 tests, 654 passed, 0 failed.**
+**Verified test count: 706 tests, 706 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -267,7 +272,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 654 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 706 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

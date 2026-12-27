@@ -84,7 +84,7 @@ LoadPulse is a static web app that runs entirely in the browser with zero backen
 
 ### Real-World Benchmark and Why the Ceiling Is Rule-Based
 
-LoadPulse includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (74 competitive runners, 42,798 weekly rows, 575 injuries). The uncoupled workload ratio barely predicts injury (AUC **0.530**, 95% CI 0.509 to 0.551), and raw last-week km is no better (AUC **0.536**, 95% CI 0.508 to 0.571). Because of this negative real-world result, LoadPulse deliberately **decouples its rule-based personal-cap daily ceiling and Auto-Suggest 7-day taper from experimental model probabilities**. The ceiling is driven entirely by transparent load rules (ACWR planning band, personal cap = 95th percentile excluding the last 14 days, pre-spike median, 35% ramp limit). Modeled injury risk is displayed separately, labeled "experimental, not used for the cap," and never constrains the ceiling unless the model passes automatic gating (pooled temporal BSS > 0 and temporal AUC 95% CI lower bound > 0.5), which the current benchmark does not. We will not prescribe training loads from a model that cannot beat raw kilometers on 74 real runners.
+LoadPulse includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (74 competitive runners, 42,798 weekly rows, 575 injuries). The uncoupled workload ratio barely predicts injury (AUC **0.530**, 95% CI 0.509 to 0.551), and raw last-week km is no better (AUC **0.536**, 95% CI 0.508 to 0.571). Empirical injury rates across ACWR bands barely move and every band's 95% Wilson CI overlaps the others: 1.19% (<0.8, CI 1.01% to 1.42%), 1.46% (0.8-1.3, CI 1.30% to 1.65%), 1.33% (1.3-1.5, CI 1.00% to 1.75%), 1.60% (>1.5, CI 1.33% to 1.93%). The Model Validation view renders an interactive SVG bar chart with Wilson CI whiskers and an AUC comparison strip, making the negative result visible in 3 seconds. Because of this negative real-world result, LoadPulse deliberately **decouples its rule-based personal-cap daily ceiling and Auto-Suggest 7-day taper from experimental model probabilities**. The ceiling is driven entirely by transparent load rules (ACWR planning band, personal cap = 95th percentile excluding the last 14 days, pre-spike median, 35% ramp limit). Modeled injury risk is displayed separately, labeled "experimental, not used for the cap," and never constrains the ceiling unless the model passes automatic gating (pooled temporal BSS > 0 and temporal AUC 95% CI lower bound > 0.5), which the current benchmark does not. We will not prescribe training loads from a model that cannot beat raw kilometers on 74 real runners.
 
 ### 5. Head-to-Head Athlete Comparison
 
@@ -106,8 +106,8 @@ A 6-step interactive walkthrough covers: (1) who needs action first, read from t
 | Frontend | Vanilla JS (ES modules) | Zero frameworks, zero build step |
 | Charts | Hand-rolled SVG | Interactive tooltips, responsive viewBox |
 | Styling | CSS custom properties | Light/dark theme, system preference detection |
-| Offline | Service worker (cache-first) | Cache `loadpulse-v15`, 18 cached entries (17 files plus navigation root); cleanup scoped to loadpulse- prefix |
-| Tests | node:test (built-in) | 654 deterministic unit tests |
+| Offline | Service worker (cache-first) | Cache `loadpulse-v16`, 19 cached entries (18 files plus navigation root); cleanup scoped to loadpulse- prefix |
+| Tests | node:test (built-in) | 706 deterministic unit tests |
 | Checks | Custom Node script | Syntax, zero external URLs, .nojekyll |
 | Hosting | GitHub Pages / static | .nojekyll for zero-config deployment |
 
@@ -123,7 +123,7 @@ All computation is pure deterministic JavaScript. The synthetic data generator u
 
 ## Testing
 
-**Verified test count: 654 tests, 654 passed, 0 failed, 0 skipped.**
+**Verified test count: 706 tests, 706 passed, 0 failed, 0 skipped.**
 
 ```bash
 npm test        # node --test tests/*.test.js
@@ -144,14 +144,15 @@ npm run check   # syntax + zero external URLs + .nojekyll
 | compare.js | 18 | Head-to-head metric deltas (ACWR, monotony, strain, readiness percentile, calibrated risk), priority action sentence generation, identical and tied selection guards, null calibratedRisk N/A formatting, mismatched season length handling (28d vs 112d), zone classification, close-call flags, determinism, red-zone priority detection |
 | triage.js | 13 | 7-day risk compounding, training-prevalence baseline, roster ranking, lead numbers matching the engine exactly, reactivity to roster changes, zone-specific action wording, ceiling round-down, load flag vs risk model disagreement, short-log N/A handling |
 | plan-session.js | 11 | Rest advice across redraws, sub-floor restarts, ceiling search cap, Tournament Week and Hard Week logs with no load on target (board, planner and export warnings), Day-1 plan never above the board figure, optimized taper after merely rendering the planner, coach-edit tracking and reset, preset tapers meeting the load rules and ending in the sweet spot, non-monotone gaps below a ceiling |
-| accessibility.test.js | 15 | Single `<h1>` on page (P1-1), service worker `loadpulse-v15` cache with `skipWaiting`/`clients.claim` chained inside `waitUntil` (P1-2/3), scoped `cache.match` with `ignoreSearch` (P2-1), awaited `cache.put` (P1-4), navigation-only offline fallback, WCAG 1.4.11 border contrast >= 3.0:1 in both themes (P1-5), WCAG AA text contrast preserved |
-| doc-parity.test.js | 29 | README and DEVPOST per-athlete AUC tables match live engine output to 4 decimals, ablation table means match live computation, all prose taper/ceiling/floor/ACWR claims (baseball, track, guard) match live engine output, 74-runner benchmark claims match precomputed summary, rule-based ceiling honesty language present, cache version v15 verified, zero stale fabricated numbers remain (expanded blocklist), elevator pitch char count header matches actual pitch length, claimed test count matches actual suite count, cross-doc cache version and guard ACWR consistency |
+| accessibility.test.js | 15 | Single `<h1>` on page (P1-1), service worker `loadpulse-v16` cache with `skipWaiting`/`clients.claim` chained inside `waitUntil` (P1-2/3), scoped `cache.match` with `ignoreSearch` (P2-1), awaited `cache.put` (P1-4), navigation-only offline fallback, WCAG 1.4.11 border contrast >= 3.0:1 in both themes (P1-5), WCAG AA text contrast preserved |
+| doc-parity.test.js | 31 | README and DEVPOST per-athlete AUC tables match live engine output to 4 decimals, ablation table means match live computation, all prose taper/ceiling/floor/ACWR claims (baseball, track, guard) match live engine output, 74-runner benchmark claims match precomputed summary, Wilson 95% CI values for all 4 ACWR bands verified, rule-based ceiling honesty language present, cache version v16 verified, zero stale fabricated numbers remain (expanded blocklist), elevator pitch char count header matches actual pitch length, claimed test count matches actual suite count, cross-doc cache version and guard ACWR consistency |
+| empirical-evidence.test.js | 50 | Wilson 95% CI exact values for all 4 real-runner ACWR bands, edge cases (zero rows, zero injuries, all injuries, small samples, custom z-scores), consistency with real-runners-summary.js, SVG chart accessibility attributes (role=img, aria-label, tabindex, data-role), integration wiring (main.js imports, index.html container), zero engine diff verification, zero em/en dashes in new code |
 
 ---
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 654 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 706 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
 
 ---
 

@@ -18,6 +18,7 @@ import {
   formatCeiling, TARGET_RISK, CEILING_SEARCH_MULTIPLIER,
 } from '../js/engine/optimizer.js';
 import { REAL_RUNNERS_SUMMARY } from '../js/data/real-runners-summary.js';
+import { wilsonCI } from '../js/data/wilson.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const README = readFileSync(join(ROOT, 'README.md'), 'utf8');
@@ -295,13 +296,23 @@ describe('doc-parity: README.md matches live engine output', () => {
     assert.ok(!README.includes('predicted injury risk <= 20%'), 'README must not claim model-risk-constrained ceiling');
   });
 
-  test('cache version is loadpulse-v15', () => {
-    assert.ok(README.includes('loadpulse-v15'), 'README must reference loadpulse-v15 cache');
-    assert.ok(!README.includes('loadpulse-v14'), 'README must not reference loadpulse-v14 cache');
+  test('Wilson 95% CI values for all 4 ACWR bands appear in README', () => {
+    for (const band of REAL_RUNNERS_SUMMARY.acwrBands) {
+      const ci = wilsonCI(band.injuries, band.count);
+      const lowPct = (ci.low * 100).toFixed(2);
+      const highPct = (ci.high * 100).toFixed(2);
+      assert.ok(README.includes(lowPct), `README missing Wilson CI low ${lowPct}% for band ${band.label}`);
+      assert.ok(README.includes(highPct), `README missing Wilson CI high ${highPct}% for band ${band.label}`);
+    }
   });
 
-  test('version header is v15', () => {
-    assert.ok(README.includes('# LoadPulse v15'), 'README title must be LoadPulse v15');
+  test('cache version is loadpulse-v16', () => {
+    assert.ok(README.includes('loadpulse-v16'), 'README must reference loadpulse-v16 cache');
+    assert.ok(!README.includes('loadpulse-v15'), 'README must not reference loadpulse-v15 cache');
+  });
+
+  test('version header is v16', () => {
+    assert.ok(README.includes('# LoadPulse v16'), 'README title must be LoadPulse v16');
   });
 });
 
@@ -393,9 +404,19 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     assert.ok(!DEVPOST.includes('predicted injury risk <= 20%'), 'DEVPOST must not claim model-risk-constrained ceiling');
   });
 
-  test('cache version is loadpulse-v15', () => {
-    assert.ok(DEVPOST.includes('loadpulse-v15'), 'DEVPOST must reference loadpulse-v15 cache');
-    assert.ok(!DEVPOST.includes('loadpulse-v14'), 'DEVPOST must not reference loadpulse-v14 cache');
+  test('Wilson 95% CI values for all 4 ACWR bands appear in DEVPOST', () => {
+    for (const band of REAL_RUNNERS_SUMMARY.acwrBands) {
+      const ci = wilsonCI(band.injuries, band.count);
+      const lowPct = (ci.low * 100).toFixed(2);
+      const highPct = (ci.high * 100).toFixed(2);
+      assert.ok(DEVPOST.includes(lowPct), `DEVPOST missing Wilson CI low ${lowPct}% for band ${band.label}`);
+      assert.ok(DEVPOST.includes(highPct), `DEVPOST missing Wilson CI high ${highPct}% for band ${band.label}`);
+    }
+  });
+
+  test('cache version is loadpulse-v16', () => {
+    assert.ok(DEVPOST.includes('loadpulse-v16'), 'DEVPOST must reference loadpulse-v16 cache');
+    assert.ok(!DEVPOST.includes('loadpulse-v15'), 'DEVPOST must not reference loadpulse-v15 cache');
   });
 });
 
@@ -427,7 +448,7 @@ describe('doc-parity: cross-doc consistency', () => {
   test('claimed test count in docs matches actual suite count', () => {
     // Expected count from `node --test tests/*.test.js` (npm test).
     // Update this constant AND the docs whenever tests are added or removed.
-    const EXPECTED_TEST_COUNT = 654;
+    const EXPECTED_TEST_COUNT = 706;
     const readmeMatch = README.match(/(\d+) tests, \d+ passed/);
     assert.ok(readmeMatch, 'README must claim a test count');
     assert.equal(parseInt(readmeMatch[1], 10), EXPECTED_TEST_COUNT,
