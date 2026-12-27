@@ -306,13 +306,13 @@ describe('doc-parity: README.md matches live engine output', () => {
     }
   });
 
-  test('cache version is loadpulse-v19', () => {
-    assert.ok(README.includes('loadpulse-v19'), 'README must reference loadpulse-v19 cache');
-    assert.ok(!README.includes('loadpulse-v18'), 'README must not reference loadpulse-v18 cache');
+  test('cache version is loadpulse-v20', () => {
+    assert.ok(README.includes('loadpulse-v20'), 'README must reference loadpulse-v20 cache');
+    assert.ok(!README.includes('loadpulse-v19'), 'README must not reference loadpulse-v19 cache');
   });
 
-  test('version header is v19', () => {
-    assert.ok(README.includes('# LoadPulse v19'), 'README title must be LoadPulse v19');
+  test('version header is v20', () => {
+    assert.ok(README.includes('# LoadPulse v20'), 'README title must be LoadPulse v20');
   });
 });
 
@@ -414,9 +414,17 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     }
   });
 
-  test('cache version is loadpulse-v19', () => {
-    assert.ok(DEVPOST.includes('loadpulse-v19'), 'DEVPOST must reference loadpulse-v19 cache');
-    assert.ok(!DEVPOST.includes('loadpulse-v18'), 'DEVPOST must not reference loadpulse-v18 cache');
+  test('cache version is loadpulse-v20', () => {
+    assert.ok(DEVPOST.includes('loadpulse-v20'), 'DEVPOST must reference loadpulse-v20 cache');
+    assert.ok(!DEVPOST.includes('loadpulse-v19'), 'DEVPOST must not reference loadpulse-v19 cache');
+  });
+
+  test('tagline header char count matches actual tagline length', () => {
+    const match = DEVPOST.match(/## Short Tagline \((\d+) chars\)\n\n([^\n]+)/);
+    assert.ok(match, 'Could not find short tagline section');
+    const claimedLen = parseInt(match[1], 10);
+    const actualLen = match[2].length;
+    assert.equal(claimedLen, actualLen, `Header claims ${claimedLen} chars but tagline is ${actualLen} chars`);
   });
 });
 
@@ -448,7 +456,7 @@ describe('doc-parity: cross-doc consistency', () => {
   test('claimed test count in docs matches actual suite count', () => {
     // Expected count from `node --test tests/*.test.js` (npm test).
     // Update this constant AND the docs whenever tests are added or removed.
-    const EXPECTED_TEST_COUNT = 994;
+    const EXPECTED_TEST_COUNT = 1020;
     const readmeMatch = README.match(/(\d+) tests, \d+ passed/);
     assert.ok(readmeMatch, 'README must claim a test count');
     assert.equal(parseInt(readmeMatch[1], 10), EXPECTED_TEST_COUNT,

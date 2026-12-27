@@ -99,6 +99,14 @@ function zoneBadge(zone) {
   return `<span class="zone-badge ${zone}">${ZONE_LABELS[zone] || zone}</span>`;
 }
 
+function violationBadge(validation) {
+  const count = validation.violations.length;
+  if (count === 0) {
+    return '<span class="violation-badge valid">0 load-rule violations</span>';
+  }
+  return `<span class="violation-badge invalid">${count} load-rule violation${count === 1 ? '' : 's'}</span>`;
+}
+
 function statCard(label, value, detail = '', valueClass = '') {
   return `<div class="stat-card">
     <div class="stat-label">${label}</div>
@@ -1383,6 +1391,9 @@ function updateOptimizerProjection() {
 
   const projected = projectACWR(loads, state.plan.loads);
 
+  // Compute validation first so the status strip can surface the violation count
+  const validation = validatePlan(loads, state.plan.loads, { limits: riskLimits() });
+
   // Update per-day ACWR labels
   for (let i = 0; i < 7; i++) {
     const el = $(`plan-acwr-${i}`);
@@ -1396,12 +1407,12 @@ function updateOptimizerProjection() {
   const currentACWR = ewma[ewma.length - 1];
   const finalACWR = projected[projected.length - 1];
   if (state.plan.suggestion) {
-    renderTaperAdvice(state.plan.suggestion);
+    renderTaperAdvice(state.plan.suggestion, validation);
   } else {
     const statusEl = $('optimizer-status');
     const curZone = acwrZone(currentACWR);
     statusEl.className = `optimizer-status ${curZone}`;
-    statusEl.innerHTML = `Current ACWR: <strong>${fmt(currentACWR)}</strong> ${zoneBadge(curZone)} &rarr; Projected Day 7 ACWR: <strong>${fmt(finalACWR)}</strong> ${zoneBadge(acwrZone(finalACWR))}`;
+    statusEl.innerHTML = `Current ACWR: <strong>${fmt(currentACWR)}</strong> ${zoneBadge(curZone)} &rarr; Projected Day 7 ACWR: <strong>${fmt(finalACWR)}</strong> ${zoneBadge(acwrZone(finalACWR))} ${violationBadge(validation)}`;
   }
 
   // Chart
@@ -1413,8 +1424,7 @@ function updateOptimizerProjection() {
     projected,
   });
 
-  // Validation
-  const validation = validatePlan(loads, state.plan.loads, { limits: riskLimits() });
+  // Validation box (validation already computed above)
   const valEl = $('optimizer-validation');
   if (validation.valid) {
     valEl.className = 'validation-box valid visible';
@@ -1493,11 +1503,11 @@ function autoSuggestTaper() {
   if (result.shortfalls.length) window.scrollTo(0, 0);
 }
 
-function renderTaperAdvice(result) {
+function renderTaperAdvice(result, validation) {
   const closeCallInfo = result.closeCallDetail;
   const statusEl = $('optimizer-status');
   statusEl.className = `optimizer-status ${acwrZone(result.currentACWR)}`;
-  let html = `${result.message}<br>Projected Day 7 ACWR: <strong>${fmt(result.finalACWR)}</strong> ${zoneBadge(acwrZone(result.finalACWR))} &middot; Fitness preserved: <strong>${result.fitnessPreserved ? 'Yes' : 'No'}</strong> (${fmt(result.currentFitness, 0)} &rarr; ${fmt(result.projectedFitness, 0)})`;
+  let html = `${result.message}<br>Projected Day 7 ACWR: <strong>${fmt(result.finalACWR)}</strong> ${zoneBadge(acwrZone(result.finalACWR))} &middot; Fitness preserved: <strong>${result.fitnessPreserved ? 'Yes' : 'No'}</strong> (${fmt(result.currentFitness, 0)} &rarr; ${fmt(result.projectedFitness, 0)}) ${violationBadge(validation)}`;
   for (const s of result.shortfalls) {
     const advice = s.recoveryLoad === 0 ? 'full rest' : `recovery only (${s.recoveryLoad} AU)`;
     html += `<br>Day ${s.day} is ${advice}: ${describeShortfall(s)}`;

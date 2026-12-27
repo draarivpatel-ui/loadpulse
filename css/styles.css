@@ -511,7 +511,7 @@ strong, b { font-weight: 700; }
 .optimizer-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
 
 .validation-box {
-  margin-top: 16px;
+  margin: 0 0 16px 0;
   padding: 12px 16px;
   border-radius: 2px;
   font-size: 0.875rem;
@@ -521,6 +521,26 @@ strong, b { font-weight: 700; }
 .validation-box.valid { background: var(--sweet-subtle); border: 1px solid var(--sweet); color: var(--sweet); }
 .validation-box.invalid { background: var(--danger-subtle); border: 1px solid var(--danger); color: var(--danger); }
 .validation-box ul { margin: 8px 0 0 20px; }
+
+.violation-badge {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 2px;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+  margin-left: 8px;
+}
+.violation-badge.valid {
+  background: var(--sweet-subtle);
+  color: var(--sweet);
+  border: 1px solid var(--sweet);
+}
+.violation-badge.invalid {
+  background: var(--danger-subtle);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
 
 /* ---------- v18: Pre-Race Taper & Readiness Simulator ---------- */
 .taper-strategy-tabs {
