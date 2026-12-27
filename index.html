@@ -267,6 +267,28 @@
         <div id="optimizer-validation" class="validation-box"></div>
         <div id="optimizer-ceiling" class="ceiling-box" hidden></div>
       </div>
+
+      <!-- ===== v18: 14-Day Pre-Race Taper & Readiness Simulator ===== -->
+      <div class="card" id="taper-sim-card">
+        <h2>Pre-Race Taper &amp; Readiness Simulator</h2>
+        <div class="controls-row">
+          <label class="control-label" for="taper-horizon">Race Horizon</label>
+          <select id="taper-horizon" class="select">
+            <option value="7">7 days out</option>
+            <option value="10">10 days out</option>
+            <option value="14" selected>14 days out</option>
+          </select>
+        </div>
+        <div id="taper-strategy-tabs" class="taper-strategy-tabs" role="tablist" aria-label="Taper strategies">
+          <button class="btn btn-outline taper-strategy-btn active" role="tab" aria-selected="true" data-strategy="keep" type="button">Keep Current Load</button>
+          <button class="btn btn-outline taper-strategy-btn" role="tab" aria-selected="false" data-strategy="exponential" type="button">Exponential Taper -40%</button>
+          <button class="btn btn-outline taper-strategy-btn" role="tab" aria-selected="false" data-strategy="step" type="button">Step Taper -35%</button>
+        </div>
+        <div id="taper-chart" class="chart-container chart-tall"></div>
+        <div id="taper-verdict" class="taper-verdict" aria-live="polite"></div>
+        <div id="taper-comparison" class="comparison-table-container"></div>
+        <p class="table-note" id="taper-disclosure"></p>
+      </div>
     </section>
 
     <!-- ===== COMPARE ATHLETES ===== -->

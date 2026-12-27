@@ -522,6 +522,57 @@ strong, b { font-weight: 700; }
 .validation-box.invalid { background: var(--danger-subtle); border: 1px solid var(--danger); color: var(--danger); }
 .validation-box ul { margin: 8px 0 0 20px; }
 
+/* ---------- v18: Pre-Race Taper & Readiness Simulator ---------- */
+.taper-strategy-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.taper-strategy-btn {
+  min-height: 44px;
+  flex: 1 1 auto;
+  min-width: 140px;
+}
+.taper-strategy-btn.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+.taper-verdict {
+  padding: 16px;
+  border-radius: 2px;
+  margin-bottom: 20px;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+.taper-verdict:empty { display: none; }
+.taper-verdict.sweet { background: var(--sweet-subtle); border-color: var(--sweet); color: var(--sweet); }
+.taper-verdict.caution { background: var(--caution-subtle); border-color: var(--caution); color: var(--caution); }
+.taper-verdict.danger { background: var(--danger-subtle); border-color: var(--danger); color: var(--danger); }
+.taper-verdict.low { background: var(--low-subtle); border-color: var(--low); color: var(--low); }
+.taper-verdict.unknown { background: var(--bg-subtle); border-color: var(--border); color: var(--text-muted); }
+.taper-verdict .taper-verdict-label {
+  display: block;
+  font-family: var(--font-data);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+  margin-bottom: 4px;
+}
+.taper-verdict .taper-verdict-detail {
+  display: block;
+  font-weight: 400;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.taper-row-active td {
+  background: var(--accent-subtle);
+  font-weight: 600;
+}
+
 /* ---------- Upload / Export ---------- */
 .upload-zone {
   display: flex;
@@ -878,7 +929,10 @@ strong, b { font-weight: 700; }
   .select + .control-label { margin-left: 0; }
   .stat-grid { grid-template-columns: 1fr 1fr; }
   /* Wide charts scroll sideways so axis labels stay readable */
-  .chart-tall svg, #coupling-chart svg, #risk-zone-chart svg { width: 680px; }
+  .chart-tall svg, #coupling-chart svg, #risk-zone-chart svg, #taper-chart svg { width: 680px; }
+  /* Taper strategy buttons stack full-width on narrow screens */
+  .taper-strategy-tabs { flex-direction: column; }
+  .taper-strategy-btn { width: 100%; min-width: 0; }
 
   .board { margin: -16px -16px 24px; }
   .board-strip { padding: 5px 16px; }

@@ -1,5 +1,5 @@
 /**
- * Ink-Friendly Coach Sideline Clearance Sheet (v17)
+ * Ink-Friendly Coach Sideline Clearance Sheet (v17+)
  *
  * Builds a pure view model for the 1-page `@media print` sheet: the
  * athlete's EWMA ACWR, Banister fitness-fatigue readiness, the rule-based
@@ -33,7 +33,7 @@ function fmtPct2(v) {
  * @param {string} input.athleteName
  * @param {string} input.sport
  * @param {string|null} input.asOf - last logged date (YYYY-MM-DD)
- * @param {string} input.versionLabel - e.g. 'v17'
+ * @param {string} input.versionLabel - e.g. 'v18'
  * @param {number|null} input.acwr - current EWMA ACWR
  * @param {string} input.acwrZoneLabel - e.g. 'Caution'
  * @param {number|null} input.fitness - Banister fitness (tau = 42d)

@@ -42,7 +42,7 @@ function liveInput() {
     athleteName: ds.name,
     sport: ds.sport,
     asOf: ds.dates[lastIdx],
-    versionLabel: 'v17',
+    versionLabel: 'v18',
     acwr: ewma[lastIdx],
     acwrZoneLabel: ZONE_LABELS[acwrZone(ewma[lastIdx])],
     fitness: ban.fitness[lastIdx],
@@ -66,7 +66,7 @@ describe('print-sheet: model structure and live values', () => {
     assert.ok(model.athleteLine.includes(ds.name));
     assert.ok(model.athleteLine.includes(ds.sport));
     assert.ok(model.asOfLine.includes(ds.dates[lastIdx]));
-    assert.ok(model.versionLine.includes('v17'));
+    assert.ok(model.versionLine.includes('v18'));
   });
 
   test('readiness rows carry the live EWMA ACWR and Banister values', () => {
@@ -149,7 +149,7 @@ describe('print-sheet: honest disclosures and disclaimer', () => {
       athleteName: 'Test Athlete',
       sport: 'Test',
       asOf: null,
-      versionLabel: 'v17',
+      versionLabel: 'v18',
       acwr: null,
       acwrZoneLabel: 'No reading',
       fitness: null,
@@ -180,7 +180,7 @@ describe('print-sheet: wiring and safety statics', () => {
     assert.ok(INDEX_HTML.includes('id="share-status"'));
   });
 
-  test('main.js imports the v17 modules and renders with textContent', () => {
+  test('main.js imports the share/print modules and renders with textContent', () => {
     assert.ok(MAIN_JS.includes("from './ui/share-link.js'"));
     assert.ok(MAIN_JS.includes("from './ui/print-sheet.js'"));
     const start = MAIN_JS.indexOf('function renderPrintSheet');
@@ -199,7 +199,7 @@ describe('print-sheet: wiring and safety statics', () => {
     assert.ok(printBlock[0].includes('body > *:not(.print-sheet)'));
   });
 
-  test('new v17 files contain no em dash or en dash', () => {
+  test('share/print files contain no em dash or en dash', () => {
     for (const f of ['js/ui/share-link.js', 'js/ui/print-sheet.js', 'tests/share-link.test.js', 'tests/print-sheet.test.js']) {
       const content = readFileSync(join(ROOT, f), 'utf8');
       assert.ok(!content.includes('\u2014'), `${f} must not contain em dash`);
@@ -207,7 +207,7 @@ describe('print-sheet: wiring and safety statics', () => {
     }
   });
 
-  test('new v17 modules use no unseeded Math.random', () => {
+  test('share/print modules use no unseeded Math.random', () => {
     for (const f of ['js/ui/share-link.js', 'js/ui/print-sheet.js']) {
       const content = readFileSync(join(ROOT, f), 'utf8');
       assert.ok(!content.includes('Math.random'), `${f} must not use Math.random`);

@@ -28,11 +28,16 @@ import { PlanSession } from './engine/plan-session.js';
 import { computeHeadToHead } from './engine/compare.js';
 import { computeTriage, formatVerdict, formatCeiling, ZONE_LABELS } from './engine/triage.js';
 import {
+  TAPER_HORIZONS, DEFAULT_HORIZON, TAPER_STRATEGIES, TAPER_STRATEGY_IDS,
+  computeTaperProjection, computeAllStrategies, TAPER_DISCLOSURE,
+} from './taper.js';
+import {
   renderACWRChart, renderFitnessFatigueChart, renderROCChart,
   renderCalibrationChart, renderRiskMatrix, renderRiskZoneChart,
   renderOptimizerChart, renderReliabilityDiagram, renderHeadToHeadChart,
   renderEmpiricalInjuryRateChart, renderAUCComparisonStrip,
 } from './charts/charts.js';
+import { renderTaperChart } from './charts/taper-chart.js';
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
 import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
@@ -64,6 +69,8 @@ const state = {
   ablationResults: null,
   compareAthleteA: null,
   compareAthleteB: null,
+  taperHorizon: DEFAULT_HORIZON,
+  taperStrategy: 'keep',
 };
 
 const WARMUP_DAYS = 7;
@@ -1094,6 +1101,111 @@ function renderOptimizerPanel() {
 
   renderOptimizerPlan();
   updateOptimizerProjection();
+  renderTaperSimulator();
+}
+
+/* ============================================================
+   v18: Pre-Race Taper & Readiness Simulator
+   ============================================================ */
+
+function renderTaperSimulator() {
+  const ds = state.activeDataset;
+  if (!ds) return;
+
+  const analysis = getActiveAnalysis();
+  if (!analysis) return;
+
+  const horizon = state.taperHorizon;
+  const strategyId = state.taperStrategy;
+  const { loads, ewma } = analysis;
+
+  // Compute all three strategies for side-by-side comparison
+  const allProjections = computeAllStrategies(loads, horizon, {
+    riskCoef: state.pooledCoef || {},
+  });
+  const activeProjection = allProjections[strategyId];
+
+  // Update strategy tab active states
+  document.querySelectorAll('.taper-strategy-btn').forEach((btn) => {
+    const active = btn.getAttribute('data-strategy') === strategyId;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  // Render the SVG chart (safe DOM)
+  const chartEl = $('taper-chart');
+  if (chartEl) {
+    renderTaperChart(chartEl, {
+      projection: activeProjection,
+      historicalAcwr: ewma,
+      height: 340,
+    });
+  }
+
+  // Render the race-day verdict (safe DOM via textContent)
+  const verdictEl = $('taper-verdict');
+  if (verdictEl) {
+    verdictEl.replaceChildren();
+    verdictEl.className = `taper-verdict ${activeProjection.verdict.tone}`;
+    const labelEl = document.createElement('span');
+    labelEl.className = 'taper-verdict-label';
+    labelEl.textContent = `${activeProjection.strategy.label}: ${activeProjection.verdict.label}`;
+    const detailEl = document.createElement('span');
+    detailEl.className = 'taper-verdict-detail';
+    detailEl.textContent = activeProjection.verdict.detail;
+    verdictEl.appendChild(labelEl);
+    verdictEl.appendChild(detailEl);
+  }
+
+  // Render the side-by-side comparison table (safe DOM)
+  const compEl = $('taper-comparison');
+  if (compEl) {
+    compEl.replaceChildren();
+    const table = document.createElement('table');
+    table.className = 'comparison-table';
+
+    const thead = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    for (const h of ['Strategy', 'Race-Day ACWR', 'Zone', 'Readiness %ile', 'Modeled Risk', 'Fitness Retention', 'Load Reduction']) {
+      const th = document.createElement('th');
+      th.textContent = h;
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const id of TAPER_STRATEGY_IDS) {
+      const p = allProjections[id];
+      const s = p.summary;
+      const tr = document.createElement('tr');
+      if (id === strategyId) tr.className = 'taper-row-active';
+
+      const cells = [
+        p.strategy.label,
+        s.raceDayACWR !== null ? s.raceDayACWR.toFixed(2) : 'N/A',
+        ZONE_LABELS[s.raceDayZone] || s.raceDayZone,
+        s.raceDayReadinessPct !== null ? s.raceDayReadinessPct.toFixed(0) : 'N/A',
+        s.raceDayInjuryRisk !== null ? `${(s.raceDayInjuryRisk * 100).toFixed(1)}%` : 'N/A',
+        `${s.fitnessRetentionPct.toFixed(1)}%`,
+        `${s.loadReductionPct.toFixed(1)}%`,
+      ];
+      for (const val of cells) {
+        const td = document.createElement('td');
+        td.textContent = val;
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    compEl.appendChild(table);
+  }
+
+  // Set the disclosure text
+  const disclosureEl = $('taper-disclosure');
+  if (disclosureEl) {
+    disclosureEl.textContent = TAPER_DISCLOSURE;
+  }
 }
 
 /** Risk-model options shared by the ceiling, the auto-taper and plan validation. */
@@ -1579,7 +1691,7 @@ function setActiveDataset(id) {
 }
 
 /* ============================================================
-   Shareable plan links (#plan=) and print sideline sheet (v17)
+   Shareable plan links (#plan=) and print sideline sheet (v17+)
    ============================================================ */
 
 /** Snapshot the current athlete, planner overrides, and compare state. */
@@ -1902,7 +2014,22 @@ function init() {
   $('opt-suggest').addEventListener('click', autoSuggestTaper);
   $('opt-reset').addEventListener('click', resetOptimizer);
 
-  // Coach actions: share link + print sideline sheet (v17)
+  // v18: Taper simulator controls
+  const taperHorizonSel = $('taper-horizon');
+  if (taperHorizonSel) {
+    taperHorizonSel.addEventListener('change', () => {
+      state.taperHorizon = parseInt(taperHorizonSel.value, 10);
+      renderTaperSimulator();
+    });
+  }
+  document.querySelectorAll('.taper-strategy-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.taperStrategy = btn.getAttribute('data-strategy');
+      renderTaperSimulator();
+    });
+  });
+
+  // Coach actions: share link + print sideline sheet (v17+)
   $('share-link-btn').addEventListener('click', handleCopyShareLink);
   $('print-sheet-btn').addEventListener('click', handlePrintSheet);
 

@@ -66,15 +66,15 @@ describe('P1-1: single <h1> in index.html', () => {
 
 // ---------- P1-2/3/4 & P2-1: Service Worker ----------
 describe('Service Worker (sw.js) lifecycle', () => {
-  test('cache name is loadpulse-v17', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v17'"), 'sw.js should use loadpulse-v17 cache');
-    assert.ok(!SW_JS.includes("'loadpulse-v16'"), 'sw.js should not reference loadpulse-v16');
+  test('cache name is loadpulse-v18', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v18'"), 'sw.js should use loadpulse-v18 cache');
+    assert.ok(!SW_JS.includes("'loadpulse-v17'"), 'sw.js should not reference loadpulse-v17');
   });
 
-  test('version.js exports v17 constants', () => {
-    assert.ok(VERSION_JS.includes("'17.0.0'"), 'version.js should export 17.0.0');
-    assert.ok(VERSION_JS.includes("'v17'"), 'version.js should export v17 label');
-    assert.ok(VERSION_JS.includes("'loadpulse-v17'"), 'version.js should export loadpulse-v17 cache name');
+  test('version.js exports v18 constants', () => {
+    assert.ok(VERSION_JS.includes("'18.0.0'"), 'version.js should export 18.0.0');
+    assert.ok(VERSION_JS.includes("'v18'"), 'version.js should export v18 label');
+    assert.ok(VERSION_JS.includes("'loadpulse-v18'"), 'version.js should export loadpulse-v18 cache name');
   });
 
   test('skipWaiting is chained inside install waitUntil', () => {
@@ -170,7 +170,7 @@ describe('P1-5: border contrast meets WCAG 1.4.11 (>= 3.0:1)', () => {
   });
 });
 
-// ---------- P3-1: Copy Share Link .copied confirmation state (v17) ----------
+// ---------- P3-1: Copy Share Link .copied confirmation state (v17+) ----------
 describe('P3-1: .copied state meets WCAG AA in both themes', () => {
   test('light theme .copied text contrast >= 4.5:1', () => {
     const bg = extractVar(STYLES_CSS, 'copied-bg', 'light');

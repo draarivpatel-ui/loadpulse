@@ -1,5 +1,5 @@
 /**
- * Shareable Athlete Plan Links (v17)
+ * Shareable Athlete Plan Links (v17+)
  *
  * Encodes the selected athlete preset, planner overrides (7-day loads and
  * taper state), and head-to-head comparison state into a compact `#plan=`
