@@ -371,6 +371,11 @@ function switchTab(tabName) {
     const active = t.getAttribute('data-tab') === tabName;
     t.classList.toggle('active', active);
     t.setAttribute('aria-selected', active ? 'true' : 'false');
+    if (active) {
+      // v21: keep the active tab visible inside the horizontally scrollable
+      // tab bar so phone judges always see which section is active.
+      t.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
   });
   document.querySelectorAll('.panel').forEach((p) => {
     const active = p.id === `panel-${tabName}`;
@@ -378,6 +383,52 @@ function switchTab(tabName) {
     p.hidden = !active;
   });
   renderCurrentTab();
+  updateTabScrollAffordance();
+}
+
+/* ============================================================
+   v21: Tab bar scroll affordance (Finding 3)
+   Shows/hides prev/next scroll buttons and edge fade masks based on
+   whether the tab bar can scroll in each direction. Wired on scroll,
+   resize, and tab activation so phone judges discover off-screen tabs.
+   ============================================================ */
+
+function updateTabScrollAffordance() {
+  const bar = $('tab-bar');
+  const wrapper = bar ? bar.closest('.tab-bar-wrapper') : null;
+  const prevBtn = $('tab-scroll-prev');
+  const nextBtn = $('tab-scroll-next');
+  if (!bar || !wrapper || !prevBtn || !nextBtn) return;
+
+  const maxScroll = bar.scrollWidth - bar.clientWidth;
+  const canScroll = maxScroll > 1;
+  const canLeft = canScroll && bar.scrollLeft > 1;
+  const canRight = canScroll && bar.scrollLeft < maxScroll - 1;
+
+  wrapper.classList.toggle('can-scroll-left', canLeft);
+  wrapper.classList.toggle('can-scroll-right', canRight);
+  prevBtn.hidden = !canLeft;
+  nextBtn.hidden = !canRight;
+}
+
+function scrollTabBar(direction) {
+  const bar = $('tab-bar');
+  if (!bar) return;
+  const amount = Math.max(bar.clientWidth * 0.6, 120);
+  bar.scrollBy({ left: direction * amount, behavior: 'smooth' });
+}
+
+function initTabScrollAffordance() {
+  const bar = $('tab-bar');
+  const prevBtn = $('tab-scroll-prev');
+  const nextBtn = $('tab-scroll-next');
+  if (!bar || !prevBtn || !nextBtn) return;
+
+  prevBtn.addEventListener('click', () => scrollTabBar(-1));
+  nextBtn.addEventListener('click', () => scrollTabBar(1));
+  bar.addEventListener('scroll', updateTabScrollAffordance, { passive: true });
+  window.addEventListener('resize', updateTabScrollAffordance, { passive: true });
+  updateTabScrollAffordance();
 }
 
 function renderCurrentTab() {
@@ -2140,6 +2191,9 @@ function init() {
       switchTab(tab.getAttribute('data-tab'));
     });
   });
+
+  // v21: tab bar scroll affordance (prev/next buttons + edge fades)
+  initTabScrollAffordance();
 
   // Athlete selects
   populateAthleteSelects();

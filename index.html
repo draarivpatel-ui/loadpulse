@@ -32,15 +32,23 @@
     </div>
   </header>
 
-  <nav class="tab-bar" role="tablist" aria-label="Workbench sections">
-    <button class="tab active" role="tab" aria-selected="true" data-tab="overview" id="tab-overview">Overview</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="acwr" id="tab-acwr">ACWR Analysis</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="fitness" id="tab-fitness">Fitness-Fatigue</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="risk" id="tab-risk">Injury Risk</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="optimizer" id="tab-optimizer">Taper Planner</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="compare" id="tab-compare">Compare Athletes</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="data" id="tab-data">Data &amp; Export</button>
-  </nav>
+  <div class="tab-bar-wrapper">
+    <button class="tab-scroll-btn tab-scroll-prev" id="tab-scroll-prev" type="button" aria-label="Scroll tabs left" aria-controls="tab-bar" hidden>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <nav class="tab-bar" role="tablist" aria-label="Workbench sections" id="tab-bar">
+      <button class="tab active" role="tab" aria-selected="true" data-tab="overview" id="tab-overview">Overview</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="acwr" id="tab-acwr">ACWR Analysis</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="fitness" id="tab-fitness">Fitness-Fatigue</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="risk" id="tab-risk">Injury Risk</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="optimizer" id="tab-optimizer">Taper Planner</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="compare" id="tab-compare">Compare Athletes</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="data" id="tab-data">Data &amp; Export</button>
+    </nav>
+    <button class="tab-scroll-btn tab-scroll-next" id="tab-scroll-next" type="button" aria-label="Scroll tabs right" aria-controls="tab-bar" hidden>
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>
+    </button>
+  </div>
 
   <main id="main" class="main-content">
 
@@ -294,8 +302,8 @@
       <div class="card" id="rtp-card">
         <h2>Return-to-Play Ramp-Up Planner (28 Days)</h2>
         <p class="table-note">After a layoff the chronic workload denominator decays sharply, so even ordinary training days can spike EWMA ACWR above 1.5. Compare three 28-day ramp protocols for the active athlete.</p>
-        <div class="controls-row">
-          <span class="control-label" id="rtp-layoff-label">Layoff duration</span>
+        <div class="rtp-layoff-group">
+          <span class="control-label rtp-layoff-label" id="rtp-layoff-label">Layoff duration</span>
           <div id="rtp-layoff-tabs" class="rtp-layoff-tabs" role="group" aria-labelledby="rtp-layoff-label">
             <button class="btn btn-outline rtp-layoff-btn" type="button" data-layoff="7" aria-pressed="false">7d</button>
             <button class="btn btn-outline rtp-layoff-btn active" type="button" data-layoff="14" aria-pressed="true">14d</button>

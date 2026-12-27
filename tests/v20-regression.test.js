@@ -166,13 +166,13 @@ describe('v20 regression: DEVPOST tagline char count', () => {
 });
 
 // ============================================================
-// (d) SW version is loadpulse-v20
+// (d) SW version is loadpulse-v21 (bumped from v20)
 // ============================================================
 
-describe('v20 regression: SW cache version loadpulse-v20', () => {
-  test('sw.js CACHE_NAME is loadpulse-v20', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v20'"), 'sw.js must use loadpulse-v20');
-    assert.ok(!SW_JS.includes("'loadpulse-v19'"), 'sw.js must not reference loadpulse-v19');
+describe('v20 regression: SW cache version loadpulse-v21', () => {
+  test('sw.js CACHE_NAME is loadpulse-v21', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v21'"), 'sw.js must use loadpulse-v21');
+    assert.ok(!SW_JS.includes("'loadpulse-v20'"), 'sw.js must not reference loadpulse-v20');
   });
 
   test('sw.js cleanup remains scoped to loadpulse- prefix', () => {
@@ -180,15 +180,15 @@ describe('v20 regression: SW cache version loadpulse-v20', () => {
     assert.ok(SW_JS.includes('startsWith(CACHE_PREFIX)'), 'cleanup must filter by prefix');
   });
 
-  test('version.js exports v20 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '20.0.0'"), 'version.js must export 20.0.0');
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v20'"), 'version.js must export v20');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v20'"), 'version.js must export loadpulse-v20');
+  test('version.js exports v21 constants', () => {
+    assert.ok(VERSION_JS.includes("VERSION = '21.0.0'"), 'version.js must export 21.0.0');
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v21'"), 'version.js must export v21');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v21'"), 'version.js must export loadpulse-v21');
   });
 
-  test('package.json version is 20.0.0', () => {
+  test('package.json version is 21.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '20.0.0');
+    assert.equal(pkg.version, '21.0.0');
   });
 });
 
