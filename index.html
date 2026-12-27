@@ -92,6 +92,12 @@
         <p id="verdict-note" class="board-note"></p>
       </section>
 
+      <div class="coach-actions" role="group" aria-label="Coach actions">
+        <button id="share-link-btn" class="btn btn-outline" type="button">Copy Share Link</button>
+        <button id="print-sheet-btn" class="btn btn-outline" type="button">Print Sideline Sheet</button>
+        <span id="share-status" class="share-status" role="status" aria-live="polite"></span>
+      </div>
+
       <div class="card">
         <h2>Roster Risk Matrix</h2>
         <div id="risk-matrix"></div>
@@ -108,7 +114,7 @@
 
       <div class="card">
         <h2>Real-World Benchmark (74 Competitive Runners, CC0)</h2>
-        <div id="real-runners-panel"></div>
+        <div id="real-runners-panel" class="comparison-table-container"></div>
         <p class="table-note">Precomputed from the weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, Int. J. Sports Physiol. Perform., 2021, CC0-1.0). Reproduce with <code>node scripts/build-real-runners.mjs</code>. Zero runtime network calls.</p>
       </div>
 
@@ -341,6 +347,12 @@
     <p>LoadPulse &middot; AQX Sports Analytics Data Bowl 5.0 &middot; Zero backend, offline-first, deterministic.</p>
     <p class="footer-fine">Synthetic data for demonstration. Not medical advice. Consult a qualified sports scientist for real athlete decisions.</p>
   </footer>
+
+  <!-- Ink-friendly 1-page coach sheet. Hidden on screen, shown by @media print. -->
+  <section id="print-sheet" class="print-sheet" aria-label="Coach sideline clearance sheet">
+    <h2 id="print-sheet-title" class="print-sheet-title"></h2>
+    <div id="print-sheet-body"></div>
+  </section>
 
   <script type="module" src="js/main.js"></script>
 </body>

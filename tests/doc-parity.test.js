@@ -306,13 +306,13 @@ describe('doc-parity: README.md matches live engine output', () => {
     }
   });
 
-  test('cache version is loadpulse-v16', () => {
-    assert.ok(README.includes('loadpulse-v16'), 'README must reference loadpulse-v16 cache');
-    assert.ok(!README.includes('loadpulse-v15'), 'README must not reference loadpulse-v15 cache');
+  test('cache version is loadpulse-v17', () => {
+    assert.ok(README.includes('loadpulse-v17'), 'README must reference loadpulse-v17 cache');
+    assert.ok(!README.includes('loadpulse-v16'), 'README must not reference loadpulse-v16 cache');
   });
 
-  test('version header is v16', () => {
-    assert.ok(README.includes('# LoadPulse v16'), 'README title must be LoadPulse v16');
+  test('version header is v17', () => {
+    assert.ok(README.includes('# LoadPulse v17'), 'README title must be LoadPulse v17');
   });
 });
 
@@ -414,9 +414,9 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     }
   });
 
-  test('cache version is loadpulse-v16', () => {
-    assert.ok(DEVPOST.includes('loadpulse-v16'), 'DEVPOST must reference loadpulse-v16 cache');
-    assert.ok(!DEVPOST.includes('loadpulse-v15'), 'DEVPOST must not reference loadpulse-v15 cache');
+  test('cache version is loadpulse-v17', () => {
+    assert.ok(DEVPOST.includes('loadpulse-v17'), 'DEVPOST must reference loadpulse-v17 cache');
+    assert.ok(!DEVPOST.includes('loadpulse-v16'), 'DEVPOST must not reference loadpulse-v16 cache');
   });
 });
 
@@ -448,7 +448,7 @@ describe('doc-parity: cross-doc consistency', () => {
   test('claimed test count in docs matches actual suite count', () => {
     // Expected count from `node --test tests/*.test.js` (npm test).
     // Update this constant AND the docs whenever tests are added or removed.
-    const EXPECTED_TEST_COUNT = 706;
+    const EXPECTED_TEST_COUNT = 819;
     const readmeMatch = README.match(/(\d+) tests, \d+ passed/);
     assert.ok(readmeMatch, 'README must claim a test count');
     assert.equal(parseInt(readmeMatch[1], 10), EXPECTED_TEST_COUNT,

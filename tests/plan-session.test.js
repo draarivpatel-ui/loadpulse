@@ -11,6 +11,7 @@ import { getAllDatasets, computeFatigueSeries, computeMonotonySeries } from '../
 import { ewmaACWR, uncoupledACWR } from '../js/engine/ewma.js';
 import { buildMultiFeatureMatrix, fitMultiFeatureLogistic, trainTestSplit } from '../js/engine/injury-risk.js';
 import { buildReport } from '../js/ui/export.js';
+import { VERSION } from '../js/version.js';
 import { banister } from '../js/engine/banister.js';
 
 const WEEK = [400, 500, 450, 550, 600, 300, 0];
@@ -199,7 +200,7 @@ test('buildReport includes highest_load_within_limits with rule-based fields', (
   assert.equal(report.highest_load_within_limits.rule_based_only, true);
   assert.ok('personal_cap_au' in report.highest_load_within_limits);
   assert.ok('pre_spike_median_au' in report.highest_load_within_limits);
-  assert.equal(report.meta.version, '16.0.0');
+  assert.equal(report.meta.version, VERSION);
 });
 
 test('opening the taper after merely rendering the planner optimizes, not the baseline', () => {

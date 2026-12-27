@@ -1,4 +1,4 @@
-# LoadPulse v16
+# LoadPulse v17
 
 Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 
@@ -13,7 +13,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 ## Real-World Benchmark (74 Competitive Runners, CC0)
 
-LoadPulse v16 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
+LoadPulse v17 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
 
 | Metric | Value |
 |--------|-------|
@@ -61,12 +61,16 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
 
 6. **Publication-Grade Reliability Diagram.** A crisp responsive SVG reliability diagram paired beside the ROC Curve in the Model Validation panel plots predicted risk vs empirical injury rate for both the ACWR-Only and Multi-Feature models against the perfect-calibration diagonal (y = x), with bin count labels, interactive tooltips, and a collapsible single-model 10-bin breakdown. **Causal Brier Skill Score (BSS = 1 - Brier / BS_ref(p_train))** and **Expected Calibration Error (ECE)** are computed on strictly causal post-warm-up temporal holdout and LOAO-CV predictions for both models and displayed in the comparison table and stat cards.
 
+7. **Zero-Backend Shareable Athlete Plan Links (v17).** The Copy Share Link button encodes the selected athlete preset, the 7-day planner overrides (daily loads plus taper state), and the head-to-head comparison state into a compact `#plan=` URL hash (base64url JSON, strictly validated). Opening the link restores the exact plan with no backend, no account, and no network call. Decoding is fuzzed against 50+ hostile and malformed payloads (XSS strings, prototype-pollution keys, invalid UTF-8, overflowing numbers, wrong shapes); every invalid input falls back silently to the default state with zero console errors. The button shows a WCAG AA `.copied` confirmation state (contrast >= 4.5:1 in both light and dark themes).
+
+8. **Ink-Friendly 1-Page Print Sideline Sheet (v17).** The Print Sideline Sheet button renders a clean `@media print` coach clearance sheet: the athlete's EWMA ACWR and zone, Banister fitness-fatigue readiness, the rule-based safe daily load ceiling with its explicit personal-cap disclosure (modeled risk labeled experimental and not used for the cap), the 74-runner Lovdal 2021 empirical injury-rate context with exact Wilson 95% CIs for all four ACWR bands, and a non-medical educational disclaimer. The sheet is hidden on screen, prints black-on-white with no ink-heavy fills, and is rendered with `textContent` only (no HTML sinks).
+
 A 6-step guided judge demo walks through every feature, opening on the red-zone basketball guard for immediate danger-zone detection.
 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v16`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v17`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
 - **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, optimizer projection chart, empirical injury-rate bar chart with Wilson 95% CI whiskers, and AUC comparison strip with 95% CI bars.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
@@ -113,7 +117,9 @@ loadpulse-aqx/
 │   └── ui/
 │       ├── theme.js           # Light/dark toggle
 │       ├── demo.js            # 6-step guided demo
-│       └── export.js          # CSV/JSON report export
+│       ├── export.js          # CSV/JSON report export
+│       ├── share-link.js      # #plan= share-link encode/decode + strict validation
+│       └── print-sheet.js     # Print sideline sheet view model
 ├── tests/
 │   ├── ewma.test.js
 │   ├── banister.test.js
@@ -125,9 +131,11 @@ loadpulse-aqx/
 │   ├── compare.test.js
 │   ├── triage.test.js
 │   ├── plan-session.test.js
-│   ├── accessibility.test.js   # Single h1, SW lifecycle, WCAG 1.4.11 border contrast
+│   ├── accessibility.test.js   # Single h1, SW lifecycle, WCAG 1.4.11 border contrast, .copied contrast
 │   ├── doc-parity.test.js      # README/DEVPOST numbers match live engine output
-│   └── empirical-evidence.test.js # Wilson CI, SVG accessibility, zero engine diff
+│   ├── empirical-evidence.test.js # Wilson CI, SVG accessibility, zero engine diff
+│   ├── share-link.test.js      # Share-link round-trips + 50+ hostile fuzz inputs
+│   └── print-sheet.test.js     # Print-sheet model, disclosures, wiring statics
 └── scripts/
     ├── check.js               # Syntax + zero-external-URL + .nojekyll check
     ├── build-real-runners.mjs # Rebuilds the CC0 real-runner benchmark summary
@@ -154,11 +162,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 706 deterministic unit tests (node --test)
+npm test        # Run 819 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 706 tests, 706 passed, 0 failed.**
+**Verified test count: 819 tests, 819 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -186,6 +194,8 @@ Tests cover:
 - Head-to-head comparison (`computeHeadToHead`): metric deltas, priority action sentence, identical/tied selection guards, null-risk N/A formatting, mismatched season lengths (28d vs 112d), zone classification, determinism
 - Sideline verdict and plan session: Tournament Week and Hard Week logs where no load meets the limits, board and planner showing the same warning, Day-1 plan never above the board figure, non-monotone gaps below a ceiling, and optimized taper after merely rendering the planner
 - Synthetic dataset determinism and ending-zone differentiation (red-zone, sweet-spot, undertrained, caution)
+- Shareable plan links (`#plan=`): encode/decode round-trips for athlete, planner overrides, and comparison state; deterministic compact base64url encoding; strict schema validation rejecting wrong versions, unknown athlete ids, malformed loads, and extra keys; 50+ hostile fuzz inputs (XSS strings, SQL injection, prototype-pollution keys, invalid UTF-8, overflowing 1e999 loads, nested arrays, double hashes, query-string injection) all decoding to null with zero throws
+- Print sideline sheet: live EWMA ACWR, Banister fitness/fatigue/readiness, rule-based Day-1 ceiling and personal cap matching the engine exactly, all 4 Lovdal 2021 ACWR bands with exact Wilson 95% CIs, explicit rule-based and personal-cap disclosures, non-medical disclaimer, honest N/A degradation for missing data, textContent-only rendering, and no second `<h1>`
 
 ## Validated Model Performance
 
@@ -272,7 +282,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 706 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 819 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

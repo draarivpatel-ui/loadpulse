@@ -36,6 +36,8 @@ import {
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
 import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
+import { buildShareHash, parseShareHash, SHARE_VERSION, PLAN_DAYS as SHARE_PLAN_DAYS } from './ui/share-link.js';
+import { buildPrintSheetModel } from './ui/print-sheet.js';
 import { REAL_RUNNERS_SUMMARY } from './data/real-runners-summary.js';
 import { MULTISEED_ABLATION } from './data/multiseed-ablation.js';
 import { wilsonCI } from './data/wilson.js';
@@ -1577,6 +1579,221 @@ function setActiveDataset(id) {
 }
 
 /* ============================================================
+   Shareable plan links (#plan=) and print sideline sheet (v17)
+   ============================================================ */
+
+/** Snapshot the current athlete, planner overrides, and compare state. */
+function currentSharePayload() {
+  const ds = state.activeDataset;
+  if (!ds) return null;
+  const payload = { v: SHARE_VERSION, a: ds.id, p: null, c: null };
+  if (state.plan.athleteId === ds.id && state.plan.loads.length === SHARE_PLAN_DAYS) {
+    payload.p = {
+      l: state.plan.loads.map((x) => Math.round(x * 10) / 10),
+      t: state.plan.suggestion ? 1 : 0,
+    };
+  }
+  if (state.compareAthleteA && state.compareAthleteB) {
+    payload.c = [state.compareAthleteA, state.compareAthleteB];
+  }
+  return payload;
+}
+
+/** Apply a validated #plan= hash on load. Invalid hashes are ignored silently. */
+function applySharedPlan() {
+  const knownIds = state.datasets.map((d) => d.id);
+  const shared = parseShareHash(location.hash, knownIds);
+  if (!shared) return;
+  const ds = state.datasets.find((d) => d.id === shared.a);
+  if (!ds) return;
+  setActiveDataset(ds.id);
+  if (shared.p) {
+    state.plan.athleteId = ds.id;
+    state.plan.loads = shared.p.l.slice();
+    state.plan.coachEdited = true;
+    state.plan.suggestion = null;
+  }
+  if (shared.c) {
+    state.compareAthleteA = shared.c[0];
+    state.compareAthleteB = shared.c[1];
+    const selA = $('compare-athlete-a');
+    const selB = $('compare-athlete-b');
+    if (selA) selA.value = shared.c[0];
+    if (selB) selB.value = shared.c[1];
+  }
+  const statusEl = $('share-status');
+  if (statusEl) statusEl.textContent = `Shared plan loaded for ${ds.name}.`;
+  renderCurrentTab();
+}
+
+/** Copy the current plan as a zero-backend share URL. */
+async function handleCopyShareLink() {
+  const btn = $('share-link-btn');
+  const statusEl = $('share-status');
+  if (!btn) return;
+  const payload = currentSharePayload();
+  const hash = payload ? buildShareHash(payload, state.datasets.map((d) => d.id)) : null;
+  if (!hash) {
+    if (statusEl) statusEl.textContent = 'Share link unavailable for this view.';
+    return;
+  }
+  const url = location.href.split('#')[0] + hash;
+  let copied = false;
+  try {
+    await navigator.clipboard.writeText(url);
+    copied = true;
+  } catch {
+    // Fallback for non-secure contexts: hidden textarea + execCommand.
+    const ta = document.createElement('textarea');
+    ta.value = url;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      copied = document.execCommand('copy');
+    } catch {
+      copied = false;
+    }
+    ta.remove();
+  }
+  if (!copied) {
+    if (statusEl) statusEl.textContent = 'Copy failed. Select the URL from the address bar.';
+    return;
+  }
+  btn.classList.add('copied');
+  btn.textContent = 'Link copied';
+  if (statusEl) statusEl.textContent = 'Share link copied to clipboard.';
+  setTimeout(() => {
+    btn.classList.remove('copied');
+    btn.textContent = 'Copy Share Link';
+  }, 2000);
+}
+
+/** Render the print-sheet view model with textContent only (no HTML sinks). */
+function renderPrintSheet(model) {
+  $('print-sheet-title').textContent = model.title;
+  const body = $('print-sheet-body');
+  body.textContent = '';
+
+  const addSub = (text) => {
+    const p = document.createElement('p');
+    p.className = 'print-sub';
+    p.textContent = text;
+    body.appendChild(p);
+  };
+  addSub(model.athleteLine);
+  addSub(model.asOfLine);
+  addSub(model.versionLine);
+
+  const addSection = (heading) => {
+    const sec = document.createElement('section');
+    sec.className = 'print-section';
+    const h = document.createElement('h3');
+    h.textContent = heading;
+    sec.appendChild(h);
+    body.appendChild(sec);
+    return sec;
+  };
+  const addRows = (sec, rows) => {
+    const dl = document.createElement('dl');
+    for (const [label, value] of rows) {
+      const row = document.createElement('div');
+      row.className = 'print-row';
+      const dt = document.createElement('dt');
+      dt.textContent = label;
+      const dd = document.createElement('dd');
+      dd.textContent = value;
+      row.appendChild(dt);
+      row.appendChild(dd);
+      dl.appendChild(row);
+    }
+    sec.appendChild(dl);
+  };
+  const addNote = (sec, text) => {
+    const p = document.createElement('p');
+    p.className = 'print-note';
+    p.textContent = text;
+    sec.appendChild(p);
+  };
+
+  const readinessSec = addSection(model.readiness.heading);
+  addRows(readinessSec, model.readiness.rows);
+
+  const ceilingSec = addSection(model.ceiling.heading);
+  addRows(ceilingSec, model.ceiling.rows);
+  if (model.ceiling.message) addNote(ceilingSec, model.ceiling.message);
+
+  const runnersSec = addSection(model.runners.heading);
+  addNote(runnersSec, model.runners.summaryLine);
+  const table = document.createElement('table');
+  table.className = 'print-table';
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  for (const htext of ['ACWR Band', 'Weeks', 'Injuries', 'Injury Rate', '95% Wilson CI']) {
+    const th = document.createElement('th');
+    th.textContent = htext;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  table.appendChild(thead);
+  const tbody = document.createElement('tbody');
+  for (const b of model.runners.bands) {
+    const tr = document.createElement('tr');
+    const cells = [b.label, b.weeks.toLocaleString('en-US'), String(b.injuries), b.ratePct, b.ciPct];
+    for (const v of cells) {
+      const td = document.createElement('td');
+      td.textContent = v;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  runnersSec.appendChild(table);
+
+  const disclosuresSec = addSection('Disclosures');
+  for (const d of model.disclosures) addNote(disclosuresSec, d);
+
+  const disclaimer = document.createElement('p');
+  disclaimer.className = 'print-disclaimer';
+  disclaimer.textContent = model.disclaimer;
+  body.appendChild(disclaimer);
+}
+
+/** Populate the print sheet for the active athlete, then open the print dialog. */
+function handlePrintSheet() {
+  const ds = state.activeDataset;
+  if (!ds) return;
+  const analysis = getActiveAnalysis();
+  if (!analysis) return;
+  const lastIdx = ds.loads.length - 1;
+  const ceilingResult = computeSafeDailyLoadCeiling(ds.loads, { days: 7, ...riskLimits() });
+  const day1 = ceilingResult.ceilings[0] || null;
+  const readyPct = readinessPercentile(analysis.banister.readiness);
+  const model = buildPrintSheetModel({
+    athleteName: ds.name,
+    sport: ds.sport,
+    asOf: ds.dates[lastIdx] ?? null,
+    versionLabel: VERSION_LABEL,
+    acwr: analysis.ewma[lastIdx],
+    acwrZoneLabel: ZONE_LABELS[acwrZone(analysis.ewma[lastIdx])] || 'No reading',
+    fitness: analysis.banister.fitness[lastIdx],
+    fatigue: analysis.banister.fatigue[lastIdx],
+    readinessPct: readyPct[lastIdx],
+    ceiling: {
+      day1Load: day1 ? day1.ceilingLoad : null,
+      withinTarget: day1 ? day1.withinTarget === true : false,
+      personalCap: ceilingResult.personalCap,
+      message: ceilingResult.message,
+    },
+    runners: REAL_RUNNERS_SUMMARY,
+  });
+  renderPrintSheet(model);
+  window.print();
+}
+
+/* ============================================================
    Export handlers
    ============================================================ */
 
@@ -1685,6 +1902,10 @@ function init() {
   $('opt-suggest').addEventListener('click', autoSuggestTaper);
   $('opt-reset').addEventListener('click', resetOptimizer);
 
+  // Coach actions: share link + print sideline sheet (v17)
+  $('share-link-btn').addEventListener('click', handleCopyShareLink);
+  $('print-sheet-btn').addEventListener('click', handlePrintSheet);
+
   // CSV upload
   $('upload-btn').addEventListener('click', () => $('csv-file').click());
   $('csv-file').addEventListener('change', (e) => {
@@ -1757,6 +1978,9 @@ function init() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* offline-only */ });
   }
+
+  // Shared plan links (#plan=...): strictly validated, silent safe fallback
+  applySharedPlan();
 
   // Initial render
   switchTab('overview');

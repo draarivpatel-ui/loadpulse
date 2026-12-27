@@ -37,6 +37,9 @@
   --board-caution: #f6bb45;
   --board-sweet: #58cf8c;
   --board-low: #93b8e4;
+  --copied-bg: #17603a;
+  --copied-text: #ffffff;
+  --copied-border: #17603a;
   --header-h: 56px;
   --font: "Avenir Next", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --font-data: "Avenir Next Condensed", "Bahnschrift Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", "Liberation Sans Narrow", system-ui, sans-serif;
@@ -67,6 +70,9 @@
   --chart-grid: #2c3946;
   --chart-axis: #788998;
   --board: #0a0f14;
+  --copied-bg: #58cf8c;
+  --copied-text: #12181a;
+  --copied-border: #58cf8c;
 }
 
 /* ---------- Reset ---------- */
@@ -152,6 +158,27 @@ strong, b { font-weight: 700; }
 .btn-board:hover { background: #ffffff; }
 .btn-board-outline { background: transparent; color: var(--board-text); border-color: var(--board-line-strong); }
 .btn-board-outline:hover { border-color: var(--board-text); }
+/* WCAG AA copied confirmation: --copied-text on --copied-bg >= 4.5:1 and
+   --copied-border against adjacent surfaces >= 3.0:1 in both themes. */
+.btn.copied {
+  background: var(--copied-bg);
+  color: var(--copied-text);
+  border-color: var(--copied-border);
+}
+
+/* ---------- Coach actions (share link + print sheet) ---------- */
+.coach-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 28px;
+}
+.share-status {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
 
 [data-theme="light"] .icon-moon { display: none; }
 [data-theme="dark"] .icon-sun { display: none; }
@@ -911,9 +938,54 @@ strong, b { font-weight: 700; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
-/* ---------- Print ---------- */
+/* ---------- Print sideline sheet ---------- */
+.print-sheet { display: none; }
+
 @media print {
-  .site-header, .tab-bar, .site-footer, .modal, .btn { display: none !important; }
-  .panel { display: block !important; }
-  .card { break-inside: avoid;  }
+  @page { margin: 12mm; }
+  body > *:not(.print-sheet) { display: none !important; }
+  .print-sheet { display: block !important; }
+  /* Ink-friendly: black on white, no fills, no shadows */
+  .print-sheet, .print-sheet * {
+    background: transparent !important;
+    color: #000000 !important;
+    border-color: #000000 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+  .print-sheet-title {
+    font-family: var(--font-data);
+    font-size: 20pt;
+    font-weight: 700;
+    line-height: 1.15;
+    margin-bottom: 4pt;
+  }
+  .print-sub { font-size: 10pt; margin-bottom: 2pt; }
+  .print-section { margin-top: 12pt; break-inside: avoid; }
+  .print-section h3 {
+    font-size: 12pt;
+    font-weight: 700;
+    border-bottom: 1pt solid #000000;
+    padding-bottom: 2pt;
+    margin-bottom: 6pt;
+  }
+  .print-row { display: flex; justify-content: space-between; gap: 12pt; font-size: 10pt; padding: 2pt 0; }
+  .print-row dt { font-weight: 600; }
+  .print-row dd { font-variant-numeric: tabular-nums; text-align: right; }
+  .print-table { width: 100%; border-collapse: collapse; font-size: 9pt; margin-top: 4pt; }
+  .print-table th, .print-table td {
+    border: 0.5pt solid #000000;
+    padding: 3pt 6pt;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+  }
+  .print-note { font-size: 9pt; margin-top: 6pt; line-height: 1.45; }
+  .print-disclaimer {
+    margin-top: 12pt;
+    padding-top: 6pt;
+    border-top: 1pt solid #000000;
+    font-size: 9pt;
+    font-weight: 600;
+    line-height: 1.45;
+  }
 }

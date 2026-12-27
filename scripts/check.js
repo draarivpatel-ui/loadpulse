@@ -206,6 +206,8 @@ const required = [
   'js/ui/theme.js',
   'js/ui/demo.js',
   'js/ui/export.js',
+  'js/ui/share-link.js',
+  'js/ui/print-sheet.js',
   'js/data/real-runners-summary.js',
   'js/data/multiseed-ablation.js',
   'js/data/wilson.js',

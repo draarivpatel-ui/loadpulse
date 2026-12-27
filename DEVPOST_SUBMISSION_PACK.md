@@ -97,6 +97,19 @@ LoadPulse includes a precomputed benchmark from the CC0 weekly dataset at doi:10
 
 A 6-step interactive walkthrough covers: (1) who needs action first, read from the live sideline triage board, (2) EWMA vs rolling ACWR with coupling bias, (3) Banister Fitness-Fatigue model, (4) injury-risk validation metrics, (5) 7-day taper planner and load ceiling, (6) data upload and export. Steps 2 to 6 deep-link to the relevant tab, and step 5 opens the flagged athlete's optimized taper. With the preset roster, the demo opens on the red-zone basketball guard for immediate danger-zone detection.
 
+### 7. Zero-Backend Shareable Athlete Plan Links (v17)
+
+- **Copy Share Link button** encodes the selected athlete preset, the 7-day planner overrides (daily loads plus taper state), and the head-to-head comparison state into a compact `#plan=` URL hash (base64url-encoded JSON with a strict schema)
+- **Zero backend**: the entire plan travels in the URL fragment; opening the link restores the exact athlete, plan, and comparison with no account, no server, and no network call
+- **Strictly validated decoding**, fuzzed against 50+ hostile and malformed payloads (XSS strings, SQL injection, prototype-pollution keys, invalid UTF-8, overflowing numbers, wrong array shapes, double hashes); every invalid input falls back silently to the default state with zero console errors
+- **WCAG AA `.copied` confirmation state**: contrast >= 4.5:1 in both light and dark themes, with control borders >= 3.0:1 (WCAG 1.4.11)
+
+### 8. Ink-Friendly 1-Page Print Sideline Sheet (v17)
+
+- **Print Sideline Sheet button** renders a clean `@media print` coach clearance sheet, hidden on screen and printed black-on-white with no ink-heavy fills
+- Sheet contents: the athlete's **EWMA ACWR** and zone, **Banister fitness-fatigue readiness**, the **rule-based safe daily load ceiling** with its explicit personal-cap disclosure (modeled risk labeled experimental and not used for the cap), the **74-runner Lovdal 2021 empirical injury-rate context** with exact Wilson 95% CIs for all four ACWR bands, and a **non-medical educational disclaimer**
+- Rendered with `textContent` only (no HTML sinks), so no hash or user string ever reaches an innerHTML sink
+
 ---
 
 ## Technical Architecture
@@ -106,8 +119,8 @@ A 6-step interactive walkthrough covers: (1) who needs action first, read from t
 | Frontend | Vanilla JS (ES modules) | Zero frameworks, zero build step |
 | Charts | Hand-rolled SVG | Interactive tooltips, responsive viewBox |
 | Styling | CSS custom properties | Light/dark theme, system preference detection |
-| Offline | Service worker (cache-first) | Cache `loadpulse-v16`, 19 cached entries (18 files plus navigation root); cleanup scoped to loadpulse- prefix |
-| Tests | node:test (built-in) | 706 deterministic unit tests |
+| Offline | Service worker (cache-first) | Cache `loadpulse-v17`, 24 cached entries (23 files plus navigation root); cleanup scoped to loadpulse- prefix |
+| Tests | node:test (built-in) | 819 deterministic unit tests |
 | Checks | Custom Node script | Syntax, zero external URLs, .nojekyll |
 | Hosting | GitHub Pages / static | .nojekyll for zero-config deployment |
 
@@ -123,7 +136,7 @@ All computation is pure deterministic JavaScript. The synthetic data generator u
 
 ## Testing
 
-**Verified test count: 706 tests, 706 passed, 0 failed, 0 skipped.**
+**Verified test count: 819 tests, 819 passed, 0 failed, 0 skipped.**
 
 ```bash
 npm test        # node --test tests/*.test.js
@@ -144,15 +157,17 @@ npm run check   # syntax + zero external URLs + .nojekyll
 | compare.js | 18 | Head-to-head metric deltas (ACWR, monotony, strain, readiness percentile, calibrated risk), priority action sentence generation, identical and tied selection guards, null calibratedRisk N/A formatting, mismatched season length handling (28d vs 112d), zone classification, close-call flags, determinism, red-zone priority detection |
 | triage.js | 13 | 7-day risk compounding, training-prevalence baseline, roster ranking, lead numbers matching the engine exactly, reactivity to roster changes, zone-specific action wording, ceiling round-down, load flag vs risk model disagreement, short-log N/A handling |
 | plan-session.js | 11 | Rest advice across redraws, sub-floor restarts, ceiling search cap, Tournament Week and Hard Week logs with no load on target (board, planner and export warnings), Day-1 plan never above the board figure, optimized taper after merely rendering the planner, coach-edit tracking and reset, preset tapers meeting the load rules and ending in the sweet spot, non-monotone gaps below a ceiling |
-| accessibility.test.js | 15 | Single `<h1>` on page (P1-1), service worker `loadpulse-v16` cache with `skipWaiting`/`clients.claim` chained inside `waitUntil` (P1-2/3), scoped `cache.match` with `ignoreSearch` (P2-1), awaited `cache.put` (P1-4), navigation-only offline fallback, WCAG 1.4.11 border contrast >= 3.0:1 in both themes (P1-5), WCAG AA text contrast preserved |
-| doc-parity.test.js | 31 | README and DEVPOST per-athlete AUC tables match live engine output to 4 decimals, ablation table means match live computation, all prose taper/ceiling/floor/ACWR claims (baseball, track, guard) match live engine output, 74-runner benchmark claims match precomputed summary, Wilson 95% CI values for all 4 ACWR bands verified, rule-based ceiling honesty language present, cache version v16 verified, zero stale fabricated numbers remain (expanded blocklist), elevator pitch char count header matches actual pitch length, claimed test count matches actual suite count, cross-doc cache version and guard ACWR consistency |
+| accessibility.test.js | 19 | Single `<h1>` on page (P1-1), service worker `loadpulse-v17` cache with `skipWaiting`/`clients.claim` chained inside `waitUntil` (P1-2/3), scoped `cache.match` with `ignoreSearch` (P2-1), awaited `cache.put` (P1-4), navigation-only offline fallback, WCAG 1.4.11 border contrast >= 3.0:1 in both themes (P1-5), WCAG AA text contrast preserved, `.copied` share-button confirmation state contrast >= 4.5:1 text and >= 3.0:1 border in both themes (P3-1) |
+| doc-parity.test.js | 31 | README and DEVPOST per-athlete AUC tables match live engine output to 4 decimals, ablation table means match live computation, all prose taper/ceiling/floor/ACWR claims (baseball, track, guard) match live engine output, 74-runner benchmark claims match precomputed summary, Wilson 95% CI values for all 4 ACWR bands verified, rule-based ceiling honesty language present, cache version v17 verified, zero stale fabricated numbers remain (expanded blocklist), elevator pitch char count header matches actual pitch length, claimed test count matches actual suite count, cross-doc cache version and guard ACWR consistency |
 | empirical-evidence.test.js | 50 | Wilson 95% CI exact values for all 4 real-runner ACWR bands, edge cases (zero rows, zero injuries, all injuries, small samples, custom z-scores), consistency with real-runners-summary.js, SVG chart accessibility attributes (role=img, aria-label, tabindex, data-role), integration wiring (main.js imports, index.html container), zero engine diff verification, zero em/en dashes in new code |
+| share-link.test.js | 93 | `#plan=` encode/decode round-trips (athlete, planner overrides, comparison state), deterministic compact base64url encoding, strict schema validation (versions, athlete ids, load ranges, array shapes, extra keys), 50+ hostile fuzz inputs (XSS, SQL injection, prototype pollution, invalid UTF-8, 1e999 overflow, nested arrays, double hashes, query injection) all decoding to null with zero throws, normalization edge cases |
+| print-sheet.test.js | 16 | Print-sheet model structure with live engine values (EWMA ACWR, Banister fitness/fatigue/readiness, rule-based Day-1 ceiling, personal cap), all 4 Lovdal 2021 bands with exact Wilson 95% CIs, rule-based and personal-cap disclosures, non-medical disclaimer, honest N/A degradation, textContent-only rendering statics, no second `<h1>`, zero em/en dashes, zero unseeded Math.random |
 
 ---
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 706 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, user interface, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 819 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated text, images, or code is presented as human-original work.
 
 ---
 

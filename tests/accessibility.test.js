@@ -66,15 +66,15 @@ describe('P1-1: single <h1> in index.html', () => {
 
 // ---------- P1-2/3/4 & P2-1: Service Worker ----------
 describe('Service Worker (sw.js) lifecycle', () => {
-  test('cache name is loadpulse-v16', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v16'"), 'sw.js should use loadpulse-v16 cache');
-    assert.ok(!SW_JS.includes("'loadpulse-v15'"), 'sw.js should not reference loadpulse-v15');
+  test('cache name is loadpulse-v17', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v17'"), 'sw.js should use loadpulse-v17 cache');
+    assert.ok(!SW_JS.includes("'loadpulse-v16'"), 'sw.js should not reference loadpulse-v16');
   });
 
-  test('version.js exports v16 constants', () => {
-    assert.ok(VERSION_JS.includes("'16.0.0'"), 'version.js should export 16.0.0');
-    assert.ok(VERSION_JS.includes("'v16'"), 'version.js should export v16 label');
-    assert.ok(VERSION_JS.includes("'loadpulse-v16'"), 'version.js should export loadpulse-v16 cache name');
+  test('version.js exports v17 constants', () => {
+    assert.ok(VERSION_JS.includes("'17.0.0'"), 'version.js should export 17.0.0');
+    assert.ok(VERSION_JS.includes("'v17'"), 'version.js should export v17 label');
+    assert.ok(VERSION_JS.includes("'loadpulse-v17'"), 'version.js should export loadpulse-v17 cache name');
   });
 
   test('skipWaiting is chained inside install waitUntil', () => {
@@ -167,5 +167,43 @@ describe('P1-5: border contrast meets WCAG 1.4.11 (>= 3.0:1)', () => {
       const c = contrastRatio(text, bg);
       assert.ok(c >= 4.5, `${theme} --text vs --bg: ${c.toFixed(2)} < 4.5`);
     }
+  });
+});
+
+// ---------- P3-1: Copy Share Link .copied confirmation state (v17) ----------
+describe('P3-1: .copied state meets WCAG AA in both themes', () => {
+  test('light theme .copied text contrast >= 4.5:1', () => {
+    const bg = extractVar(STYLES_CSS, 'copied-bg', 'light');
+    const text = extractVar(STYLES_CSS, 'copied-text', 'light');
+    assert.ok(bg && text, 'Could not extract light .copied variables');
+    const c = contrastRatio(text, bg);
+    assert.ok(c >= 4.5, `light .copied text vs bg: ${c.toFixed(2)} < 4.5`);
+  });
+
+  test('dark theme .copied text contrast >= 4.5:1', () => {
+    const bg = extractVar(STYLES_CSS, 'copied-bg', 'dark');
+    const text = extractVar(STYLES_CSS, 'copied-text', 'dark');
+    assert.ok(bg && text, 'Could not extract dark .copied variables');
+    const c = contrastRatio(text, bg);
+    assert.ok(c >= 4.5, `dark .copied text vs bg: ${c.toFixed(2)} < 4.5`);
+  });
+
+  test('.copied border meets WCAG 1.4.11 (>= 3.0:1) against page surfaces in both themes', () => {
+    for (const theme of ['light', 'dark']) {
+      const border = extractVar(STYLES_CSS, 'copied-border', theme);
+      const bg = extractVar(STYLES_CSS, 'bg', theme);
+      const bgElevated = extractVar(STYLES_CSS, 'bg-elevated', theme);
+      assert.ok(border && bg && bgElevated, `Could not extract ${theme} .copied border variables`);
+      const cBg = contrastRatio(border, bg);
+      const cElev = contrastRatio(border, bgElevated);
+      assert.ok(cBg >= 3.0, `${theme} .copied border vs --bg: ${cBg.toFixed(2)} < 3.0`);
+      assert.ok(cElev >= 3.0, `${theme} .copied border vs --bg-elevated: ${cElev.toFixed(2)} < 3.0`);
+    }
+  });
+
+  test('styles.css defines a .btn.copied rule using the copied variables', () => {
+    assert.ok(STYLES_CSS.includes('.btn.copied'), 'missing .btn.copied rule');
+    assert.ok(STYLES_CSS.includes('var(--copied-bg)'), 'missing --copied-bg usage');
+    assert.ok(STYLES_CSS.includes('var(--copied-text)'), 'missing --copied-text usage');
   });
 });
