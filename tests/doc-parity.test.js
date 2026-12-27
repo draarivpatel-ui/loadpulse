@@ -306,13 +306,13 @@ describe('doc-parity: README.md matches live engine output', () => {
     }
   });
 
-  test('cache version is loadpulse-v21', () => {
-    assert.ok(README.includes('loadpulse-v21'), 'README must reference loadpulse-v21 cache');
-    assert.ok(!README.includes('loadpulse-v20'), 'README must not reference loadpulse-v20 cache');
+  test('cache version is loadpulse-v22', () => {
+    assert.ok(README.includes('loadpulse-v22'), 'README must reference loadpulse-v22 cache');
+    assert.ok(!README.includes('loadpulse-v21'), 'README must not reference loadpulse-v21 cache');
   });
 
-  test('version header is v21', () => {
-    assert.ok(README.includes('# LoadPulse v21'), 'README title must be LoadPulse v21');
+  test('version header is v22', () => {
+    assert.ok(README.includes('# LoadPulse v22'), 'README title must be LoadPulse v22');
   });
 });
 
@@ -414,9 +414,9 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     }
   });
 
-  test('cache version is loadpulse-v21', () => {
-    assert.ok(DEVPOST.includes('loadpulse-v21'), 'DEVPOST must reference loadpulse-v21 cache');
-    assert.ok(!DEVPOST.includes('loadpulse-v20'), 'DEVPOST must not reference loadpulse-v20 cache');
+  test('cache version is loadpulse-v22', () => {
+    assert.ok(DEVPOST.includes('loadpulse-v22'), 'DEVPOST must reference loadpulse-v22 cache');
+    assert.ok(!DEVPOST.includes('loadpulse-v21'), 'DEVPOST must not reference loadpulse-v21 cache');
   });
 
   test('tagline header char count matches actual tagline length', () => {
@@ -456,7 +456,7 @@ describe('doc-parity: cross-doc consistency', () => {
   test('claimed test count in docs matches actual suite count', () => {
     // Expected count from `node --test tests/*.test.js` (npm test).
     // Update this constant AND the docs whenever tests are added or removed.
-    const EXPECTED_TEST_COUNT = 1077;
+    const EXPECTED_TEST_COUNT = 1103;
     const readmeMatch = README.match(/(\d+) tests, \d+ passed/);
     assert.ok(readmeMatch, 'README must claim a test count');
     assert.equal(parseInt(readmeMatch[1], 10), EXPECTED_TEST_COUNT,

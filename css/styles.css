@@ -249,8 +249,8 @@ strong, b { font-weight: 700; }
   right: 0;
   background: linear-gradient(to left, var(--bg), transparent);
 }
-.tab-bar-wrapper.can-scroll-left::before { opacity: 1; }
-.tab-bar-wrapper.can-scroll-right::after { opacity: 1; }
+.tab-bar-wrapper.can-scroll-left::before { left: 44px; opacity: 1; }
+.tab-bar-wrapper.can-scroll-right::after { right: 44px; opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .tab-bar-wrapper::before,
   .tab-bar-wrapper::after { transition: none; }

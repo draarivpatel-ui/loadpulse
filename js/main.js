@@ -415,7 +415,8 @@ function scrollTabBar(direction) {
   const bar = $('tab-bar');
   if (!bar) return;
   const amount = Math.max(bar.clientWidth * 0.6, 120);
-  bar.scrollBy({ left: direction * amount, behavior: 'smooth' });
+  const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  bar.scrollBy({ left: direction * amount, behavior: reduceMotion ? 'auto' : 'smooth' });
 }
 
 function initTabScrollAffordance() {
