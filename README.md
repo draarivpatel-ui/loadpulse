@@ -7,7 +7,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 **Winning thesis:** "We tested the workload ratio on 74 real runners, found it barely predicts injury, and built a sideline planner that is honest about that."
 
 - **Live app:** https://aariv.xyz/loadpulse/
-- **Demo video:** https://youtu.be/OtZ-h6-V7yQ
+- **Demo video:** https://youtu.be/0Br9Pim53IQ
 - **Repository:** https://github.com/draarivpatel-ui/loadpulse
 - **Competition:** https://aqxanalyticsfive.devpost.com/
 
