@@ -1,4 +1,4 @@
-# LoadPulse v18
+# LoadPulse v19
 
 Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 
@@ -13,7 +13,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 ## Real-World Benchmark (74 Competitive Runners, CC0)
 
-LoadPulse v18 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
+LoadPulse v19 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
 
 | Metric | Value |
 |--------|-------|
@@ -65,16 +65,18 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
 
 8. **Ink-Friendly 1-Page Print Sideline Sheet (v17).** The Print Sideline Sheet button renders a clean `@media print` coach clearance sheet: the athlete's EWMA ACWR and zone, Banister fitness-fatigue readiness, the rule-based safe daily load ceiling with its explicit personal-cap disclosure (modeled risk labeled experimental and not used for the cap), the 74-runner Lovdal 2021 empirical injury-rate context with exact Wilson 95% CIs for all four ACWR bands, and a non-medical educational disclaimer. The sheet is hidden on screen, prints black-on-white with no ink-heavy fills, and is rendered with `textContent` only (no HTML sinks).
 
+9. **28-Day Return-to-Play Ramp-Up Planner (v19).** An interactive post-injury planner that makes the chronic-load denominator trap visible: after a simulated 7, 14, or 21-day layoff appended to the active athlete's logged history, the 28-day EWMA chronic load (the ACWR denominator) decays sharply, so even ordinary training days can spike the ratio above 1.5. The planner compares three concrete 28-day ramp protocols side by side, Conservative Ramp (+10%/wk), Standard Ramp (+15%/wk), and Aggressive Ramp (+25%/wk), computing every day's EWMA ACWR, Banister fitness-fatigue, and logistic injury risk by calling the real engine on the combined history + layoff + ramp series. A pure-DOM SVG chart plots all three ACWR trajectories on a fixed 0.5 to 2.2 domain with 1.3 caution and 1.5 high-risk reference lines; clickable >= 44x44px layoff buttons (7d/14d/21d) and interactive protocol cards (peak ACWR, high-risk day count, the day the athlete safely regains >= 90% of pre-layoff chronic load inside the safe zone) update live, with an OWASP-safe CSV export. An honest disclosure references the Lovdal 2021 CC0 benchmark and the rule-based personal-cap boundary and never claims clinical clearance. A concise RTP summary is integrated into the 1-page print sideline sheet via a `beforeprint` listener.
+
 A 6-step guided judge demo walks through every feature, opening on the red-zone basketball guard for immediate danger-zone detection.
 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v18`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v19`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
-- **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, optimizer projection chart, empirical injury-rate bar chart with Wilson 95% CI whiskers, and AUC comparison strip with 95% CI bars.
+- **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, optimizer projection chart, taper projection chart, 28-day return-to-play ACWR trajectory chart with 1.3/1.5 reference lines, empirical injury-rate bar chart with Wilson 95% CI whiskers, and AUC comparison strip with 95% CI bars.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
-- **Responsive.** Zero horizontal overflow at 390px (mobile) and 1280px (desktop).
+- **Responsive.** Zero horizontal overflow at 320px (mobile) and 1280px (desktop).
 - **CSV and JSON export.** Download full analysis reports for offline review.
 - **Custom CSV upload.** Drag and drop or file picker. Parses `date,load,injury,notes` format or sRPE mode `date,duration_min,rpe,injury,notes` (load = duration x RPE, Foster method) with full edge-case handling (quoted fields, embedded commas, CRLF). Rows with negative, infinite or non-numeric loads are skipped and reported. The downloadable template contains 35 days of sample data and passes the upload validator on round-trip.
 - **Side-by-side athlete comparison.** Roster table shows all athletes with current ACWR, coupling bias, ACWR-Only vs. Multi-Feature temporal and LOAO AUC (95% CI) with Brier vs. base-rate Brier, and recommended action.
@@ -108,8 +110,12 @@ loadpulse-aqx/
 │   │   ├── compare.js         # Head-to-head athlete comparison
 │   │   ├── triage.js          # Roster ranking + sideline verdict
 │   │   └── plan-session.js    # 7-day plan state + coach-edit tracking
+│   ├── taper.js               # Pre-race taper and readiness simulator (v18)
+│   ├── rtp.js                 # 28-day return-to-play ramp-up planner (v19)
 │   ├── charts/
-│   │   └── charts.js          # Interactive SVG chart library
+│   │   ├── charts.js          # Interactive SVG chart library
+│   │   ├── taper-chart.js     # Safe-DOM SVG taper projection chart (v18)
+│   │   └── rtp-chart.js       # Safe-DOM SVG RTP ACWR trajectory chart (v19)
 │   ├── data/
 │   │   ├── real-runners-summary.js  # Precomputed 74-runner CC0 benchmark
 │   │   ├── multiseed-ablation.js    # 50-seed ablation stability study
@@ -135,7 +141,9 @@ loadpulse-aqx/
 │   ├── doc-parity.test.js      # README/DEVPOST numbers match live engine output
 │   ├── empirical-evidence.test.js # Wilson CI, SVG accessibility, zero engine diff
 │   ├── share-link.test.js      # Share-link round-trips + 50+ hostile fuzz inputs
-│   └── print-sheet.test.js     # Print-sheet model, disclosures, wiring statics
+│   ├── print-sheet.test.js     # Print-sheet model, disclosures, wiring statics
+│   ├── taper.test.js           # Taper simulator math, engine parity, SW parity
+│   └── rtp.test.js             # RTP decay math, monotonicity, engine parity, OWASP CSV, WCAG contrast
 └── scripts/
     ├── check.js               # Syntax + zero-external-URL + .nojekyll check
     ├── build-real-runners.mjs # Rebuilds the CC0 real-runner benchmark summary
@@ -162,11 +170,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 923 deterministic unit tests (node --test)
+npm test        # Run 994 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 923 tests, 923 passed, 0 failed.**
+**Verified test count: 994 tests, 994 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -196,6 +204,7 @@ Tests cover:
 - Synthetic dataset determinism and ending-zone differentiation (red-zone, sweet-spot, undertrained, caution)
 - Shareable plan links (`#plan=`): encode/decode round-trips for athlete, planner overrides, and comparison state; deterministic compact base64url encoding; strict schema validation rejecting wrong versions, unknown athlete ids, malformed loads, and extra keys; 50+ hostile fuzz inputs (XSS strings, SQL injection, prototype-pollution keys, invalid UTF-8, overflowing 1e999 loads, nested arrays, double hashes, query-string injection) all decoding to null with zero throws
 - Print sideline sheet: live EWMA ACWR, Banister fitness/fatigue/readiness, rule-based Day-1 ceiling and personal cap matching the engine exactly, all 4 Lovdal 2021 ACWR bands with exact Wilson 95% CIs, explicit rule-based and personal-cap disclosures, non-medical disclaimer, honest N/A degradation for missing data, textContent-only rendering, and no second `<h1>`
+- Return-to-play planner (`js/rtp.js`): layoff chronic-load decay matching closed-form EWMA math, longer layoffs lowering starting chronic load and raising peak ACWR for the same comeback load, conservative ramps producing fewer or equal high-risk days than standard and aggressive ramps, exact day-by-day parity with direct EWMA ACWR / Banister / injuryRisk engine calls, safely-regained-90%-chronic day logic, zero-load and empty-history edge cases, OWASP CSV formula-injection neutralization on export, SHA-256 verified zero diff in all pre-existing `js/engine/` files and `LICENSE`, safe-DOM SVG construction, `loadpulse-v19` SW parity and precache list, 44px touch targets, WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 lines) for all new chart colors in light and dark themes, and zero em/en dashes
 
 ## Validated Model Performance
 
@@ -282,7 +291,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 923 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 994 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

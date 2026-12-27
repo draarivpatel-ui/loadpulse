@@ -32,12 +32,17 @@ import {
   computeTaperProjection, computeAllStrategies, TAPER_DISCLOSURE,
 } from './taper.js';
 import {
+  RTP_LAYOFFS, DEFAULT_LAYOFF, RTP_PROTOCOLS, RTP_PROTOCOL_IDS,
+  computeAllProtocols, buildRTPCsv, RTP_DISCLOSURE,
+} from './rtp.js';
+import {
   renderACWRChart, renderFitnessFatigueChart, renderROCChart,
   renderCalibrationChart, renderRiskMatrix, renderRiskZoneChart,
   renderOptimizerChart, renderReliabilityDiagram, renderHeadToHeadChart,
   renderEmpiricalInjuryRateChart, renderAUCComparisonStrip,
 } from './charts/charts.js';
 import { renderTaperChart } from './charts/taper-chart.js';
+import { renderRTPChart } from './charts/rtp-chart.js';
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
 import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
@@ -71,6 +76,8 @@ const state = {
   compareAthleteB: null,
   taperHorizon: DEFAULT_HORIZON,
   taperStrategy: 'keep',
+  rtpLayoff: DEFAULT_LAYOFF,
+  rtpFocus: null,
 };
 
 const WARMUP_DAYS = 7;
@@ -1102,6 +1109,7 @@ function renderOptimizerPanel() {
   renderOptimizerPlan();
   updateOptimizerProjection();
   renderTaperSimulator();
+  renderRTPPlanner();
 }
 
 /* ============================================================
@@ -1206,6 +1214,118 @@ function renderTaperSimulator() {
   if (disclosureEl) {
     disclosureEl.textContent = TAPER_DISCLOSURE;
   }
+}
+
+/* ============================================================
+   v19: 28-Day Return-to-Play Ramp-Up Planner
+   ============================================================ */
+
+function renderRTPPlanner() {
+  const ds = state.activeDataset;
+  if (!ds) return;
+
+  const analysis = getActiveAnalysis();
+  if (!analysis) return;
+
+  const layoff = state.rtpLayoff;
+  const focus = state.rtpFocus;
+  const { loads } = analysis;
+
+  // Compute all three protocols for side-by-side comparison
+  const allProjections = computeAllProtocols(loads, layoff, {
+    riskCoef: state.pooledCoef || {},
+  });
+
+  // Update layoff button active states
+  document.querySelectorAll('.rtp-layoff-btn').forEach((btn) => {
+    const active = parseInt(btn.getAttribute('data-layoff'), 10) === layoff;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+
+  // Render the SVG chart with all three protocol curves (safe DOM)
+  const chartEl = $('rtp-chart');
+  if (chartEl) {
+    renderRTPChart(chartEl, {
+      projections: allProjections,
+      protocolIds: RTP_PROTOCOL_IDS,
+      layoffDays: layoff,
+      focusProtocolId: focus,
+      height: 340,
+    });
+  }
+
+  // Render the interactive protocol comparison cards (safe DOM)
+  const cardsEl = $('rtp-cards');
+  if (cardsEl) {
+    cardsEl.replaceChildren();
+    for (const id of RTP_PROTOCOL_IDS) {
+      const p = allProjections[id];
+      const s = p.summary;
+      const tone = s.peakACWR !== null ? acwrZone(s.peakACWR) : 'unknown';
+
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = `rtp-card ${tone}${focus === id ? ' active' : ''}`;
+      card.setAttribute('data-protocol', id);
+      card.setAttribute('aria-pressed', focus === id ? 'true' : 'false');
+
+      const label = document.createElement('span');
+      label.className = 'rtp-card-label';
+      label.textContent = p.protocol.label;
+      card.appendChild(label);
+
+      const rows = [
+        ['Peak ACWR', s.peakACWR !== null ? `${s.peakACWR.toFixed(2)} (day ${s.peakACWRDay})` : 'N/A'],
+        ['High-risk days (ACWR > 1.5)', String(s.highRiskDays)],
+        ['Safely regains 90% chronic load', s.dayRegains90 !== null ? `Day ${s.dayRegains90}` : 'Not within 28 days'],
+        ['Chronic load at return', p.preLayoffChronicLoad > 0 ? `${((p.chronicAtReturn / p.preLayoffChronicLoad) * 100).toFixed(0)}% of pre-layoff` : 'N/A'],
+        ['Chronic recovery by day 28', p.preLayoffChronicLoad > 0 ? `${s.chronicRecoveryPct.toFixed(0)}%` : 'N/A'],
+      ];
+      const list = document.createElement('span');
+      list.className = 'rtp-card-rows';
+      for (const [k, v] of rows) {
+        const row = document.createElement('span');
+        row.className = 'rtp-card-row';
+        const kEl = document.createElement('span');
+        kEl.className = 'rtp-card-k';
+        kEl.textContent = k;
+        const vEl = document.createElement('span');
+        vEl.className = 'rtp-card-v';
+        vEl.textContent = v;
+        row.appendChild(kEl);
+        row.appendChild(vEl);
+        list.appendChild(row);
+      }
+      card.appendChild(list);
+
+      card.addEventListener('click', () => {
+        state.rtpFocus = state.rtpFocus === id ? null : id;
+        renderRTPPlanner();
+      });
+      cardsEl.appendChild(card);
+    }
+  }
+
+  // Set the disclosure text
+  const disclosureEl = $('rtp-disclosure');
+  if (disclosureEl) {
+    disclosureEl.textContent = RTP_DISCLOSURE;
+  }
+}
+
+/** Export the RTP comparison for the active athlete as an OWASP-safe CSV. */
+function handleRTPExportCSV() {
+  const ds = state.activeDataset;
+  if (!ds) return;
+  const analysis = getActiveAnalysis();
+  if (!analysis) return;
+  const allProjections = computeAllProtocols(analysis.loads, state.rtpLayoff, {
+    riskCoef: state.pooledCoef || {},
+  });
+  const csv = buildRTPCsv(allProjections, state.rtpLayoff, ds.name);
+  const safeName = ds.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+  downloadFile(csv, `loadpulse-rtp-${safeName}-${state.rtpLayoff}d.csv`, 'text/csv');
 }
 
 /** Risk-model options shared by the ceiling, the auto-taper and plan validation. */
@@ -1864,6 +1984,12 @@ function renderPrintSheet(model) {
   table.appendChild(tbody);
   runnersSec.appendChild(table);
 
+  if (model.rtp) {
+    const rtpSec = addSection(model.rtp.heading);
+    addRows(rtpSec, model.rtp.rows);
+    addNote(rtpSec, model.rtp.note);
+  }
+
   const disclosuresSec = addSection('Disclosures');
   for (const d of model.disclosures) addNote(disclosuresSec, d);
 
@@ -1873,8 +1999,8 @@ function renderPrintSheet(model) {
   body.appendChild(disclaimer);
 }
 
-/** Populate the print sheet for the active athlete, then open the print dialog. */
-function handlePrintSheet() {
+/** Populate the print sheet for the active athlete (no print dialog). */
+function populatePrintSheet() {
   const ds = state.activeDataset;
   if (!ds) return;
   const analysis = getActiveAnalysis();
@@ -1883,6 +2009,19 @@ function handlePrintSheet() {
   const ceilingResult = computeSafeDailyLoadCeiling(ds.loads, { days: 7, ...riskLimits() });
   const day1 = ceilingResult.ceilings[0] || null;
   const readyPct = readinessPercentile(analysis.banister.readiness);
+
+  // Compact RTP summary for the selected layoff duration
+  const rtpProjections = computeAllProtocols(analysis.loads, state.rtpLayoff, {
+    riskCoef: state.pooledCoef || {},
+  });
+  const rtpRows = RTP_PROTOCOL_IDS.map((id) => {
+    const p = rtpProjections[id];
+    const s = p.summary;
+    const peak = s.peakACWR !== null ? s.peakACWR.toFixed(2) : 'N/A';
+    const day90 = s.dayRegains90 !== null ? `day ${s.dayRegains90}` : 'not within 28d';
+    return [p.protocol.shortLabel, `peak ACWR ${peak} | ${s.highRiskDays} high-risk days | 90% chronic ${day90}`];
+  });
+
   const model = buildPrintSheetModel({
     athleteName: ds.name,
     sport: ds.sport,
@@ -1900,8 +2039,14 @@ function handlePrintSheet() {
       message: ceilingResult.message,
     },
     runners: REAL_RUNNERS_SUMMARY,
+    rtp: { layoffDays: state.rtpLayoff, rows: rtpRows },
   });
   renderPrintSheet(model);
+}
+
+/** Populate the print sheet for the active athlete, then open the print dialog. */
+function handlePrintSheet() {
+  populatePrintSheet();
   window.print();
 }
 
@@ -2028,6 +2173,21 @@ function init() {
       renderTaperSimulator();
     });
   });
+
+  // v19: RTP planner controls
+  document.querySelectorAll('.rtp-layoff-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.rtpLayoff = parseInt(btn.getAttribute('data-layoff'), 10);
+      renderRTPPlanner();
+    });
+  });
+  const rtpExportBtn = $('rtp-export-csv');
+  if (rtpExportBtn) {
+    rtpExportBtn.addEventListener('click', handleRTPExportCSV);
+  }
+
+  // v19: keep the print sheet (with RTP summary) current for Ctrl+P / menu print
+  window.addEventListener('beforeprint', populatePrintSheet);
 
   // Coach actions: share link + print sideline sheet (v17+)
   $('share-link-btn').addEventListener('click', handleCopyShareLink);

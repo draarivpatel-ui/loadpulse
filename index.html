@@ -289,6 +289,26 @@
         <div id="taper-comparison" class="comparison-table-container"></div>
         <p class="table-note" id="taper-disclosure"></p>
       </div>
+
+      <!-- ===== v19: 28-Day Return-to-Play Ramp-Up Planner ===== -->
+      <div class="card" id="rtp-card">
+        <h2>Return-to-Play Ramp-Up Planner (28 Days)</h2>
+        <p class="table-note">After a layoff the chronic workload denominator decays sharply, so even ordinary training days can spike EWMA ACWR above 1.5. Compare three 28-day ramp protocols for the active athlete.</p>
+        <div class="controls-row">
+          <span class="control-label" id="rtp-layoff-label">Layoff duration</span>
+          <div id="rtp-layoff-tabs" class="rtp-layoff-tabs" role="group" aria-labelledby="rtp-layoff-label">
+            <button class="btn btn-outline rtp-layoff-btn" type="button" data-layoff="7" aria-pressed="false">7d</button>
+            <button class="btn btn-outline rtp-layoff-btn active" type="button" data-layoff="14" aria-pressed="true">14d</button>
+            <button class="btn btn-outline rtp-layoff-btn" type="button" data-layoff="21" aria-pressed="false">21d</button>
+          </div>
+        </div>
+        <div id="rtp-chart" class="chart-container chart-tall"></div>
+        <div id="rtp-cards" class="rtp-cards"></div>
+        <div class="optimizer-actions">
+          <button id="rtp-export-csv" class="btn btn-outline" type="button">Export RTP CSV</button>
+        </div>
+        <p class="table-note" id="rtp-disclosure"></p>
+      </div>
     </section>
 
     <!-- ===== COMPARE ATHLETES ===== -->

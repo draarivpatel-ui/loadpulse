@@ -41,6 +41,7 @@ function fmtPct2(v) {
  * @param {number|null} input.readinessPct - trailing 42-day percentile (0-100)
  * @param {object} input.ceiling - {day1Load, withinTarget, personalCap, message}
  * @param {object} input.runners - REAL_RUNNERS_SUMMARY-shaped object
+ * @param {object} [input.rtp] - optional RTP summary {layoffDays, rows: [[label, value], ...]}
  * @returns {object} plain-data view model for the print sheet
  */
 export function buildPrintSheetModel(input) {
@@ -99,6 +100,13 @@ export function buildPrintSheetModel(input) {
       summaryLine: `${(runners.totalRows ?? 0).toLocaleString('en-US')} athlete-weeks, ${runners.totalInjuries ?? 0} injuries`,
       bands: bandRows,
     },
+    rtp: input.rtp && Array.isArray(input.rtp.rows) && input.rtp.rows.length > 0
+      ? {
+          heading: `Return-to-Play Ramp (28 days after a ${input.rtp.layoffDays}-day layoff)`,
+          rows: input.rtp.rows.map(([label, value]) => [String(label), String(value)]),
+          note: 'Rule-based planning aid, not clinical clearance.',
+        }
+      : null,
     disclosures,
     disclaimer: 'Educational planning aid only. Not medical advice. Demonstration data. Consult a qualified sports scientist or physician before making real athlete decisions.',
   };
