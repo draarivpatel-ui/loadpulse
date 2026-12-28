@@ -1,5 +1,5 @@
 /**
- * Ink-Friendly Coach Sideline Clearance Sheet (v17+)
+ * Ink-Friendly Coach Sideline Planning Sheet (v17+)
  *
  * Builds a pure view model for the 1-page `@media print` sheet: the
  * athlete's EWMA ACWR, Banister fitness-fatigue readiness, the rule-based

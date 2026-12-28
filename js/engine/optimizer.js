@@ -808,9 +808,8 @@ function findGaps(ceiling, meetsLimits) {
  * @param {boolean} [opts.ruleBasedOnly=false] - when true, the ceiling is driven by
  *   transparent load rules ONLY (ACWR band, personal cap, pre-spike median, ramp limit).
  *   Model-predicted risk is computed for display but NEVER constrains the cap.
- * @param {boolean} [opts.modelGated=false] - whether the model passed automatic gating
- *   (pooled temporal BSS > 0 AND temporal AUC 95% CI lower bound > 0.5). When false,
- *   model risk is labeled "experimental, not used for the cap".
+ * @param {boolean} [opts.modelGated=false] - legacy flag, always false in this build.
+ *   The cap is always rule-based; model risk is labeled "experimental, not used for the cap".
  * @returns {{ceilings: object[], targetRisk: number, maxSafeACWR: number, modelType: string, avgCeiling: number, allWithinTarget: boolean, message: string, ruleBasedOnly: boolean, modelGated: boolean, personalCap: number, preSpikeMedian: number}}
  */
 export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {

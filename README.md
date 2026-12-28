@@ -57,7 +57,7 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
 
    **Reading the plan.** The board shows tomorrow's Day 1 ceiling. Auto-Suggest recomputes each day's ceiling using the preceding planned loads, so the Day 7 target can exceed tomorrow's ceiling. The separate ceiling table assumes training at the listed loads and keeps the starting search cap for all seven days. Risk can rise at lower loads, so the app lists ranges below a ceiling that fail the limits. When no tested load qualifies, `withinTarget: false` flags rest or recovery and the board, planner and exports show the remaining risk and ACWR.
 
-5. **Head-to-Head Athlete Comparison.** A dedicated "Compare Athletes" tab lets coaches pick any two roster athletes (including uploaded CSV athletes of any season length) and immediately see: an overlaid dual-athlete SVG trajectory chart (ACWR solid lines + calibrated risk dashed lines), a metric delta table (ACWR, Foster Monotony, Training Strain, Banister Readiness, Calibrated Risk %, Close-Call flag), and a plain-language "Priority Action" sentence explaining which athlete needs load reduction first and why (with clean tie and identical-selection handling).
+5. **Head-to-Head Athlete Comparison.** A dedicated "Compare Athletes" tab lets coaches pick any two roster athletes (including uploaded CSV athletes of any season length) and immediately see: an overlaid dual-athlete SVG trajectory chart (ACWR solid lines + modeled risk (experimental) dashed lines), a metric delta table (ACWR, Foster Monotony, Training Strain, Banister Readiness, Modeled Risk % (experimental), Close-Call flag), and a plain-language "Priority Action" sentence explaining which athlete needs load reduction first and why (with clean tie and identical-selection handling).
 
 6. **Publication-Grade Reliability Diagram.** A crisp responsive SVG reliability diagram paired beside the ROC Curve in the Model Validation panel plots predicted risk vs empirical injury rate for both the ACWR-Only and Multi-Feature models against the perfect-calibration diagonal (y = x), with bin count labels, interactive tooltips, and a collapsible single-model 10-bin breakdown. **Causal Brier Skill Score (BSS = 1 - Brier / BS_ref(p_train))** and **Expected Calibration Error (ECE)** are computed on strictly causal post-warm-up temporal holdout and LOAO-CV predictions for both models and displayed in the comparison table and stat cards.
 
@@ -91,7 +91,7 @@ A 6-step guided judge demo walks through every feature, opening on the red-zone 
 - **Head-to-head comparison mode.** Pick any two athletes for an overlaid trajectory chart, metric delta table, and plain-language priority action sentence.
 - **Brier Skill Score and ECE.** Every validation split reports causal BSS (vs training-set prevalence `p_train`) and ECE alongside AUC and Brier, with a dual-model reliability diagram for visual calibration assessment.
 - **Highest Load Within Limits.** The taper planner runs a deterministic dense grid scan plus local refinement to find the highest tested daily load (AU) within 2.5x the starting chronic load average for each of the next 7 days that satisfies the transparent load rules: projected ACWR <= 1.30, the personal cap, and (when post-spike) the pre-spike median. Modeled injury risk is experimental and does not constrain the cap. When no load qualifies, it shows a warning with the remaining risk and ACWR instead of a ceiling. Includes a penalized Fisher-information / delta-method upper 95% CI, in the app and in exports.
-- **Sideline triage board.** The Overview opens on the athlete to act on first, ranked by the same priority score as the head-to-head view (zone severity, calibrated daily risk, close-call flag). It shows EWMA and rolling uncoupled ACWR, 7-day injury risk, and tomorrow's load ceiling (or a rest / recovery warning when no load meets the limits), all recomputed when a CSV is loaded. 7-day risk is `1 - product(1 - p_day)` from the multi-feature model if the last 7 loads repeat, against the training prevalence compounded over the same 7 days; both treat days as conditionally independent. When the load flag and the risk model disagree, the board says so. **Open Taper Plan** opens an optimized plan for that athlete, and only a plan the coach edited by hand is kept.
+- **Sideline triage board.** The Overview opens on the athlete to act on first, ranked by the same priority score as the head-to-head view (zone severity, modeled daily risk (experimental), close-call flag). It shows EWMA and rolling uncoupled ACWR, 7-day injury risk, and tomorrow's load ceiling (or a rest / recovery warning when no load meets the limits), all recomputed when a CSV is loaded. 7-day risk is `1 - product(1 - p_day)` from the multi-feature model if the last 7 loads repeat, against the training prevalence compounded over the same 7 days; both treat days as conditionally independent. When the load flag and the risk model disagree, the board says so. **Open Taper Plan** opens an optimized plan for that athlete, and only a plan the coach edited by hand is kept.
 - **Close-call warnings.** The taper optimizer flags borderline athletes whose current ACWR sits within +/-0.05 of the 0.80 or 1.30 sweet-spot decision thresholds, signaling that final decisions require coach judgment without firing spuriously on clearly red-zone or clearly safe athletes.
 
 ## Project Structure
@@ -185,11 +185,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 1251 deterministic unit tests (node --test)
+npm test        # Run 1254 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 1251 tests, 1251 passed, 0 failed.**
+**Verified test count: 1254 tests, 1254 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -306,7 +306,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 1251 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 1254 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

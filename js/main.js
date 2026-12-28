@@ -2468,7 +2468,10 @@ function init() {
       renderTaperSimulator();
     });
   }
+  // Sync taper strategy button labels from TAPER_STRATEGIES so they can never drift
   document.querySelectorAll('.taper-strategy-btn').forEach((btn) => {
+    const strategy = TAPER_STRATEGIES[btn.getAttribute('data-strategy')];
+    if (strategy) btn.textContent = strategy.label;
     btn.addEventListener('click', () => {
       state.taperStrategy = btn.getAttribute('data-strategy');
       renderTaperSimulator();

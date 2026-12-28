@@ -30,13 +30,14 @@ import {
   computeRTPProjection, computeAllProtocols, RTP_PROTOCOL_IDS, RTP_DAYS,
 } from '../js/rtp.js';
 import {
-  computeTaperProjection, buildRaceDayVerdict, TAPER_DISCLOSURE, TAPER_STRATEGY_IDS,
+  computeTaperProjection, buildRaceDayVerdict, TAPER_DISCLOSURE, TAPER_STRATEGY_IDS, TAPER_STRATEGIES,
 } from '../js/taper.js';
 import { RTP_DISCLOSURE } from '../js/rtp.js';
 import { computeHeadToHead } from '../js/engine/compare.js';
 import { buildPrintSheetModel } from '../js/ui/print-sheet.js';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
+const INDEX_HTML = readFileSync(join(ROOT, 'index.html'), 'utf8');
 const MAIN_JS = readFileSync(join(ROOT, 'js/main.js'), 'utf8');
 const CHARTS_JS = readFileSync(join(ROOT, 'js/charts/charts.js'), 'utf8');
 const COMPARE_JS = readFileSync(join(ROOT, 'js/engine/compare.js'), 'utf8');
@@ -517,5 +518,32 @@ describe('v24 additional fixes and hygiene', () => {
     ]) {
       assert.ok(!content.includes(forbidden), `${name} contains an absolute user path`);
     }
+  });
+});
+
+// ============================================================
+// R2 polish: taper button labels match TAPER_STRATEGIES
+// ============================================================
+
+describe('v24 R2: taper button labels match TAPER_STRATEGIES', () => {
+  test('index.html does not contain the stale "Exponential Taper" label', () => {
+    assert.ok(!INDEX_HTML.includes('Exponential Taper'),
+      'index.html must not contain "Exponential Taper"');
+  });
+
+  test('index.html taper buttons match TAPER_STRATEGIES labels', () => {
+    for (const id of TAPER_STRATEGY_IDS) {
+      const label = TAPER_STRATEGIES[id].label;
+      const btnPattern = new RegExp(
+        `data-strategy="${id}"[^>]*>${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}<`,
+      );
+      assert.ok(btnPattern.test(INDEX_HTML),
+        `index.html button for "${id}" must display "${label}"`);
+    }
+  });
+
+  test('main.js syncs taper button labels from TAPER_STRATEGIES on init', () => {
+    const sync = MAIN_JS.match(/TAPER_STRATEGIES\[btn\.getAttribute\('data-strategy'\)\]/);
+    assert.ok(sync, 'main.js must sync button labels from TAPER_STRATEGIES');
   });
 });
