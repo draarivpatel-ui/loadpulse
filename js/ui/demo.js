@@ -43,14 +43,14 @@ const DEMO_STEPS = [
     title: '7-Day Load Taper Planner',
     body: `<p>The <strong>What-If planner</strong> projects your next 7 days. Adjust any daily load and watch the projected ACWR update in real time.</p>
            <p>The planner opens on an optimized plan for the athlete on the board. <strong>Auto-Suggest Taper</strong> searches each day's load to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness. Each day uses the earlier planned loads. A forced cut below the load floor restarts the next ramp from that floor.</p>
-           <p>The <strong>Highest Load Within Limits</strong> is driven by transparent load rules only: the ACWR planning band, your personal cap (95th percentile of your historical loads), and a ramp limit. Modeled risk is labeled experimental and never drives the cap unless it passes automatic gating. If no tested load meets the limits, LoadPulse says so and calls for rest or recovery.</p>`,
+           <p>The <strong>Highest Load Within Limits</strong> is driven by transparent load rules only: the ACWR planning band, your personal cap (95th percentile of your historical loads), and a ramp limit. Modeled risk is labeled experimental and never drives the cap in this build. If no tested load meets the limits, LoadPulse says so and calls for rest or recovery.</p>`,
     action: { label: 'Open Taper Planner', tab: 'optimizer' },
   },
   {
     title: 'Your Data, Your Export',
     body: `<p>Upload your own athlete log as CSV (<code>date,load,injury,notes</code>) or sRPE mode (<code>date,duration_min,rpe,injury,notes</code>, where load = duration &times; RPE per Foster's method), or download the 35-day template to get started.</p>
-           <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and calibrated risk trajectories with metric deltas and a plain-language priority action, then export the full analysis (including daily load ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
-           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and 654 deterministic unit tests. v15 tested the workload ratio on 74 real competitive runners (CC0) and found it barely predicts injury. LoadPulse is honest about that.</p>`,
+           <p>Use <strong>Compare Athletes</strong> for head-to-head overlaid ACWR and modeled risk trajectories (experimental) with metric deltas and a plain-language priority action, then export the full analysis (including daily load ceilings) as <strong>CSV</strong> or <strong>JSON</strong>. The service worker caches every asset for full offline use.</p>
+           <p><strong>Thank you for judging LoadPulse.</strong> Built with rigorous sports science, zero external dependencies, and a large deterministic unit-test suite. The workload ratio was tested on 74 real competitive runners (CC0) and found to barely predict injury. LoadPulse is honest about that.</p>`,
     action: { label: 'Open Data & Export', tab: 'data' },
   },
 ];

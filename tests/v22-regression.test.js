@@ -141,12 +141,12 @@ describe('v22 regression: fade mask offset inside button edges (P2-2)', () => {
 });
 
 // ============================================================
-// (c) SW version bump to loadpulse-v23
+// (c) SW version bump to loadpulse-v24
 // ============================================================
 
-describe('v22 regression: SW cache version loadpulse-v23', () => {
-  test('sw.js CACHE_NAME is loadpulse-v23', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v23'"), 'sw.js must use loadpulse-v23');
+describe('v22 regression: SW cache version loadpulse-v24', () => {
+  test('sw.js CACHE_NAME is loadpulse-v24', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v24'"), 'sw.js must use loadpulse-v24');
     assert.ok(!SW_JS.includes("'loadpulse-v21'"), 'sw.js must not reference loadpulse-v21');
     assert.ok(!SW_JS.includes("'loadpulse-v20'"), 'sw.js must not reference loadpulse-v20');
   });
@@ -165,14 +165,14 @@ describe('v22 regression: SW cache version loadpulse-v23', () => {
   });
 
   test('version.js exports v23 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '23.0.0'"), 'version.js must export 23.0.0');
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v23'"), 'version.js must export v22');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v23'"), 'version.js must export loadpulse-v23');
+    assert.ok(VERSION_JS.includes("VERSION = '24.0.0'"), 'version.js must export 24.0.0');
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v24'"), 'version.js must export v22');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v24'"), 'version.js must export loadpulse-v24');
   });
 
-  test('package.json version is 23.0.0', () => {
+  test('package.json version is 24.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '23.0.0');
+    assert.equal(pkg.version, '24.0.0');
   });
 });
 

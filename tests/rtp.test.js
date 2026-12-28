@@ -40,17 +40,21 @@ const ZERO_LOADS = new Array(28).fill(0);
 
 // SHA-256 of every pre-existing js/engine/ file and LICENSE at the v18 base
 // (commit 240b696). v19 must keep a 0 diff in all of them.
+// v24 policy: these files must stay byte-identical to the v23 HEAD.
+// v24 intentionally modifies js/engine/optimizer.js, triage.js,
+// injury-risk.js, compare.js and roster-triage.js (Astra judge fixes), so
+// they are no longer pinned here. LICENSE and the 74-runner empirical
+// benchmark math (data file, Wilson CI, build script) stay strictly intact.
 const ENGINE_BASE_SHA256 = {
   'js/engine/ablation.js': '58c81254f5944b30d12e11b096d9cb8c136a838876d802f6c63d6d1309d45c14',
   'js/engine/banister.js': 'fa7f48fe0f68dc2f60bf76d78e140d7122f199b7ec67cb6e49591a7502862f98',
-  'js/engine/compare.js': '8c3e51e8e977b7f776c3fc4529dc215bef58035a407e64620d2e8536fe411314',
   'js/engine/csv.js': 'd6cab6a421e73d9664088a119823c913ef93501382d6d041871b7915a7401da9',
   'js/engine/datasets.js': 'e43d2096ed9ed746aea2eaae1640497b80d2f54426a73ad6f23d67adf282b6b3',
   'js/engine/ewma.js': '8e036f9e1de241dc392ae2316d8eacfa7031072365f22d23e7192df9c6badeb2',
-  'js/engine/injury-risk.js': 'be6ebb94776db384d127d01deee70f103ebd8b1610e92159e2914efdea48a189',
-  'js/engine/optimizer.js': 'b11ad5e12486c014d7cf6c3d313292e8dd55883176de149deb3591e467dfa916',
   'js/engine/plan-session.js': 'aa8d3016cc03c56accf31262128d47909f4c0828000802499263628526316024',
-  'js/engine/triage.js': 'fb73f2495d152bd11093589cefcdffcb1d5634740317f5a9f7743f8256af52e6',
+  'js/data/real-runners-summary.js': '198c17b1d3eca97a4dc8517abefaf23706852d391996cebab3f59d097249be74',
+  'js/data/wilson.js': '1e2959486cda0f2308e670294bb31f2a3ecefde76da606fbadca18beb0842605',
+  'scripts/build-real-runners.mjs': '85ab0e9531c73b8fbfb830a91beb784e674194665e043cde97838c9100d95cc4',
   'LICENSE': '7c232d96fe3f7589c3b4830806743f1da9194ee0ea10ba34d8bab022e7052939',
 };
 
@@ -309,10 +313,13 @@ describe('rtp: exact parity with the real EWMA/Banister/injury-risk engine', () 
         for (const L of RTP_LAYOFFS) {
           const p = computeRTPProjection(history, id, L, { riskCoef: { b0: -2.5, b1: 0, b2: 3.0 } });
           const sim = buildRTPSimulation(history, id, L);
-          const acuteSeries = ewma(sim.allLoads, LAMBDA_ACUTE);
-          const chronicSeries = ewma(sim.allLoads, LAMBDA_CHRONIC);
-          const acwrSeries = ewmaACWR(sim.allLoads);
-          const ban = banister(sim.allLoads);
+          // v24: the projection simulates the cap-clamped ramp (p.rampLoads);
+          // the raw protocol ramp (sim.rampLoads) is kept for flagging.
+          const allLoads = [...history, ...new Array(L).fill(0), ...p.rampLoads];
+          const acuteSeries = ewma(allLoads, LAMBDA_ACUTE);
+          const chronicSeries = ewma(allLoads, LAMBDA_CHRONIC);
+          const acwrSeries = ewmaACWR(allLoads);
+          const ban = banister(allLoads);
           const readyPct = readinessPercentile(ban.readiness);
 
           assert.equal(p.days.length, RTP_DAYS);
@@ -320,7 +327,9 @@ describe('rtp: exact parity with the real EWMA/Banister/injury-risk engine', () 
             const idx = sim.rampStartIndex + i;
             const d = p.days[i];
             assert.equal(d.day, i + 1);
-            assert.equal(d.plannedLoad, sim.rampLoads[i]);
+            assert.equal(d.plannedLoad, p.rampLoads[i]);
+            assert.equal(d.rawPlannedLoad, sim.rampLoads[i]);
+            assert.equal(d.capExceeded, sim.rampLoads[i] > p.rampLoads[i] + 1e-9);
             assert.equal(d.acuteLoad, acuteSeries[idx]);
             assert.equal(d.chronicLoad, chronicSeries[idx]);
             assert.equal(d.acwr, acwrSeries[idx]);
@@ -613,8 +622,8 @@ describe('rtp: integration with real preset datasets', () => {
 // ============================================================
 
 describe('rtp: static hygiene and wiring', () => {
-  test('sw.js bumps the cache to loadpulse-v23 with the prefix scoped', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v23'"));
+  test('sw.js bumps the cache to loadpulse-v24 with the prefix scoped', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v24'"));
     assert.ok(SW_JS.includes("const CACHE_PREFIX = 'loadpulse-'"));
     assert.ok(!SW_JS.includes('loadpulse-v20'));
   });
@@ -632,10 +641,10 @@ describe('rtp: static hygiene and wiring', () => {
   });
 
   test('version.js and package.json are bumped to v23', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '23.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v23'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v23'"));
-    assert.ok(PACKAGE_JSON.includes('"version": "23.0.0"'));
+    assert.ok(VERSION_JS.includes("VERSION = '24.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v24'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v24'"));
+    assert.ok(PACKAGE_JSON.includes('"version": "24.0.0"'));
   });
 
   test('index.html contains the RTP planner card with 7d/14d/21d buttons', () => {
@@ -729,7 +738,7 @@ describe('rtp: static hygiene and wiring', () => {
     assert.ok(!cssRegion.includes('\u2014') && !cssRegion.includes('\u2013'), 'RTP CSS region contains a dash');
   });
 
-  test('zero diff in pre-existing js/engine/ files and LICENSE (SHA-256 vs v18 base)', () => {
+  test('zero diff in pinned engine files, benchmark math and LICENSE (SHA-256 vs v23 HEAD)', () => {
     for (const [relPath, expected] of Object.entries(ENGINE_BASE_SHA256)) {
       const actual = sha256File(relPath);
       assert.equal(actual, expected, `${relPath} was modified (expected 0 diff)`);

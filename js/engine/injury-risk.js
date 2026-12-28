@@ -280,6 +280,9 @@ export function bootstrapCI(predictions, labels, opts = {}) {
  */
 export function loaoCrossValidate(athleteData, opts = {}) {
   const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42, warmupDays = 0 } = opts;
+  // v24: LOAO is undefined with fewer than 2 athletes (zero training
+  // athletes would fabricate scores). Return no results instead.
+  if (!Array.isArray(athleteData) || athleteData.length < 2) return [];
   const results = [];
 
   for (let i = 0; i < athleteData.length; i++) {
@@ -969,6 +972,9 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
  */
 export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
   const { fitOpts = {}, bootstrapIterations = 1000, bootstrapSeed = 42, warmupDays = 0 } = opts;
+  // v24: LOAO is undefined with fewer than 2 athletes (zero training
+  // athletes would fabricate scores). Return no results instead.
+  if (!Array.isArray(athleteData) || athleteData.length < 2) return [];
   const results = [];
 
   for (let i = 0; i < athleteData.length; i++) {

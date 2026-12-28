@@ -8,9 +8,9 @@
  *
  * v13: The headline ceiling is driven by TRANSPARENT LOAD RULES ONLY
  * (ACWR planning band, personal cap, ramp limit). Model-predicted risk
- * is displayed as "experimental, not used for the cap" unless it passes
- * automatic gating (pooled temporal BSS > 0 AND temporal AUC 95% CI
- * lower bound > 0.5).
+ * is displayed as "experimental, not used for the cap". The app always
+ * runs rule-based in this build (ruleBasedOnly: true, modelGated: false
+ * at every call site); the modelGated option exists for future gated use.
  *
  * Pure deterministic JS. Zero external dependencies.
  */
@@ -51,7 +51,11 @@ export function computePersonalCap(loads) {
   if (baseline.length === 0) return Infinity;
   const sorted = [...baseline].sort((a, b) => a - b);
   const idx = Math.ceil(0.95 * sorted.length) - 1;
-  return sorted[Math.max(0, idx)];
+  const cap = sorted[Math.max(0, idx)];
+  // v24: a zero cap means no positive load was ever sustained in the
+  // baseline window, i.e. insufficient data, not "the athlete cannot
+  // train". Treat it as undefined so the cap never blocks a first plan.
+  return cap > 0 ? cap : Infinity;
 }
 
 /**
@@ -223,6 +227,11 @@ export function suggestTaper(historicalLoads, opts = {}) {
     absMax = Math.min(absMax, preSpikeMedian);
   }
 
+  // v24: when the load floor sits above the hard caps (e.g. a low personal
+  // cap after a spike), the floor yields to the caps so no planned day can
+  // ever exceed them.
+  const dayFloor = Math.min(loadFloor, absMax);
+
   // Last historical load for smoothness anchoring. If the last load is
   // an extreme outlier (> 3x chronic base), use the chronic base instead
   // to avoid anchoring the smoothness cap to a spike.
@@ -260,9 +269,9 @@ export function suggestTaper(historicalLoads, opts = {}) {
   for (let d = 0; d < days; d++) {
     // Binary search for the load that steers ACWR toward targetACWR.
     // Higher load -> higher ACWR (monotonic), so binary search is valid.
-    let lo = loadFloor;
+    let lo = dayFloor;
     let hi = absMax;
-    let bestLoad = loadFloor;
+    let bestLoad = dayFloor;
 
     for (let iter = 0; iter < 50; iter++) {
       const mid = (lo + hi) / 2;
@@ -282,7 +291,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
     // jumps (e.g. 427 -> 804 on Day 1) and ensures danger-zone tapers
     // monotonically reduce load rather than climb.
     const maxChange = prevLoad * maxDailyChangePct;
-    const smoothMin = Math.max(loadFloor, prevLoad - maxChange);
+    const smoothMin = Math.max(dayFloor, prevLoad - maxChange);
     const smoothMax = Math.min(absMax, prevLoad + maxChange);
 
     let suggestedLoad = Math.max(smoothMin, Math.min(smoothMax, bestLoad));
@@ -296,8 +305,8 @@ export function suggestTaper(historicalLoads, opts = {}) {
       suggestedLoad = Math.min(suggestedLoad, prevLoad);
     }
 
-    // Clamp to [loadFloor, absMax] and round to 1 decimal for practicality
-    suggestedLoad = Math.round(Math.max(loadFloor, Math.min(absMax, suggestedLoad)) * 10) / 10;
+    // Clamp to [dayFloor, absMax] and round to 1 decimal for practicality
+    suggestedLoad = Math.round(Math.max(dayFloor, Math.min(absMax, suggestedLoad)) * 10) / 10;
 
     if (limits) {
       const [limit] = computeSafeDailyLoadCeiling(
@@ -324,7 +333,7 @@ export function suggestTaper(historicalLoads, opts = {}) {
     });
 
     // Any sub-floor day, including rest, restarts the next ramp at the floor.
-    prevLoad = Math.max(suggestedLoad, loadFloor);
+    prevLoad = Math.max(suggestedLoad, dayFloor);
   }
 
   const finalACWR = plan.length > 0 ? plan[plan.length - 1].projectedACWR : currentACWR;
@@ -894,12 +903,15 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   }
   const covMatrix = computeLogisticCovariance(designMatrix, weightVec, l2);
 
-  // Quantized search bounds: floor >= loadFloor, cap <= absMax
+  // Quantized search bounds: floor >= loadFloor, cap <= absMax.
+  // When the bounds cross (e.g. the personal cap sits below the load floor),
+  // never raise the search maximum above the hard caps: search the full
+  // range down to zero instead, so no emitted ceiling can exceed the cap.
   let minSafeLoad = Math.ceil(loadFloor * 10) / 10;
   let maxSearchLoad = Math.floor(absMax * 10) / 10;
   if (maxSearchLoad < minSafeLoad) {
-    minSafeLoad = Math.round(loadFloor * 10) / 10;
-    maxSearchLoad = Math.max(minSafeLoad, Math.round(absMax * 10) / 10);
+    minSafeLoad = 0;
+    maxSearchLoad = Math.max(0, Math.floor(absMax * 10) / 10);
   }
 
   // Incremental causal state carried across planned days
@@ -937,19 +949,26 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
 
       const { pointRisk, upper95 } = predictWithUpper95(features, weightVec, covMatrix);
       const safeACWR = acwr === null || acwr <= maxSafeACWR;
+      // v24: enforce BOTH hard caps inside the predicate, so no candidate
+      // above the personal cap (or the pre-spike median when post-spike)
+      // can ever qualify, even if a caller widens the search bounds.
+      const withinPersonalCap = !Number.isFinite(personalCap) || candLoad <= personalCap + 1e-9;
+      const withinPreSpikeMedian = !isPostSpike || !Number.isFinite(preSpikeMedian) || candLoad <= preSpikeMedian + 1e-9;
+      const withinHardCaps = withinPersonalCap && withinPreSpikeMedian;
       // v13: When ruleBasedOnly, feasibility is determined by transparent load
       // rules ONLY (ACWR band + personal cap + pre-spike median, already
       // enforced via absMax). Model risk is displayed but never constrains.
       // When not ruleBasedOnly, model risk also constrains (legacy behavior).
-      const feasible = ruleBasedOnly
+      const feasible = withinHardCaps && (ruleBasedOnly
         ? safeACWR
-        : safeACWR && pointRisk <= targetRisk;
+        : safeACWR && pointRisk <= targetRisk);
       return {
         load: candLoad,
         risk: pointRisk,
         upper95,
         acwr,
         safeACWR,
+        withinHardCaps,
         feasible,
         nextAcute,
         nextChronic,
@@ -1046,10 +1065,10 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
       }
     } else {
       // No grid point satisfies both constraints simultaneously.
-      // Check if any grid point satisfies the ACWR safety ceiling.
+      // Check if any grid point satisfies the ACWR safety ceiling within the hard caps.
       let bestSafeIdx = -1;
       for (let i = 0; i < gridEvals.length; i++) {
-        if (!gridEvals[i].safeACWR) continue;
+        if (!gridEvals[i].safeACWR || !gridEvals[i].withinHardCaps) continue;
         if (bestSafeIdx < 0 || gridEvals[i].risk < gridEvals[bestSafeIdx].risk - 1e-12) {
           bestSafeIdx = i;
         }
@@ -1066,13 +1085,14 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
           for (let s = 0; s <= REFINE_STEPS; s++) {
             const cand = refineLo + ((refineHi - refineLo) * s) / REFINE_STEPS;
             const ev = evaluateCandidate(cand);
-            if (ev.safeACWR && ev.risk < bestEv.risk - 1e-12) {
+            if (ev.safeACWR && ev.withinHardCaps && ev.risk < bestEv.risk - 1e-12) {
               bestEv = ev;
             }
           }
         }
         chosenLoad = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(bestEv.load * 10) / 10));
-        if (!evaluateCandidate(chosenLoad).safeACWR) {
+        const chosenEv = evaluateCandidate(chosenLoad);
+        if (!chosenEv.safeACWR || !chosenEv.withinHardCaps) {
           chosenLoad = minSafeLoad;
         }
       } else {

@@ -8,8 +8,8 @@
  *
  * v13: The headline ceiling is driven by transparent load rules ONLY
  * (ACWR planning band, personal cap, ramp limit). Model-predicted risk
- * is shown as "experimental, not used for the cap" unless it passes
- * automatic gating.
+ * is shown as "experimental, not used for the cap"; the app always runs
+ * rule-based in this build (modelGated: false at every call site).
  *
  * The "Last 7 days vs normal week" tile replaces the old modeled-risk
  * tile: it is a clear, honest, immediate coach metric computed directly
@@ -117,19 +117,21 @@ export function last7VsNormalWeek(loads) {
  * Rank the roster and build the lead athlete's verdict data.
  *
  * @param {object[]} athletes - {id, name, sport, loads, dates, ewma, uncoupled, dailyRisk}
- * @param {object} model - {weights, trainingFeatures, trainLabels, l2, modelGated}
+ * @param {object} model - {weights, trainingFeatures, trainLabels, l2, modelGated, riskSupported}
  * @returns {{lead: object, ranked: object[], baseline: number|null, topRisk: object|null}|null}
  */
 export function computeTriage(athletes, model = {}) {
   if (!Array.isArray(athletes) || athletes.length === 0) return null;
-  const { weights = null, trainingFeatures = null, trainLabels = null, l2 = 0.01, modelGated = false } = model;
+  const { weights = null, trainingFeatures = null, trainLabels = null, l2 = 0.01, modelGated = false, riskSupported = true } = model;
 
   const ranked = athletes.map((a) => {
     const last = a.loads.length - 1;
     const acwr = a.ewma[last] ?? null;
     const zone = acwrZone(acwr);
     const { closeCall } = evaluateCloseCall(acwr);
-    const calibratedRisk = isNum(a.dailyRisk) ? a.dailyRisk : null;
+    // v24: when the risk model is not supported (e.g. an upload with no
+    // outcome labels), never fabricate modeled risk from unfitted weights.
+    const calibratedRisk = riskSupported && isNum(a.dailyRisk) ? a.dailyRisk : null;
     const weekVsNormal = last7VsNormalWeek(a.loads);
     return {
       id: a.id,
@@ -140,7 +142,7 @@ export function computeTriage(athletes, model = {}) {
       acwr,
       uncoupled: a.uncoupled[last] ?? null,
       zone,
-      risk7: repeatWeekRisk(a.loads, weights),
+      risk7: riskSupported ? repeatWeekRisk(a.loads, weights) : null,
       weekVsNormal,
       score: priorityScore({ acwr, zone, calibratedRisk, closeCall }),
     };
@@ -181,9 +183,10 @@ export function computeTriage(athletes, model = {}) {
       preSpikeMedian,
     },
     ranked,
-    baseline: baselineWeekRisk(trainLabels),
+    baseline: riskSupported ? baselineWeekRisk(trainLabels) : null,
     topRisk,
     modelGated,
+    riskSupported,
   };
 }
 

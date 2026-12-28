@@ -62,7 +62,7 @@ describe('print-sheet: model structure and live values', () => {
   const model = buildPrintSheetModel(liveInput());
 
   test('title and athlete lines are present', () => {
-    assert.equal(model.title, 'LoadPulse Sideline Clearance Sheet');
+    assert.equal(model.title, 'LoadPulse Sideline Planning Sheet');
     assert.ok(model.athleteLine.includes(ds.name));
     assert.ok(model.athleteLine.includes(ds.sport));
     assert.ok(model.asOfLine.includes(ds.dates[lastIdx]));

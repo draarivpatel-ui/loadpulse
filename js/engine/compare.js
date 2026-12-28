@@ -26,7 +26,7 @@ function fmtRiskPct(val) {
 
 /**
  * Coach priority score shared by the head-to-head view and the sideline
- * triage board. Combines zone severity, calibrated daily risk, and
+ * triage board. Combines zone severity, experimental modeled daily risk, and
  * close-call status; higher means act sooner.
  *
  * @param {{acwr: number|null, zone: string, calibratedRisk: number|null, closeCall: boolean}} x
@@ -62,7 +62,7 @@ export function computeHeadToHead(athleteA, athleteB) {
     // Training strain = monotony * weekly load (Foster 1998)
     const weeklyLoad = analysis.loads.slice(-7).reduce((a, b) => a + b, 0);
     const strain = monotony !== null && Number.isFinite(monotony) ? monotony * weeklyLoad : null;
-    // Calibrated risk: use multi-feature full predicted for last day
+    // Modeled risk (experimental, from the synthetic-fit logistic model): multi-feature full predicted for last day
     const multiRisk = analysis.multiRiskEval;
     const rawRisk = multiRisk && multiRisk.fullPredicted && lastIdx >= 0
       ? multiRisk.fullPredicted[lastIdx]
@@ -123,29 +123,29 @@ export function computeHeadToHead(athleteA, athleteB) {
   // Build plain-language priority action sentence
   let priorityAction;
   if (isIdentical) {
-    priorityAction = `Both selections match (${a.name}, ACWR ${fmtNum(a.acwr)}, calibrated risk ${fmtRiskPct(a.calibratedRisk)}). Select a second athlete to compare workload priorities.`;
+    priorityAction = `Both selections match (${a.name}, ACWR ${fmtNum(a.acwr)}, modeled risk (experimental) ${fmtRiskPct(a.calibratedRisk)}). Select a second athlete to compare workload priorities.`;
   } else if (isTied) {
     if (a.zone === 'danger') {
-      priorityAction = `${a.name} and ${b.name} are tied in the danger zone (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, calibrated risk ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Both require immediate load reduction.`;
+      priorityAction = `${a.name} and ${b.name} are tied in the danger zone (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, modeled risk (experimental) ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Both require immediate load reduction.`;
     } else if (a.zone === 'caution') {
-      priorityAction = `${a.name} and ${b.name} are tied in the caution zone (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, calibrated risk ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Consider moderate tapers for both.`;
+      priorityAction = `${a.name} and ${b.name} are tied in the caution zone (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, modeled risk (experimental) ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Consider moderate tapers for both.`;
     } else if (a.zone === 'low') {
-      priorityAction = `${a.name} and ${b.name} are tied below the sweet spot (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, calibrated risk ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Consider gradual load increases for both.`;
+      priorityAction = `${a.name} and ${b.name} are tied below the sweet spot (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, modeled risk (experimental) ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Consider gradual load increases for both.`;
     } else if (a.closeCall && b.closeCall) {
       priorityAction = `${a.name} and ${b.name} are tied as close calls near a sweet-spot threshold (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}). Monitor both closely and use coach judgment.`;
     } else {
-      priorityAction = `Both athletes are tied in the sweet spot (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, calibrated risk ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Maintain current loading with routine monitoring.`;
+      priorityAction = `Both athletes are tied in the sweet spot (ACWR ${fmtNum(a.acwr)} vs ${fmtNum(b.acwr)}, modeled risk (experimental) ${fmtRiskPct(a.calibratedRisk)} vs ${fmtRiskPct(b.calibratedRisk)}). Maintain current loading with routine monitoring.`;
     }
   } else if (priority.zone === 'danger') {
-    priorityAction = `${priority.name} needs load reduction first: ACWR ${fmtNum(priority.acwr)} is in the danger zone (above ${DANGER_ZONE}), with calibrated injury risk at ${fmtRiskPct(priority.calibratedRisk)}. Reduce daily load immediately.`;
+    priorityAction = `${priority.name} needs load reduction first: ACWR ${fmtNum(priority.acwr)} is in the danger zone (above ${DANGER_ZONE}), with experimental modeled injury risk at ${fmtRiskPct(priority.calibratedRisk)}. Reduce daily load immediately.`;
   } else if (priority.zone === 'caution') {
-    priorityAction = `${priority.name} needs load reduction first: ACWR ${fmtNum(priority.acwr)} is in the caution zone (${SWEET_SPOT_MAX}-${DANGER_ZONE}), with calibrated injury risk at ${fmtRiskPct(priority.calibratedRisk)}. Consider a moderate taper.`;
+    priorityAction = `${priority.name} needs load reduction first: ACWR ${fmtNum(priority.acwr)} is in the caution zone (${SWEET_SPOT_MAX}-${DANGER_ZONE}), with experimental modeled injury risk at ${fmtRiskPct(priority.calibratedRisk)}. Consider a moderate taper.`;
   } else if (priority.zone === 'low') {
-    priorityAction = `${priority.name} needs attention first: ACWR ${fmtNum(priority.acwr)} is below the sweet spot (under-trained), with calibrated injury risk at ${fmtRiskPct(priority.calibratedRisk)}. Consider gradual load increase.`;
+    priorityAction = `${priority.name} needs attention first: ACWR ${fmtNum(priority.acwr)} is below the sweet spot (under-trained), with experimental modeled injury risk at ${fmtRiskPct(priority.calibratedRisk)}. Consider gradual load increase.`;
   } else if (priority.closeCall) {
     priorityAction = `${priority.name} is a close call: ACWR ${fmtNum(priority.acwr)} sits near a sweet-spot threshold. ${priority.closeCallReason} Monitor closely and use coach judgment.`;
   } else {
-    priorityAction = `Both athletes are in the sweet spot. ${priority.name} has slightly higher risk factors (calibrated risk ${fmtRiskPct(priority.calibratedRisk)} vs ${fmtRiskPct(other.calibratedRisk)}). Maintain current loading with routine monitoring.`;
+    priorityAction = `Both athletes are in the sweet spot. ${priority.name} has slightly higher risk factors (modeled risk (experimental) ${fmtRiskPct(priority.calibratedRisk)} vs ${fmtRiskPct(other.calibratedRisk)}). Maintain current loading with routine monitoring.`;
   }
 
   return {

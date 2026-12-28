@@ -1168,6 +1168,12 @@ strong, b { font-weight: 700; }
   @page { margin: 10mm; }
   body > *:not(.print-sheet) { display: none !important; }
   .print-sheet { display: block !important; }
+  /* v24: force a white page even when the browser prints background
+     graphics, so dark-theme navy never prints behind black text. */
+  html, body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
   /* Ink-friendly: black on white, no fills, no shadows */
   .print-sheet, .print-sheet * {
     background: transparent !important;

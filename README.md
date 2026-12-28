@@ -1,4 +1,4 @@
-# LoadPulse v23
+# LoadPulse v24
 
 Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 
@@ -13,7 +13,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 ## Real-World Benchmark (74 Competitive Runners, CC0)
 
-LoadPulse v23 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
+LoadPulse v24 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021).
 
 | Metric | Value |
 |--------|-------|
@@ -29,7 +29,7 @@ Reproduce with `node scripts/build-real-runners.mjs`. Zero runtime network calls
 
 ## Why the Ceiling Is Rule-Based, Not Model-Based
 
-Because the 74-runner real-world benchmark shows the workload ratio barely predicts injury (uncoupled-ratio AUC **0.530**, 95% CI 0.509 to 0.551, vs raw last-week km AUC **0.536**, 95% CI 0.508 to 0.571), LoadPulse deliberately **decouples its daily ceiling and Auto-Suggest 7-day taper from experimental model probabilities**. The headline **Highest Load Within Limits** ceiling and the **personal cap** (95th percentile of historical loads excluding the last 14 days) are driven entirely by **transparent load rules**: the ACWR planning band (projected ACWR <= 1.30), the personal cap, the pre-spike median (when starting ACWR > 1.30), and the 35% ramp limit. Modeled injury risk from the logistic models is displayed separately, labeled **"experimental, not used for the cap,"** and never constrains the ceiling unless the model passes automatic gating (pooled temporal BSS > 0 and temporal AUC 95% CI lower bound > 0.5), which the current synthetic benchmark does not. This is the honest engineering response to our own negative real-world result: we will not prescribe training loads from a model that cannot beat raw kilometers on 74 real runners.
+Because the 74-runner real-world benchmark shows the workload ratio barely predicts injury (uncoupled-ratio AUC **0.530**, 95% CI 0.509 to 0.551, vs raw last-week km AUC **0.536**, 95% CI 0.508 to 0.571), LoadPulse deliberately **decouples its daily ceiling and Auto-Suggest 7-day taper from experimental model probabilities**. The headline **Highest Load Within Limits** ceiling and the **personal cap** (95th percentile of historical loads excluding the last 14 days) are driven entirely by **transparent load rules**: the ACWR planning band (projected ACWR <= 1.30), the personal cap, the pre-spike median (when starting ACWR > 1.30), and the 35% ramp limit. Modeled injury risk from the logistic models is displayed separately, labeled **"experimental, not used for the cap,"** and never constrains the ceiling in this build: the cap is always rule-based. This is the honest engineering response to our own negative real-world result: we will not prescribe training loads from a model that cannot beat raw kilometers on 74 real runners.
 
 ## What It Does
 
@@ -73,12 +73,14 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
 
 12. **Multi-Athlete Roster Triage Board (v23).** A dedicated "Roster Triage" tab that shows every athlete on the roster in a single actionable table ranked by the same priority score as the sideline board and head-to-head comparison. Each row shows: rank, athlete name and sport, current EWMA ACWR with zone badge and close-call flag, tomorrow's rule-based safe daily load ceiling in exact AU (transparent load rules only: ACWR planning band, personal cap, pre-spike median), the recent 7-day average load, a color-coded status badge (Over ceiling / Rest needed / Within limits / No reading) flagging when the recent average exceeds the computed ceiling, and the experimental 7-day compounded modeled risk. Summary stat cards at the top count athletes by zone and violation status. Clicking or keyboard-activating any row drills directly into that athlete's taper plan. An OWASP-safe CSV export captures the full board. This is the mission-control view: the existing sideline board shows only the single highest-priority athlete and the Compare tab handles only two at a time, but a coach managing a full roster needs to see every athlete's exact safe ceiling and violation status at once. The new pure module `js/engine/roster-triage.js` is fully additive with zero diff to all pre-existing `js/engine/` files.
 
+13. **v24 judge-read hardening.** Five first-place blockers from an independent final judge read are fixed and regression-tested: (1) the coach brief export now derives its verdict, ceiling and athlete from one single athlete ID, never mixing the roster leader's verdict into another athlete's brief; (2) the personal daily cap is enforced inside the ceiling search predicate and the Auto-Suggest clamp, so a 10 AU cap can never emit a 20 AU recommendation (when the load floor crosses the cap the search runs down to zero instead of raising the maximum); (3) uploads with missing or blank outcome labels never fabricate modeled risk (no more 99.2% weekly risk from unfitted zero weights), one-athlete LOAO returns no results instead of zero-training-athlete scores, null labels are masked out of every display metric, and the ROC renderer handles undefined single-class AUC without crashing; (4) every simulator, UI, README and DEVPOST string now distinguishes the synthetic-fit planning model from the 74-runner CC0 descriptive benchmark, which does not calibrate the simulators, and clearance wording ("Race ready", "Safely regains", "Clearance Sheet") is replaced with the exact rule met; (5) the return-to-play ramps and the pre-race taper simulator clamp planned loads to the athlete's personal cap and flag every over-cap day instead of silently contradicting the board. Print output forces a white page in dark theme, and plan inputs accept decimal loads (step 0.1) with synchronized validation. All fixes carry deterministic regression tests in `tests/v24-regression.test.js`.
+
 A 6-step guided judge demo walks through every feature, opening on the red-zone basketball guard for immediate danger-zone detection.
 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v23`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v24`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
 - **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, optimizer projection chart, taper projection chart, 28-day return-to-play ACWR trajectory chart with 1.3/1.5 reference lines, empirical injury-rate bar chart with Wilson 95% CI whiskers, and AUC comparison strip with 95% CI bars.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
@@ -152,10 +154,11 @@ loadpulse-aqx/
 │   ├── taper.test.js           # Taper simulator math, engine parity, SW parity
 │   ├── rtp.test.js             # RTP decay math, monotonicity, engine parity, OWASP CSV, WCAG contrast
 │   ├── v20-regression.test.js  # v20: validation DOM order, violation badge, tagline char count
-│   ├── v21-regression.test.js  # v21: tab scroll affordance, RTP compact selector, caller guard, SW v23
-│   ├── v22-regression.test.js  # v22: reduced-motion scroll behavior, fade mask offset, SW v23
+│   ├── v21-regression.test.js  # v21: tab scroll affordance, RTP compact selector, caller guard, SW v24
+│   ├── v22-regression.test.js  # v22: reduced-motion scroll behavior, fade mask offset, SW v24
 │   ├── roster-triage.test.js   # v23: roster triage engine math, violation flags, OWASP CSV, integration
-│   └── v23-regression.test.js  # v23: roster triage tab/panel wiring, SW v23, zero engine diff, zero em/en dashes
+│   ├── v23-regression.test.js  # v23: roster triage tab/panel wiring, SW v24, pinned-file diff policy, zero em/en dashes
+│   └── v24-regression.test.js  # v24: Astra judge-read fixes (single-athlete brief, cap enforcement, missing-outcome handling, honest wording, ramp clamping), SW v24
 └── scripts/
     ├── check.js               # Syntax + zero-external-URL + .nojekyll check
     ├── build-real-runners.mjs # Rebuilds the CC0 real-runner benchmark summary
@@ -182,11 +185,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 1210 deterministic unit tests (node --test)
+npm test        # Run 1251 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 1210 tests, 1210 passed, 0 failed.**
+**Verified test count: 1251 tests, 1251 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -216,7 +219,7 @@ Tests cover:
 - Synthetic dataset determinism and ending-zone differentiation (red-zone, sweet-spot, undertrained, caution)
 - Shareable plan links (`#plan=`): encode/decode round-trips for athlete, planner overrides, and comparison state; deterministic compact base64url encoding; strict schema validation rejecting wrong versions, unknown athlete ids, malformed loads, and extra keys; 50+ hostile fuzz inputs (XSS strings, SQL injection, prototype-pollution keys, invalid UTF-8, overflowing 1e999 loads, nested arrays, double hashes, query-string injection) all decoding to null with zero throws
 - Print sideline sheet: live EWMA ACWR, Banister fitness/fatigue/readiness, rule-based Day-1 ceiling and personal cap matching the engine exactly, all 4 Lovdal 2021 ACWR bands with exact Wilson 95% CIs, explicit rule-based and personal-cap disclosures, non-medical disclaimer, honest N/A degradation for missing data, textContent-only rendering, and no second `<h1>`
-- Return-to-play planner (`js/rtp.js`): layoff chronic-load decay matching closed-form EWMA math, longer layoffs lowering starting chronic load and raising peak ACWR for the same comeback load, conservative ramps producing fewer or equal high-risk days than standard and aggressive ramps, exact day-by-day parity with direct EWMA ACWR / Banister / injuryRisk engine calls, safely-regained-90%-chronic day logic, zero-load and empty-history edge cases, OWASP CSV formula-injection neutralization on export, SHA-256 verified zero diff in all pre-existing `js/engine/` files and `LICENSE`, safe-DOM SVG construction, `loadpulse-v23` SW parity and precache list, 44px touch targets, WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 lines) for all new chart colors in light and dark themes, and zero em/en dashes
+- Return-to-play planner (`js/rtp.js`): layoff chronic-load decay matching closed-form EWMA math, longer layoffs lowering starting chronic load and raising peak ACWR for the same comeback load, conservative ramps producing fewer or equal high-risk days than standard and aggressive ramps, exact day-by-day parity with direct EWMA ACWR / Banister / injuryRisk engine calls, safely-regained-90%-chronic day logic, zero-load and empty-history edge cases, OWASP CSV formula-injection neutralization on export, SHA-256 verified zero diff in pinned engine files, benchmark math and `LICENSE`, safe-DOM SVG construction, `loadpulse-v24` SW parity and precache list, 44px touch targets, WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 lines) for all new chart colors in light and dark themes, and zero em/en dashes
 
 ## Validated Model Performance
 
@@ -303,7 +306,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 1210 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 1251 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

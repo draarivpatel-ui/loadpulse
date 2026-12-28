@@ -72,7 +72,7 @@ export function ceilingViolationFlag(recentAvg, dayOneLimit) {
  * Build a single triage row for one athlete.
  *
  * @param {object} athlete - {id, name, sport, loads, dates, ewma, uncoupled, dailyRisk}
- * @param {object} model - {weights, trainingFeatures, trainLabels, l2, modelGated}
+ * @param {object} model - {weights, trainingFeatures, trainLabels, l2, modelGated, riskSupported}
  * @returns {object} triage row
  */
 export function computeRosterTriageRow(athlete, model = {}) {
@@ -82,6 +82,7 @@ export function computeRosterTriageRow(athlete, model = {}) {
     trainLabels = null,
     l2 = 0.01,
     modelGated = false,
+    riskSupported = true,
   } = model;
 
   const loads = Array.isArray(athlete.loads) ? athlete.loads : [];
@@ -90,9 +91,11 @@ export function computeRosterTriageRow(athlete, model = {}) {
   const uncoupled = last >= 0 && Array.isArray(athlete.uncoupled) ? (athlete.uncoupled[last] ?? null) : null;
   const zone = acwrZone(acwr);
   const { closeCall } = evaluateCloseCall(acwr);
-  const calibratedRisk = isNum(athlete.dailyRisk) ? athlete.dailyRisk : null;
+  // v24: when the risk model is not supported (e.g. an upload with no
+  // outcome labels), never fabricate modeled risk from unfitted weights.
+  const calibratedRisk = riskSupported && isNum(athlete.dailyRisk) ? athlete.dailyRisk : null;
   const recentAvg = recentWeeklyAverage(loads);
-  const risk7 = repeatWeekRisk(loads, weights);
+  const risk7 = riskSupported ? repeatWeekRisk(loads, weights) : null;
 
   // Rule-based Day-1 safe ceiling (transparent load rules only)
   let dayOneLimit = null;
@@ -145,7 +148,7 @@ export function computeRosterTriageRow(athlete, model = {}) {
  * priority score (highest first), plus summary counts.
  *
  * @param {object[]} athletes - array of {id, name, sport, loads, dates, ewma, uncoupled, dailyRisk}
- * @param {object} model - {weights, trainingFeatures, trainLabels, l2, modelGated}
+ * @param {object} model - {weights, trainingFeatures, trainLabels, l2, modelGated, riskSupported}
  * @returns {{rows: object[], summary: object, baseline: number|null}|null}
  */
 export function computeRosterTriage(athletes, model = {}) {
@@ -169,9 +172,9 @@ export function computeRosterTriage(athletes, model = {}) {
     safe: rows.filter((r) => r.violation === 'safe').length,
   };
 
-  const baseline = baselineWeekRisk(model.trainLabels ?? null);
+  const baseline = model.riskSupported === false ? null : baselineWeekRisk(model.trainLabels ?? null);
 
-  return { rows, summary, baseline, modelGated: model.modelGated ?? false };
+  return { rows, summary, baseline, modelGated: model.modelGated ?? false, riskSupported: model.riskSupported !== false };
 }
 
 /**

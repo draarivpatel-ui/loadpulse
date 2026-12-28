@@ -62,8 +62,8 @@ describe('taper: constants and strategy definitions', () => {
 
   test('strategy labels match spec', () => {
     assert.equal(TAPER_STRATEGIES.keep.label, 'Keep Current Load');
-    assert.equal(TAPER_STRATEGIES.exponential.label, 'Exponential Taper -40%');
-    assert.equal(TAPER_STRATEGIES.step.label, 'Step Taper -35%');
+    assert.equal(TAPER_STRATEGIES.exponential.label, 'Linear Taper (40% final-day cut)');
+    assert.equal(TAPER_STRATEGIES.step.label, 'Step Taper (35% final-day cut)');
   });
 
   test('ACWR safe zone constants match engine', () => {
@@ -71,10 +71,13 @@ describe('taper: constants and strategy definitions', () => {
     assert.equal(ACWR_SAFE_MAX, 1.3);
   });
 
-  test('TAPER_DISCLOSURE mentions individual variation and 74-runner calibration', () => {
+  test('TAPER_DISCLOSURE mentions individual variation and honest 74-runner context', () => {
     assert.ok(TAPER_DISCLOSURE.includes('Individual tapering response varies'));
     assert.ok(TAPER_DISCLOSURE.includes('74 real competitive runners'));
     assert.ok(TAPER_DISCLOSURE.includes('not medical clearance'));
+    // v24: the disclosure must not claim the 74 runners calibrate the simulator
+    assert.ok(!TAPER_DISCLOSURE.includes('calibrated on 74'));
+    assert.ok(TAPER_DISCLOSURE.includes('do not calibrate this simulator'));
   });
 
   test('TAPER_DISCLOSURE contains no em dash or en dash', () => {
@@ -440,9 +443,9 @@ describe('taper: buildRaceDayVerdict', () => {
     assert.equal(v.tone, 'unknown');
   });
 
-  test('sweet zone with high readiness returns race ready', () => {
+  test('sweet zone with high readiness returns within planning band', () => {
     const v = buildRaceDayVerdict({ acwr: 1.0, acwrZone: 'sweet', readinessPct: 80, injuryRisk: 0.05 });
-    assert.equal(v.label, 'Race ready');
+    assert.equal(v.label, 'Within planning band');
     assert.equal(v.tone, 'sweet');
     assert.ok(v.detail.includes('0.8-1.3'));
   });
@@ -453,9 +456,9 @@ describe('taper: buildRaceDayVerdict', () => {
     assert.equal(v.tone, 'caution');
   });
 
-  test('low zone returns under-tapered', () => {
+  test('low zone returns below planning band', () => {
     const v = buildRaceDayVerdict({ acwr: 0.5, acwrZone: 'low', readinessPct: 50, injuryRisk: 0.10 });
-    assert.equal(v.label, 'Under-tapered');
+    assert.equal(v.label, 'Below planning band');
     assert.equal(v.tone, 'low');
   });
 
@@ -465,9 +468,9 @@ describe('taper: buildRaceDayVerdict', () => {
     assert.equal(v.tone, 'caution');
   });
 
-  test('danger zone returns overtrained', () => {
+  test('danger zone returns above planning band', () => {
     const v = buildRaceDayVerdict({ acwr: 1.8, acwrZone: 'danger', readinessPct: 50, injuryRisk: 0.30 });
-    assert.equal(v.label, 'Overtrained');
+    assert.equal(v.label, 'Above planning band');
     assert.equal(v.tone, 'danger');
   });
 
@@ -639,9 +642,9 @@ describe('taper: safe-DOM SVG construction', () => {
 // Service worker v19 parity
 // ============================================================
 
-describe('taper: loadpulse-v23 SW parity', () => {
-  test('sw.js cache name is loadpulse-v23', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v23'"));
+describe('taper: loadpulse-v24 SW parity', () => {
+  test('sw.js cache name is loadpulse-v24', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v24'"));
     assert.ok(!SW_JS.includes("'loadpulse-v20'"));
   });
 
@@ -654,14 +657,14 @@ describe('taper: loadpulse-v23 SW parity', () => {
   });
 
   test('version.js exports v23 constants', () => {
-    assert.ok(VERSION_JS.includes("'23.0.0'"));
-    assert.ok(VERSION_JS.includes("'v23'"));
-    assert.ok(VERSION_JS.includes("'loadpulse-v23'"));
+    assert.ok(VERSION_JS.includes("'24.0.0'"));
+    assert.ok(VERSION_JS.includes("'v24'"));
+    assert.ok(VERSION_JS.includes("'loadpulse-v24'"));
   });
 
-  test('package.json version is 23.0.0', () => {
+  test('package.json version is 24.0.0', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '23.0.0');
+    assert.equal(pkg.version, '24.0.0');
   });
 });
 

@@ -20,6 +20,7 @@ import {
 } from './engine/ewma.js';
 import { banister, readinessPercentile } from './engine/banister.js';
 import { injuryRisk } from './engine/injury-risk.js';
+import { computePersonalCap, formatCeiling } from './engine/optimizer.js';
 
 /** Supported race horizons in days. */
 export const TAPER_HORIZONS = [7, 10, 14];
@@ -41,15 +42,15 @@ export const TAPER_STRATEGIES = {
   },
   exponential: {
     id: 'exponential',
-    label: 'Exponential Taper -40%',
-    shortLabel: 'Exp -40%',
-    description: 'Linear ramp down to 60% of baseline by race day (40% total reduction).',
+    label: 'Linear Taper (40% final-day cut)',
+    shortLabel: 'Linear -40% final day',
+    description: 'Straight-line ramp down to 60% of baseline by race day (a 40% final-day cut, about 20% less total volume over 14 days).',
   },
   step: {
     id: 'step',
-    label: 'Step Taper -35%',
-    shortLabel: 'Step -35%',
-    description: 'Hold baseline for the first half, then drop to 65% for the second half (35% reduction).',
+    label: 'Step Taper (35% final-day cut)',
+    shortLabel: 'Step -35% final day',
+    description: 'Hold baseline for the first half, then drop to 65% for the second half (a 35% final-day cut, about 17.5% less total volume over 14 days).',
   },
 };
 
@@ -111,11 +112,14 @@ export function generateTaperLoads(historicalLoads, strategyId, horizonDays) {
 
 /**
  * Build a race-day readiness verdict from the projected race-day metrics.
+ * Uses rule-based planning-band language (never clearance language) and
+ * flags any days where the raw strategy load exceeded the personal cap.
  *
  * @param {object} raceDay - the final day projection object
+ * @param {object} [context] - {capExceedanceDays, personalCap, horizonDays}
  * @returns {{zone: string, label: string, detail: string, tone: string}}
  */
-export function buildRaceDayVerdict(raceDay) {
+export function buildRaceDayVerdict(raceDay, context = {}) {
   if (!raceDay || raceDay.acwr === null || raceDay.acwr === undefined) {
     return {
       zone: 'unknown',
@@ -128,30 +132,35 @@ export function buildRaceDayVerdict(raceDay) {
   const zone = raceDay.acwrZone;
   const readyPct = raceDay.readinessPct;
   const risk = raceDay.injuryRisk;
+  const riskText = Number.isFinite(risk) ? ` Experimental modeled risk ${(risk * 100).toFixed(1)}%.` : '';
+  const capDays = Number.isFinite(context.capExceedanceDays) ? context.capExceedanceDays : 0;
+  const capNote = capDays > 0
+    ? ` Raw strategy load exceeded the personal cap${Number.isFinite(context.personalCap) ? ` (${formatCeiling(context.personalCap)} AU)` : ''} on ${capDays} of ${context.horizonDays ?? '?'} days and was clamped to the cap.`
+    : '';
 
   let label;
   let detail;
   let tone;
 
   if (zone === 'sweet' && readyPct >= 50) {
-    label = 'Race ready';
-    detail = `ACWR ${raceDay.acwr.toFixed(2)} in the 0.8-1.3 safe zone with readiness at the ${readyPct.toFixed(0)}th percentile. Modeled risk ${(risk * 100).toFixed(1)}%.`;
+    label = 'Within planning band';
+    detail = `ACWR ${raceDay.acwr.toFixed(2)} in the 0.8-1.3 planning band with readiness at the ${readyPct.toFixed(0)}th percentile.${riskText}${capNote}`;
     tone = 'sweet';
   } else if (zone === 'sweet') {
     label = 'Conditioning maintained';
-    detail = `ACWR ${raceDay.acwr.toFixed(2)} in the safe zone but readiness at the ${readyPct.toFixed(0)}th percentile suggests residual fatigue. Modeled risk ${(risk * 100).toFixed(1)}%.`;
+    detail = `ACWR ${raceDay.acwr.toFixed(2)} in the planning band but readiness at the ${readyPct.toFixed(0)}th percentile suggests residual fatigue.${riskText}${capNote}`;
     tone = 'caution';
   } else if (zone === 'low') {
-    label = 'Under-tapered';
-    detail = `ACWR ${raceDay.acwr.toFixed(2)} below 0.8 indicates detraining risk. Fitness may be declining faster than fatigue. Modeled risk ${(risk * 100).toFixed(1)}%.`;
+    label = 'Below planning band';
+    detail = `ACWR ${raceDay.acwr.toFixed(2)} below 0.8 indicates detraining risk. Fitness may be declining faster than fatigue.${riskText}${capNote}`;
     tone = 'low';
   } else if (zone === 'caution') {
     label = 'Elevated fatigue';
-    detail = `ACWR ${raceDay.acwr.toFixed(2)} in the 1.3-1.5 caution band. Fatigue may still be masking fitness on race day. Modeled risk ${(risk * 100).toFixed(1)}%.`;
+    detail = `ACWR ${raceDay.acwr.toFixed(2)} in the 1.3-1.5 caution band. Fatigue may still be masking fitness on race day.${riskText}${capNote}`;
     tone = 'caution';
   } else {
-    label = 'Overtrained';
-    detail = `ACWR ${raceDay.acwr.toFixed(2)} above 1.5 indicates danger-zone loading. Race-day injury risk is elevated. Modeled risk ${(risk * 100).toFixed(1)}%.`;
+    label = 'Above planning band';
+    detail = `ACWR ${raceDay.acwr.toFixed(2)} above 1.5 indicates danger-zone loading. Race-day injury risk is elevated.${riskText}${capNote}`;
     tone = 'danger';
   }
 
@@ -178,7 +187,16 @@ export function computeTaperProjection(historicalLoads, strategyId, horizonDays,
   }
 
   const hist = Array.isArray(historicalLoads) ? historicalLoads : [];
-  const plannedLoads = generateTaperLoads(hist, strategyId, horizonDays);
+  const rawPlannedLoads = generateTaperLoads(hist, strategyId, horizonDays);
+  // v24: clamp planned loads to the athlete's personal cap so the simulator
+  // never silently contradicts the cap shown on the board. Days where the
+  // raw strategy load exceeded the cap are flagged.
+  const personalCap = computePersonalCap(hist);
+  const plannedLoads = rawPlannedLoads.map((l) =>
+    (Number.isFinite(personalCap) ? Math.min(l, Math.max(0, personalCap)) : l));
+  const capExceedanceDays = rawPlannedLoads.reduce(
+    (n, l, i) => n + (l > plannedLoads[i] + 1e-9 ? 1 : 0), 0
+  );
   const allLoads = [...hist, ...plannedLoads];
   const histLen = hist.length;
 
@@ -196,6 +214,8 @@ export function computeTaperProjection(historicalLoads, strategyId, horizonDays,
     days.push({
       day: i + 1,
       plannedLoad: plannedLoads[i],
+      rawPlannedLoad: rawPlannedLoads[i],
+      capExceeded: rawPlannedLoads[i] > plannedLoads[i] + 1e-9,
       acuteLoad: acuteSeries[idx],
       chronicLoad: chronicSeries[idx],
       acwr,
@@ -216,10 +236,13 @@ export function computeTaperProjection(historicalLoads, strategyId, horizonDays,
     strategy: TAPER_STRATEGIES[strategyId],
     horizonDays,
     baselineLoad: baseline,
+    personalCap: Number.isFinite(personalCap) ? personalCap : null,
+    capExceedanceDays,
     plannedLoads,
+    rawPlannedLoads,
     days,
     raceDay,
-    verdict: buildRaceDayVerdict(raceDay),
+    verdict: buildRaceDayVerdict(raceDay, { capExceedanceDays, personalCap, horizonDays }),
     // Summary metrics for side-by-side comparison
     summary: {
       raceDayACWR: raceDay.acwr,
@@ -228,6 +251,8 @@ export function computeTaperProjection(historicalLoads, strategyId, horizonDays,
       raceDayInjuryRisk: raceDay.injuryRisk,
       raceDayFitness: raceDay.fitness,
       raceDayFatigue: raceDay.fatigue,
+      capExceedanceDays,
+      personalCap: Number.isFinite(personalCap) ? personalCap : null,
       totalPlannedLoad: plannedLoads.reduce((a, b) => a + b, 0),
       avgPlannedLoad: plannedLoads.reduce((a, b) => a + b, 0) / plannedLoads.length,
       loadReductionPct: baseline > 0
@@ -258,12 +283,15 @@ export function computeAllStrategies(historicalLoads, horizonDays, opts = {}) {
 
 /**
  * Honest disclosure text shown alongside the simulator.
- * States that individual tapering response varies and the projection is
- * modeled from the active athlete's baseline plus the empirical 74-runner
- * calibration, not medical clearance.
+ * States that individual tapering response varies, that the injury-risk
+ * numbers come from the logistic model fitted on the synthetic demo seasons
+ * (or the uploaded CSV), and that the 74-runner CC0 benchmark is descriptive
+ * context only and does not calibrate this simulator. Never medical clearance.
  */
 export const TAPER_DISCLOSURE =
   'Individual tapering response varies widely based on training history, genetics, sleep, nutrition, and life stress. ' +
   'This projection is modeled from the active athlete\'s recent baseline using the EWMA ACWR and Banister fitness-fatigue engine, ' +
-  'with injury-risk context calibrated on 74 real competitive runners (Lovdal 2021, CC0). ' +
+  'with planned loads clamped to the athlete-specific personal cap (over-cap days are flagged). ' +
+  'The injury-risk numbers come from the logistic model fitted on the synthetic demo seasons (or your uploaded CSV); ' +
+  'the 74 real competitive runners (Lovdal 2021, CC0) are descriptive benchmark context only and do not calibrate this simulator. ' +
   'It is a planning aid, not medical clearance. Consult a qualified sports scientist before making race-day decisions.';

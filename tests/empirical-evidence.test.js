@@ -308,45 +308,53 @@ describe('empirical evidence panel: integration wiring', () => {
   });
 });
 
-// ---------- Zero engine diff verification ----------
+// ---------- Zero diff verification (v24 policy) ----------
 
-describe('zero engine diff: js/engine/ and LICENSE unchanged', () => {
-  test('git diff shows zero changes to js/engine/', () => {
+describe('zero diff: LICENSE and 74-runner benchmark math unchanged', () => {
+  test('git diff shows zero changes to LICENSE and benchmark math files', () => {
     try {
-      const diff = execSync('git diff --stat HEAD -- js/engine/', { cwd: ROOT, encoding: 'utf8' });
-      assert.equal(diff.trim(), '', `js/engine/ must have zero diff, got:\n${diff}`);
+      const diff = execSync(
+        'git diff --stat HEAD -- LICENSE js/data/real-runners-summary.js js/data/wilson.js scripts/build-real-runners.mjs',
+        { cwd: ROOT, encoding: 'utf8' }
+      );
+      assert.equal(diff.trim(), '', `LICENSE and benchmark math must have zero diff, got:\n${diff}`);
     } catch (e) {
-      // git diff returns empty string when no changes
-      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'js/engine/ must have zero diff');
+      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE and benchmark math must have zero diff');
     }
   });
 
-  test('git diff shows zero changes to LICENSE', () => {
-    try {
-      const diff = execSync('git diff --stat HEAD -- LICENSE', { cwd: ROOT, encoding: 'utf8' });
-      assert.equal(diff.trim(), '', `LICENSE must have zero diff, got:\n${diff}`);
-    } catch (e) {
-      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE must have zero diff');
-    }
-  });
-
-  test('git status shows pre-existing js/engine/ files as unmodified (new additive files allowed)', () => {
-    const status = execSync('git status --porcelain js/engine/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
-    // Allow untracked new files (?? prefix) in js/engine/ for additive modules.
-    // Reject any modification (M), deletion (D), or untracked LICENSE.
-    const lines = status.trim().split('\n').filter((l) => l.length > 0);
+  test('git status shows only v24-allowed modifications (LICENSE and benchmark math unmodified)', () => {
+    const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
+    // v24 intentionally modifies these engine files for the Astra judge fixes.
+    const allowedModified = new Set([
+      'js/engine/optimizer.js',
+      'js/engine/triage.js',
+      'js/engine/roster-triage.js',
+      'js/engine/injury-risk.js',
+      'js/engine/compare.js',
+    ]);
+    // LICENSE and the 74-runner benchmark math must stay strictly intact.
+    const mustBeClean = new Set([
+      'LICENSE',
+      'js/data/real-runners-summary.js',
+      'js/data/wilson.js',
+      'scripts/build-real-runners.mjs',
+    ]);
+    const lines = status.split('\n').filter((l) => l.length > 0);
     for (const line of lines) {
       const code = line.slice(0, 2);
       const file = line.slice(3);
-      if (file === 'LICENSE') {
-        assert.fail(`LICENSE must be unmodified, got: ${line}`);
+      if (mustBeClean.has(file)) {
+        assert.fail(`${file} must be unmodified, got: ${line}`);
       }
-      if (code !== '??') {
-        assert.fail(`Pre-existing js/engine/ file must be unmodified, got: ${line}`);
+      if (code === '??') {
+        assert.ok(file.endsWith('.js'), `Only new .js modules may be added, got: ${line}`);
+        continue;
       }
-      if (!file.endsWith('.js')) {
-        assert.fail(`Only new .js modules may be added to js/engine/, got: ${line}`);
-      }
+      assert.ok(
+        allowedModified.has(file),
+        `Unexpected modification outside the v24 allow-list, got: ${line}`
+      );
     }
   });
 });

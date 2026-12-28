@@ -30,6 +30,7 @@ import {
 } from './engine/ewma.js';
 import { banister, readinessPercentile } from './engine/banister.js';
 import { injuryRisk } from './engine/injury-risk.js';
+import { computePersonalCap } from './engine/optimizer.js';
 import { toCSV } from './engine/csv.js';
 import { computeBaselineLoad } from './taper.js';
 
@@ -153,9 +154,24 @@ export function computeRTPProjection(historicalLoads, protocolId, layoffDays, op
   if (!RTP_PROTOCOLS[protocolId]) {
     throw new Error(`Unknown RTP protocol: ${protocolId}`);
   }
-  const sim = buildRTPSimulation(historicalLoads, protocolId, layoffDays);
-  const { allLoads, rampLoads, rampStartIndex, baselineLoad } = sim;
-  const histLen = Array.isArray(historicalLoads) ? historicalLoads.length : 0;
+  const hist = Array.isArray(historicalLoads) ? historicalLoads : [];
+  const sim = buildRTPSimulation(hist, protocolId, layoffDays);
+  const histLen = hist.length;
+
+  // v24: clamp the protocol ramp to the athlete's personal cap so the
+  // projection never silently contradicts the cap shown on the board.
+  // Days where the raw protocol ramp exceeded the cap are flagged.
+  const personalCap = computePersonalCap(hist);
+  const rawRampLoads = sim.rampLoads;
+  const rampLoads = rawRampLoads.map((l) =>
+    (Number.isFinite(personalCap) ? Math.min(l, Math.max(0, personalCap)) : l));
+  const capExceedanceDays = rawRampLoads.reduce(
+    (n, l, i) => n + (l > rampLoads[i] + 1e-9 ? 1 : 0), 0
+  );
+  const layoffLoads = new Array(layoffDays).fill(0);
+  const allLoads = [...hist, ...layoffLoads, ...rampLoads];
+  const rampStartIndex = histLen + layoffDays;
+  const baselineLoad = sim.baselineLoad;
 
   // Call the existing engine functions on the combined series
   const acuteSeries = ewma(allLoads, LAMBDA_ACUTE);
@@ -174,6 +190,8 @@ export function computeRTPProjection(historicalLoads, protocolId, layoffDays, op
     days.push({
       day: i + 1,
       plannedLoad: rampLoads[i],
+      rawPlannedLoad: rawRampLoads[i],
+      capExceeded: rawRampLoads[i] > rampLoads[i] + 1e-9,
       acuteLoad: acuteSeries[idx],
       chronicLoad: chronicSeries[idx],
       acwr,
@@ -206,7 +224,9 @@ export function computeRTPProjection(historicalLoads, protocolId, layoffDays, op
   }
 
   // First ramp day that both regains >= 90% of the pre-layoff chronic load
-  // AND stays inside the safe ACWR zone (<= 1.3): the "safely regained" day.
+  // AND stays inside the ACWR planning band (<= 1.3): the "regained within
+  // the planning band" day. This is a rule-based planning milestone, not
+  // medical clearance.
   let dayRegains90 = null;
   if (preLayoffChronicLoad > 0) {
     const target = CHRONIC_RECOVERY_TARGET * preLayoffChronicLoad;
@@ -225,12 +245,15 @@ export function computeRTPProjection(historicalLoads, protocolId, layoffDays, op
     protocol: RTP_PROTOCOLS[protocolId],
     layoffDays,
     baselineLoad,
+    personalCap: Number.isFinite(personalCap) ? personalCap : null,
+    capExceedanceDays,
     preLayoffChronicLoad,
     chronicAtReturn,
     chronicDecayPct: preLayoffChronicLoad > 0
       ? ((preLayoffChronicLoad - chronicAtReturn) / preLayoffChronicLoad) * 100
       : 0,
     rampLoads,
+    rawRampLoads,
     days,
     summary: {
       peakACWR,
@@ -239,6 +262,8 @@ export function computeRTPProjection(historicalLoads, protocolId, layoffDays, op
       cautionDays,
       dayRegains90,
       peakInjuryRisk,
+      capExceedanceDays,
+      personalCap: Number.isFinite(personalCap) ? personalCap : null,
       endChronicLoad: endDay.chronicLoad,
       chronicRecoveryPct: preLayoffChronicLoad > 0
         ? (endDay.chronicLoad / preLayoffChronicLoad) * 100
@@ -290,6 +315,9 @@ export function buildRTPCsv(projections, layoffDays, athleteName) {
         layoff_days: layoffDays,
         day: d.day,
         planned_load_au: d.plannedLoad,
+        raw_protocol_load_au: d.rawPlannedLoad,
+        over_personal_cap: d.capExceeded ? 'yes' : 'no',
+        personal_cap_au: p.personalCap !== null ? Number(p.personalCap.toFixed(1)) : '',
         acute_load_au: Number(d.acuteLoad.toFixed(4)),
         chronic_load_au: Number(d.chronicLoad.toFixed(4)),
         ewma_acwr: d.acwr === null ? '' : Number(d.acwr.toFixed(4)),
@@ -306,13 +334,15 @@ export function buildRTPCsv(projections, layoffDays, athleteName) {
 
 /**
  * Honest disclosure text shown alongside the RTP planner.
- * References the Lovdal 2021 CC0 74-runner benchmark and the rule-based
- * personal-cap boundary, and never claims clinical clearance.
+ * References the Lovdal 2021 CC0 74-runner benchmark as descriptive context
+ * only (it does not calibrate this simulator), states that protocol ramps
+ * are clamped to the athlete-specific personal cap with exceedance days
+ * flagged, and never claims clinical clearance.
  */
 export const RTP_DISCLOSURE =
   'After a layoff the 28-day EWMA chronic load (the ACWR denominator) decays sharply, so even ordinary training days can spike the ratio above 1.5. ' +
-  'These projections call the same LoadPulse EWMA ACWR, Banister fitness-fatigue, and logistic injury-risk engine on the active athlete\'s logged history plus a simulated layoff, ' +
-  'with empirical context from 74 real competitive runners (Lovdal et al. 2021, CC0). ' +
-  'Protocol ramps are rule-based planning conventions bounded by the athlete-specific personal cap, not model-fitted medical guidance. ' +
+  'These projections call the same LoadPulse EWMA ACWR, Banister fitness-fatigue, and logistic injury-risk engine on the active athlete\'s logged history plus a simulated layoff. ' +
+  'The injury-risk numbers come from the logistic model fitted on the synthetic demo seasons (or your uploaded CSV); the 74 real competitive runners (Lovdal et al. 2021, CC0) are descriptive benchmark context only and do not calibrate this simulator. ' +
+  'Protocol ramps are rule-based planning conventions clamped to the athlete-specific personal cap; any day where the raw protocol ramp exceeded the cap is flagged as over cap. ' +
   'Individual return-to-play response varies with injury type, tissue healing, sleep, and life stress. ' +
   'This is a planning aid, not clinical clearance. Consult a qualified sports scientist or physician before real return-to-play decisions.';

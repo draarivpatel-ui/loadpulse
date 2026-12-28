@@ -427,6 +427,11 @@ export function renderROCChart(container, opts) {
   const { fpr, tpr, auc, height = 300 } = opts;
   container.innerHTML = '';
 
+  // v24: AUC is null for a single-class split (0 events or 0 non-events);
+  // render an explicit undefined note instead of crashing on null.toFixed.
+  const aucFinite = typeof auc === 'number' && Number.isFinite(auc);
+  const aucLabel = aucFinite ? `AUC = ${auc.toFixed(3)}` : 'AUC undefined (single-class split)';
+
   const W = 400;
   const H = height;
   const margin = { top: 20, right: 20, bottom: 40, left: 50 };
@@ -436,7 +441,7 @@ export function renderROCChart(container, opts) {
   const svg = el('svg', {
     viewBox: `0 0 ${W} ${H}`,
     role: 'img',
-    'aria-label': `ROC curve, AUC ${auc.toFixed(3)}`,
+    'aria-label': aucFinite ? `ROC curve, AUC ${auc.toFixed(3)}` : 'ROC curve, AUC undefined (single-class split)',
   });
 
   const x = (v) => margin.left + v * iw;
@@ -473,7 +478,7 @@ export function renderROCChart(container, opts) {
   el('text', {
     x: W - margin.right - 8, y: H - margin.bottom - 12, 'text-anchor': 'end',
     'font-size': 13, 'font-weight': 700, fill: cssVar('--accent'),
-  }, svg).textContent = `AUC = ${auc.toFixed(3)}`;
+  }, svg).textContent = aucLabel;
 
   // Axis lines
   el('line', { x1: margin.left, y1: margin.top, x2: margin.left, y2: H - margin.bottom, stroke: cssVar('--chart-axis'), 'stroke-width': 1 }, svg);

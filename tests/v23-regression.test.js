@@ -15,12 +15,12 @@ const PACKAGE_JSON = readFileSync(join(ROOT, 'package.json'), 'utf8');
 const ROSTER_TRIAGE_JS = readFileSync(join(ROOT, 'js/engine/roster-triage.js'), 'utf8');
 
 // ============================================================
-// (a) SW version bump to loadpulse-v23
+// (a) SW version bump to loadpulse-v24
 // ============================================================
 
-describe('v23 regression: SW cache version loadpulse-v23', () => {
-  test('sw.js CACHE_NAME is loadpulse-v23', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v23'"), 'sw.js must use loadpulse-v23');
+describe('v23 regression: SW cache version loadpulse-v24', () => {
+  test('sw.js CACHE_NAME is loadpulse-v24', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v24'"), 'sw.js must use loadpulse-v24');
     assert.ok(!SW_JS.includes("'loadpulse-v22'"), 'sw.js must not reference loadpulse-v22');
     assert.ok(!SW_JS.includes("'loadpulse-v21'"), 'sw.js must not reference loadpulse-v21');
   });
@@ -46,14 +46,14 @@ describe('v23 regression: SW cache version loadpulse-v23', () => {
   });
 
   test('version.js exports v23 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '23.0.0'"), 'version.js must export 23.0.0');
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v23'"), 'version.js must export v23');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v23'"), 'version.js must export loadpulse-v23');
+    assert.ok(VERSION_JS.includes("VERSION = '24.0.0'"), 'version.js must export 24.0.0');
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v24'"), 'version.js must export v23');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v24'"), 'version.js must export loadpulse-v24');
   });
 
-  test('package.json version is 23.0.0', () => {
+  test('package.json version is 24.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '23.0.0');
+    assert.equal(pkg.version, '24.0.0');
   });
 });
 
@@ -339,43 +339,51 @@ describe('v23 regression: roster-triage.js engine module', () => {
 });
 
 // ============================================================
-// (f) Zero diff in pre-existing engine files and LICENSE
+// (f) Zero diff in LICENSE and benchmark math (v24 policy:
+//     v24 intentionally modifies optimizer.js, triage.js,
+//     roster-triage.js, injury-risk.js and compare.js)
 // ============================================================
 
-describe('v23 regression: zero diff in pre-existing js/engine/ files and LICENSE', () => {
-  test('git diff shows zero changes to pre-existing js/engine/ files', () => {
+describe('v23 regression: zero diff in LICENSE and 74-runner benchmark math', () => {
+  test('git diff shows zero changes to LICENSE and benchmark math files', () => {
     try {
-      const diff = execSync('git diff --stat HEAD -- js/engine/', { cwd: ROOT, encoding: 'utf8' });
-      assert.equal(diff.trim(), '', `js/engine/ must have zero diff to tracked files, got:\n${diff}`);
+      const diff = execSync(
+        'git diff --stat HEAD -- LICENSE js/data/real-runners-summary.js js/data/wilson.js scripts/build-real-runners.mjs',
+        { cwd: ROOT, encoding: 'utf8' }
+      );
+      assert.equal(diff.trim(), '', `LICENSE and benchmark math must have zero diff, got:\n${diff}`);
     } catch (e) {
-      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'js/engine/ must have zero diff');
+      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE and benchmark math must have zero diff');
     }
   });
 
-  test('git diff shows zero changes to LICENSE', () => {
-    try {
-      const diff = execSync('git diff --stat HEAD -- LICENSE', { cwd: ROOT, encoding: 'utf8' });
-      assert.equal(diff.trim(), '', `LICENSE must have zero diff, got:\n${diff}`);
-    } catch (e) {
-      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE must have zero diff');
-    }
-  });
-
-  test('git status shows only new untracked .js files in js/engine/ (no modifications)', () => {
-    const status = execSync('git status --porcelain js/engine/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
-    const lines = status.trim().split('\n').filter((l) => l.length > 0);
+  test('git status shows only v24-allowed modifications (no LICENSE or benchmark math changes)', () => {
+    const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
+    const allowedModified = new Set([
+      'js/engine/optimizer.js',
+      'js/engine/triage.js',
+      'js/engine/roster-triage.js',
+      'js/engine/injury-risk.js',
+      'js/engine/compare.js',
+    ]);
+    const mustBeClean = new Set([
+      'LICENSE',
+      'js/data/real-runners-summary.js',
+      'js/data/wilson.js',
+      'scripts/build-real-runners.mjs',
+    ]);
+    const lines = status.split('\n').filter((l) => l.length > 0);
     for (const line of lines) {
       const code = line.slice(0, 2);
       const file = line.slice(3);
-      if (file === 'LICENSE') {
-        assert.fail(`LICENSE must be unmodified, got: ${line}`);
+      if (mustBeClean.has(file)) {
+        assert.fail(`${file} must be unmodified, got: ${line}`);
       }
-      if (code !== '??') {
-        assert.fail(`Pre-existing js/engine/ file must be unmodified, got: ${line}`);
+      if (code === '??') {
+        assert.ok(file.endsWith('.js'), `Only new .js modules may be added, got: ${line}`);
+        continue;
       }
-      if (!file.endsWith('.js')) {
-        assert.fail(`Only new .js modules may be added to js/engine/, got: ${line}`);
-      }
+      assert.ok(allowedModified.has(file), `Unexpected modification outside the v24 allow-list, got: ${line}`);
     }
   });
 });

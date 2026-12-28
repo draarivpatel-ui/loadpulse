@@ -15,7 +15,7 @@ import {
   buildMultiFeatureMatrix, fitMultiFeatureLogistic, predictMultiFeatureRisks,
   evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
   computeCalibrationCurve, brierSkillScore, expectedCalibrationError,
-  acwrFeatures,
+  acwrFeatures, dropNullLabels,
 } from './engine/injury-risk.js';
 import {
   getAllDatasets, getDataset, SPORT_PROFILES,
@@ -75,6 +75,7 @@ const state = {
   pooledTrainMultiX: null,
   loaoMultiResults: null,
   ablationResults: null,
+  riskModelSupported: true,
   compareAthleteA: null,
   compareAthleteB: null,
   taperHorizon: DEFAULT_HORIZON,
@@ -139,11 +140,15 @@ function fitPooledModel(datasets) {
     allTrainX.push(...trainX.slice(start));
     allTrainY.push(...trainY.slice(start));
   }
-  const coef = fitLogisticRegression(allTrainX, allTrainY, ACWR_FIT_OPTS);
+  // v24: drop rows with missing outcome labels in parallel so the pooled
+  // training labels never contain nulls (nulls would coerce to 0 in
+  // prevalence math and fabricate baseline risk).
+  const [cleanX, cleanY] = dropNullLabels(allTrainX, allTrainY);
+  const coef = fitLogisticRegression(cleanX, cleanY, ACWR_FIT_OPTS);
   return {
     coef,
-    trainFeatures: allTrainX.map((a) => acwrFeatures(a)),
-    trainY: allTrainY,
+    trainFeatures: cleanX.map((a) => acwrFeatures(a)),
+    trainY: cleanY,
   };
 }
 
@@ -166,12 +171,28 @@ function fitPooledMultiModel(datasets) {
     allTrainX.push(...trainX.slice(start));
     allTrainY.push(...trainY.slice(start));
   }
-  const weights = fitMultiFeatureLogistic(allTrainX, allTrainY, MULTI_FIT_OPTS);
+  // v24: drop rows with missing outcome labels in parallel (see fitPooledModel).
+  const [cleanX, cleanY] = dropNullLabels(allTrainX, allTrainY);
+  const weights = fitMultiFeatureLogistic(cleanX, cleanY, MULTI_FIT_OPTS);
   return {
     weights,
-    trainFeatures: allTrainX,
-    trainY: allTrainY,
+    trainFeatures: cleanX,
+    trainY: cleanY,
   };
+}
+
+/**
+ * v24: recompute derived model state after (re)fitting the pooled models.
+ * - riskModelSupported: false when no valid outcome label was available for
+ *   fitting, which gates every modeled-risk display off (no fabricated risk).
+ * - LOAO results: empty with fewer than 2 athletes (zero training athletes).
+ * - ablation: null with fewer than 2 athletes (its LOAO variants are undefined).
+ */
+function refreshDerivedModelState() {
+  state.riskModelSupported = Array.isArray(state.pooledTrainY) && state.pooledTrainY.length > 0;
+  state.loaoResults = computeLOAOResults(state.datasets);
+  state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
+  state.ablationResults = state.datasets.length >= 2 ? computeAblationStudy(state.datasets) : null;
 }
 
 /**
@@ -179,6 +200,10 @@ function fitPooledMultiModel(datasets) {
  * for the ACWR-Only Baseline (excluding d < 7 warm-up days).
  */
 function computeLOAOResults(datasets) {
+  // v24: LOAO needs at least 2 athletes (one to train on, one to hold out).
+  // With a single uploaded athlete there are zero training athletes, so
+  // return no results instead of fabricating scores.
+  if (!Array.isArray(datasets) || datasets.length < 2) return [];
   const athleteData = datasets.map((ds) => {
     const ewma = ewmaACWR(ds.loads);
     return {
@@ -200,6 +225,8 @@ function computeLOAOResults(datasets) {
  * for the Multi-Feature Workload Logistic Model (excluding d < 7 warm-up days).
  */
 function computeLOAOMultiResults(datasets) {
+  // v24: LOAO needs at least 2 athletes (see computeLOAOResults).
+  if (!Array.isArray(datasets) || datasets.length < 2) return [];
   const athleteData = datasets.map((ds) => {
     const ewma = ewmaACWR(ds.loads);
     const fat = computeFatigueSeries(ds.loads);
@@ -234,13 +261,16 @@ function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0
   const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
   const baselineBrier = causalReferenceBrier(refTrainY, testY);
   const trainPrevalence = refTrainY.length > 0 ? refTrainY.reduce((a, b) => a + b, 0) / refTrainY.length : 0;
-  const curve = rocCurve(predicted, testY);
-  const bins = calibrationBins(predicted, testY, 10);
-  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  // v24: mask missing outcome labels out of every display metric so blank
+  // labels are never counted as non-events (rocCurve/calibration/recall).
+  const [pMasked, yMasked] = dropNullLabels(predicted, testY);
+  const curve = rocCurve(pMasked, yMasked);
+  const bins = calibrationBins(pMasked, yMasked, 10);
+  const calCurve = computeCalibrationCurve(pMasked, yMasked, 10);
   const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
-    ...precisionRecallAtThreshold(predicted, testY, t),
+    ...precisionRecallAtThreshold(pMasked, yMasked, t),
   }));
   const fullPredicted = acwrFilled.map((a) => injuryRisk(a, coef));
   return {
@@ -287,13 +317,15 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, threshol
   const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
   const baselineBrier = causalReferenceBrier(refTrainY, testY);
   const trainPrevalence = refTrainY.length > 0 ? refTrainY.reduce((a, b) => a + b, 0) / refTrainY.length : 0;
-  const curve = rocCurve(predicted, testY);
-  const bins = calibrationBins(predicted, testY, 10);
-  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  // v24: mask missing outcome labels out of every display metric (see evaluateHeldOut).
+  const [pMasked, yMasked] = dropNullLabels(predicted, testY);
+  const curve = rocCurve(pMasked, yMasked);
+  const bins = calibrationBins(pMasked, yMasked, 10);
+  const calCurve = computeCalibrationCurve(pMasked, yMasked, 10);
   const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
-    ...precisionRecallAtThreshold(predicted, testY, t),
+    ...precisionRecallAtThreshold(pMasked, yMasked, t),
   }));
   const fullPredicted = predictMultiFeatureRisks(featureMatrix, weights);
   return {
@@ -325,6 +357,52 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, threshol
   };
 }
 
+/** Count valid (non-null) binary outcome labels in a dataset. */
+function countValidLabels(ds) {
+  if (!ds || !Array.isArray(ds.injuries)) return 0;
+  return ds.injuries.reduce((n, v) => n + (v === 0 || v === 1 ? 1 : 0), 0);
+}
+
+/**
+ * v24: Honest empty evaluation for a dataset with no usable outcome labels.
+ * Every metric is null/empty (never a fabricated 0.5 or 99.2%) and the
+ * `unsupported` flag lets the UI render a specific insufficient-data message.
+ */
+function unsupportedEval(modelType) {
+  const nullCI = { point: null, low: null, high: null };
+  return {
+    coef: null,
+    weights: null,
+    predicted: [],
+    actual: [],
+    fullPredicted: null,
+    brier: null,
+    brierCI: { point: null, low: null, high: null },
+    baselineBrier: null,
+    trainPrevalence: null,
+    bss: null,
+    ece: null,
+    calibrationCurve: [],
+    beatsBaseline: null,
+    auc: null,
+    aucCI: nullCI,
+    nEvents: 0,
+    nSamples: 0,
+    lowConfidence: true,
+    curve: { fpr: [], tpr: [], thresholds: [] },
+    bins: [],
+    prAtThresholds: [0.1, 0.2, 0.3].map((t) => ({
+      threshold: t, precision: null, recall: null, tp: 0, fp: 0, fn: 0,
+    })),
+    trainSize: 0,
+    testSize: 0,
+    warmupDays: 0,
+    splitType: 'temporal',
+    modelType,
+    unsupported: true,
+  };
+}
+
 function computeAnalysis(dataset, pooledCoef, pooledMultiWeights, pooledTrainY = null) {
   const { loads, injuries, dates } = dataset;
   const ewma = ewmaACWR(loads);
@@ -335,14 +413,21 @@ function computeAnalysis(dataset, pooledCoef, pooledMultiWeights, pooledTrainY =
   const fatigue14 = computeFatigueSeries(loads);
   const monotony7 = computeMonotonySeries(loads);
   const featureMatrix = buildMultiFeatureMatrix(ewma, fatigue14, monotony7);
-  const riskEval = pooledCoef
+  // v24: with zero valid outcome labels no risk model can be fit or
+  // evaluated; return honest empty evaluations instead of fabricated ones.
+  const hasLabels = countValidLabels(dataset) > 0;
+  const riskEval = !hasLabels
+    ? unsupportedEval('acwr-only')
+    : pooledCoef
     ? evaluateHeldOut(dataset, ewma, pooledCoef, pooledTrainY)
     : evaluateModelHeldOut(
         ewma.map((v) => (v === null ? 1.0 : v)),
         injuries,
         { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, warmupDays: WARMUP_DAYS, bootstrapIterations: 1000, bootstrapSeed: 42 }
       );
-  const multiRiskEval = pooledMultiWeights
+  const multiRiskEval = !hasLabels
+    ? unsupportedEval('multi-feature')
+    : pooledMultiWeights
     ? evaluateMultiHeldOut(dataset, featureMatrix, pooledMultiWeights, pooledTrainY)
     : evaluateMultiFeatureHeldOut(
         featureMatrix,
@@ -452,27 +537,46 @@ function renderCurrentTab() {
    Sideline triage board
    ============================================================ */
 
-/** Rank the active roster from live analyses and the fitted pooled model. */
-function getTriage() {
-  const athletes = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
-    return {
-      id: ds.id,
-      name: ds.name,
-      sport: ds.sport,
-      loads: ds.loads,
-      dates: ds.dates,
-      ewma: a.ewma,
-      uncoupled: a.uncoupled,
-      dailyRisk: a.multiRiskEval?.fullPredicted?.at(-1),
-    };
-  });
-  return computeTriage(athletes, {
+/** Model options shared by every triage computation. */
+function triageModelOpts() {
+  return {
     weights: state.pooledMultiWeights,
     trainingFeatures: state.pooledTrainMultiX,
     trainLabels: state.pooledTrainY,
     l2: MULTI_FIT_OPTS.l2,
-  });
+    riskSupported: state.riskModelSupported,
+  };
+}
+
+/** Build the triage input row for one dataset from its live analysis. */
+function triageInputFor(ds) {
+  const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
+  return {
+    id: ds.id,
+    name: ds.name,
+    sport: ds.sport,
+    loads: ds.loads,
+    dates: ds.dates,
+    ewma: a.ewma,
+    uncoupled: a.uncoupled,
+    dailyRisk: state.riskModelSupported ? a.multiRiskEval?.fullPredicted?.at(-1) : null,
+  };
+}
+
+/** Rank the active roster from live analyses and the fitted pooled model. */
+function getTriage() {
+  const athletes = state.datasets.map((ds) => triageInputFor(ds));
+  return computeTriage(athletes, triageModelOpts());
+}
+
+/**
+ * Verdict for ONE specific athlete (never the roster leader). Used by the
+ * coach brief export so the brief's verdict, ceiling and athlete all derive
+ * from the same athlete ID.
+ */
+function getAthleteVerdict(ds) {
+  if (!ds) return null;
+  return formatVerdict(computeTriage([triageInputFor(ds)], triageModelOpts()));
 }
 
 function renderVerdict(triage) {
@@ -963,6 +1067,24 @@ function renderRiskPanel() {
   if (!analysis || !ds) return;
 
   const { riskEval, multiRiskEval, ewma, injuries } = analysis;
+
+  // v24: with zero valid outcome labels no risk validation exists. Hide all
+  // modeled-risk output, clear stale charts from any previous dataset, and
+  // keep load-only planning usable.
+  if (countValidLabels(ds) === 0) {
+    for (const id of ['roc-chart', 'calibration-chart', 'reliability-chart', 'risk-zone-chart']) {
+      const el = $(id);
+      if (el) el.innerHTML = '';
+    }
+    for (const id of ['model-comparison-table', 'ablation-table']) {
+      const el = $(id);
+      if (el) el.innerHTML = '';
+    }
+    $('risk-stats').innerHTML = '<div class="warning-banner">No outcome labels in this dataset, so injury-risk validation is unavailable and no risk numbers are shown. Load-only planning (ACWR, fitness-fatigue, load ceilings, taper) remains fully usable. Upload a CSV with 0/1 outcome labels to enable risk validation.</div>';
+    renderMultiseedAblation();
+    renderEmpiricalEvidencePanel();
+    return;
+  }
   const threshold = parseFloat($('risk-threshold').value);
   const modelMode = $('risk-model') ? $('risk-model').value : 'acwr';
   const activeEval = modelMode === 'multi' ? multiRiskEval : riskEval;
@@ -1106,6 +1228,8 @@ function renderRiskPanel() {
   for (let i = 0; i < ewma.length; i++) {
     const v = ewma[i];
     if (v === null) continue;
+    // v24: mask days with missing outcome labels out of the zone rates.
+    if (injuries[i] !== 0 && injuries[i] !== 1) continue;
     const z = acwrZone(v);
     if (zoneData[z]) {
       zoneData[z].count++;
@@ -1147,6 +1271,9 @@ function renderRiskPanel() {
   }
 
   const warningBadges = [
+    activeEval.nEvents === 0
+      ? '<span class="warning-badge low-confidence">No injury events in this evaluation split: AUC and BSS are undefined (single-class split).</span>'
+      : '',
     lowConfidenceBadge(activeEval.lowConfidence, activeEval.nEvents),
     activeLoao ? lowConfidenceBadge(activeLoao.lowConfidence, activeLoao.nEvents) : '',
   ].filter(Boolean).join('');
@@ -1238,7 +1365,7 @@ function renderTaperSimulator() {
 
     const thead = document.createElement('thead');
     const headRow = document.createElement('tr');
-    for (const h of ['Strategy', 'Race-Day ACWR', 'Zone', 'Readiness %ile', 'Modeled Risk', 'Fitness Retention', 'Load Reduction']) {
+    for (const h of ['Strategy', 'Race-Day ACWR', 'Zone', 'Readiness %ile', 'Modeled Risk (experimental)', 'Fitness Retention', 'Final-Day Load Cut', 'Over-Cap Days']) {
       const th = document.createElement('th');
       th.textContent = h;
       headRow.appendChild(th);
@@ -1261,6 +1388,7 @@ function renderTaperSimulator() {
         s.raceDayInjuryRisk !== null ? `${(s.raceDayInjuryRisk * 100).toFixed(1)}%` : 'N/A',
         `${s.fitnessRetentionPct.toFixed(1)}%`,
         `${s.loadReductionPct.toFixed(1)}%`,
+        String(s.capExceedanceDays),
       ];
       for (const val of cells) {
         const td = document.createElement('td');
@@ -1342,7 +1470,10 @@ function renderRTPPlanner() {
       const rows = [
         ['Peak ACWR', s.peakACWR !== null ? `${s.peakACWR.toFixed(2)} (day ${s.peakACWRDay})` : 'N/A'],
         ['High-risk days (ACWR > 1.5)', String(s.highRiskDays)],
-        ['Safely regains 90% chronic load', s.dayRegains90 !== null ? `Day ${s.dayRegains90}` : 'Not within 28 days'],
+        ['Regains 90% chronic load (ACWR <= 1.3)', s.dayRegains90 !== null ? `Day ${s.dayRegains90}` : 'Not within 28 days'],
+        ['Days over personal cap', s.capExceedanceDays > 0
+          ? `${s.capExceedanceDays} of 28 (clamped to ${formatCeiling(s.personalCap)} AU)`
+          : 'None'],
         ['Chronic load at return', p.preLayoffChronicLoad > 0 ? `${((p.chronicAtReturn / p.preLayoffChronicLoad) * 100).toFixed(0)}% of pre-layoff` : 'N/A'],
         ['Chronic recovery by day 28', p.preLayoffChronicLoad > 0 ? `${s.chronicRecoveryPct.toFixed(0)}%` : 'N/A'],
       ];
@@ -1424,7 +1555,7 @@ function renderOptimizerPlan() {
     <div class="plan-day">
       <div class="plan-day-label">Day ${i + 1} (${dayNames[dow]})</div>
       <input type="number" class="plan-day-input" data-day="${i}"
-        value="${load}" min="0" step="10" aria-label="Day ${i + 1} load">
+        value="${load}" min="0" step="0.1" aria-label="Day ${i + 1} load">
       <div class="plan-day-acwr" id="plan-acwr-${i}">-</div>
     </div>
   `;
@@ -1435,6 +1566,16 @@ function renderOptimizerPlan() {
       const day = parseInt(e.target.getAttribute('data-day'), 10);
       state.plan.edit(day, parseFloat(e.target.value));
       updateOptimizerProjection();
+    });
+    // v24: on commit (blur/Enter), synchronize the visible value with the
+    // clamped plan value so an invalid entry (e.g. -15) never stays visible
+    // while the plan reads something else.
+    input.addEventListener('change', (e) => {
+      const day = parseInt(e.target.getAttribute('data-day'), 10);
+      const clamped = state.plan.loads[day];
+      if (Number.isFinite(clamped) && parseFloat(e.target.value) !== clamped) {
+        e.target.value = String(clamped);
+      }
     });
   });
 }
@@ -1704,7 +1845,7 @@ function renderHeadToHeadPanel() {
             <td>${fmtDelta(h2h.deltas.readiness, 0)}</td>
           </tr>
           <tr>
-            <td><strong>Calibrated Risk</strong></td>
+            <td><strong>Modeled Risk (experimental)</strong></td>
             <td>${fmtPct(h2h.a.calibratedRisk)}</td>
             <td>${fmtPct(h2h.b.calibratedRisk)}</td>
             <td>${riskDeltaDisplay}</td>
@@ -1730,24 +1871,9 @@ function renderHeadToHeadPanel() {
    ============================================================ */
 
 function getRosterTriage() {
-  const athletes = state.datasets.map((ds) => {
-    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
-    return {
-      id: ds.id,
-      name: ds.name,
-      sport: ds.sport,
-      loads: ds.loads,
-      dates: ds.dates,
-      ewma: a.ewma,
-      uncoupled: a.uncoupled,
-      dailyRisk: a.multiRiskEval?.fullPredicted?.at(-1),
-    };
-  });
+  const athletes = state.datasets.map((ds) => triageInputFor(ds));
   return computeRosterTriage(athletes, {
-    weights: state.pooledMultiWeights,
-    trainingFeatures: state.pooledTrainMultiX,
-    trainLabels: state.pooledTrainY,
-    l2: MULTI_FIT_OPTS.l2,
+    ...triageModelOpts(),
     modelGated: false,
   });
 }
@@ -1906,17 +2032,15 @@ function handleCSVUpload(file) {
       state.activeDataset = custom;
       delete state.analyses['custom-upload'];
       state.plan.clear(); // new log, so any old 7-day plan is stale
-      // Recompute pooled models and LOAO results with only the uploaded athlete
+      // Recompute pooled models and derived state with only the uploaded athlete
       const pooledAcwr = fitPooledModel(state.datasets);
       state.pooledCoef = pooledAcwr.coef;
       state.pooledTrainAcwrX = pooledAcwr.trainFeatures;
       state.pooledTrainY = pooledAcwr.trainY;
-      state.loaoResults = computeLOAOResults(state.datasets);
       const pooledMulti = fitPooledMultiModel(state.datasets);
       state.pooledMultiWeights = pooledMulti.weights;
       state.pooledTrainMultiX = pooledMulti.trainFeatures;
-      state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
-      state.ablationResults = computeAblationStudy(state.datasets);
+      refreshDerivedModelState();
       for (const ds of state.datasets) {
         delete state.analyses[ds.id];
         state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
@@ -2195,12 +2319,14 @@ function populatePrintSheet() {
     const s = p.summary;
     const peak = s.peakACWR !== null ? s.peakACWR.toFixed(2) : 'N/A';
     const day90 = s.dayRegains90 !== null ? `day ${s.dayRegains90}` : 'not within 28d';
-    return [p.protocol.shortLabel, `peak ACWR ${peak} | ${s.highRiskDays} high-risk days | 90% chronic ${day90}`];
+    const overCap = s.capExceedanceDays > 0 ? ` | over cap ${s.capExceedanceDays}d (clamped)` : '';
+    return [p.protocol.shortLabel, `peak ACWR ${peak} | ${s.highRiskDays} high-risk days | 90% chronic ${day90}${overCap}`];
   });
 
   const model = buildPrintSheetModel({
     athleteName: ds.name,
     sport: ds.sport,
+    isCustomUpload: ds.id === 'custom-upload',
     asOf: ds.dates[lastIdx] ?? null,
     versionLabel: VERSION_LABEL,
     acwr: analysis.ewma[lastIdx],
@@ -2265,12 +2391,8 @@ function init() {
   state.pooledMultiWeights = pooledMulti.weights;
   state.pooledTrainMultiX = pooledMulti.trainFeatures;
 
-  // Compute Leave-One-Athlete-Out Cross-Validation results for both models
-  state.loaoResults = computeLOAOResults(state.datasets);
-  state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
-
-  // Compute deterministic 4-variant feature ablation study
-  state.ablationResults = computeAblationStudy(state.datasets);
+  // Derived state: support flag, LOAO-CV for both models, ablation study
+  refreshDerivedModelState();
 
   // Pre-compute analyses using both pooled models
   for (const ds of state.datasets) {
@@ -2410,7 +2532,9 @@ function init() {
       if (!ds) return;
       const analysis = getActiveAnalysis();
       const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2);
-      const verdict = formatVerdict(getTriage());
+      // v24: derive the verdict from the SAME athlete as the report, never
+      // from the roster leader, so the brief never mixes two athletes.
+      const verdict = getAthleteVerdict(ds);
       exportCoachBrief(report, verdict);
     });
   }
@@ -2432,9 +2556,7 @@ function init() {
       const pooledMulti = fitPooledMultiModel(state.datasets);
       state.pooledMultiWeights = pooledMulti.weights;
       state.pooledTrainMultiX = pooledMulti.trainFeatures;
-      state.loaoResults = computeLOAOResults(state.datasets);
-      state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
-      state.ablationResults = computeAblationStudy(state.datasets);
+      refreshDerivedModelState();
       for (const ds of state.datasets) {
         state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
       }
