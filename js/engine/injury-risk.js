@@ -150,9 +150,14 @@ export function trainTestSplit(acwrValues, labels, trainFraction = 0.6) {
  * replicate concatenates ceil(n/7) randomly-selected 7-day blocks drawn with
  * replacement from the observed sequence.
  *
- * P1-4: Rows with null labels are excluded before resampling. When 0 injury
+ * P1-4: Rows with null labels are excluded from point estimates. When 0 injury
  * events remain, AUC and BSS are null (never a fake 0.5), since they are
  * undefined for a single-class split.
+ *
+ * v25 (P1-1): blocks are resampled in calendar time FIRST and missing outcomes
+ * are masked only inside each resample, so a block always spans 7 consecutive
+ * calendar days. With zero observed outcomes every metric is null (never a
+ * fabricated 0.0000 on 0/0 observations).
  *
  * @param {number[]} predictions - predicted probabilities
  * @param {number[]} labels - binary outcomes (0/1), may contain nulls
@@ -166,18 +171,25 @@ export function trainTestSplit(acwrValues, labels, trainFraction = 0.6) {
 export function bootstrapCI(predictions, labels, opts = {}) {
   const { iterations = 1000, seed = 42, level = 0.95, blockLength = 7 } = opts;
 
-  // P1-4: Exclude null labels before any computation
+  // v25 (P1-1): block resampling happens in CALENDAR TIME first (blocks always
+  // span blockLength consecutive calendar days), and missing outcomes are
+  // masked only inside each resample. Dropping missing days before sampling
+  // would compress calendar time (seven remaining observations could span
+  // far more than seven calendar days).
+  const n = predictions.length;
   const [preds, labs] = dropNullLabels(predictions, labels);
-  const n = preds.length;
+  const m = preds.length;
   const nEvents = labs.reduce((a, b) => a + b, 0);
 
   const pointAuc = rocAUC(preds, labs);
-  const pointBrier = n > 0 ? brierScore(preds, labs) : 0;
+  const pointBrier = m > 0 ? brierScore(preds, labs) : null;
 
-  if (n === 0) {
+  if (m === 0) {
+    // v25: with zero observed outcomes every metric is undefined (null),
+    // never a fabricated 0.0000 on 0/0 observations.
     return {
       auc: { point: null, low: null, high: null },
-      brier: { point: 0, low: 0, high: 0 },
+      brier: { point: null, low: null, high: null },
       nEvents: 0,
       nSamples: 0,
       lowConfidence: true,
@@ -191,7 +203,7 @@ export function bootstrapCI(predictions, labels, opts = {}) {
       auc: { point: null, low: null, high: null },
       brier: { point: pointBrier, low: pointBrier, high: pointBrier },
       nEvents: 0,
-      nSamples: n,
+      nSamples: m,
       lowConfidence: true,
       method: `${blockLength}-day block bootstrap`,
     };
@@ -201,7 +213,8 @@ export function bootstrapCI(predictions, labels, opts = {}) {
   const aucSamples = [];
   const brierSamples = [];
 
-  // P2-2: 7-day block bootstrap. Number of blocks needed to cover n days.
+  // P2-2: 7-day block bootstrap in calendar time. Number of blocks needed to
+  // cover n calendar days.
   const numBlocks = Math.ceil(n / blockLength);
   // Pre-compute all possible contiguous block start indices
   const maxStart = Math.max(0, n - blockLength);
@@ -213,14 +226,16 @@ export function bootstrapCI(predictions, labels, opts = {}) {
       const start = Math.floor(rng() * (maxStart + 1));
       const end = Math.min(start + blockLength, n);
       for (let i = start; i < end; i++) {
-        bootPred.push(preds[i]);
-        bootLabels.push(labs[i]);
+        bootPred.push(predictions[i]);
+        bootLabels.push(labels[i]);
       }
     }
-    // Trim to original length for comparability
-    const len = Math.min(bootPred.length, n);
-    const bp = bootPred.slice(0, len);
-    const bl = bootLabels.slice(0, len);
+    // Trim to the original calendar length for comparability, THEN mask
+    // missing outcomes inside the resample (v25: mask after resampling).
+    const calLen = Math.min(bootPred.length, n);
+    const [bp, bl] = dropNullLabels(bootPred.slice(0, calLen), bootLabels.slice(0, calLen));
+    const len = bp.length;
+    if (len === 0) continue; // replicate drew only unlabeled days
     let posCount = 0;
     for (const l of bl) { if (l === 1) posCount++; }
     // Skip single-class resamples for AUC (ROC-AUC is undefined when a resample
@@ -246,10 +261,14 @@ export function bootstrapCI(predictions, labels, opts = {}) {
     aucHigh = aucSamples[aucHiIdx];
   }
 
-  const brierLoIdx = Math.floor(alpha * brierSamples.length);
-  const brierHiIdx = Math.min(brierSamples.length - 1, Math.ceil((1 - alpha) * brierSamples.length) - 1);
-  const brierLow = brierSamples[brierLoIdx];
-  const brierHigh = brierSamples[brierHiIdx];
+  let brierLow = pointBrier;
+  let brierHigh = pointBrier;
+  if (brierSamples.length > 0) {
+    const brierLoIdx = Math.floor(alpha * brierSamples.length);
+    const brierHiIdx = Math.min(brierSamples.length - 1, Math.ceil((1 - alpha) * brierSamples.length) - 1);
+    brierLow = brierSamples[brierLoIdx];
+    brierHigh = brierSamples[brierHiIdx];
+  }
 
   // Low-confidence flag: fewer than 10 positive events OR AUC CI width > 0.25
   const lowConfidence = nEvents < 10 || (aucHigh !== null && aucLow !== null && (aucHigh - aucLow) > 0.25);
@@ -258,7 +277,7 @@ export function bootstrapCI(predictions, labels, opts = {}) {
     auc: { point: pointAuc, low: aucLow, high: aucHigh },
     brier: { point: pointBrier, low: brierLow, high: brierHigh },
     nEvents,
-    nSamples: n,
+    nSamples: m,
     lowConfidence,
     method: `${blockLength}-day block bootstrap`,
   };
@@ -428,6 +447,24 @@ export function dropNullLabels(...arrays) {
     if (labels[i] !== null && labels[i] !== undefined) keep.push(i);
   }
   return arrays.map((arr) => keep.map((i) => arr[i]));
+}
+
+/**
+ * Outcome-label coverage statistics for one split.
+ * v25 (P1-1): fitting and scoring are gated on these stats so an empty or
+ * single-class split never yields invented metrics.
+ *
+ * @param {Array} labels - binary labels, may contain null/undefined
+ * @returns {{observed: number, events: number, hasBothClasses: boolean}}
+ */
+export function labelStats(labels) {
+  const clean = (Array.isArray(labels) ? labels : []).filter((v) => v === 0 || v === 1);
+  const events = clean.reduce((a, b) => a + b, 0);
+  return {
+    observed: clean.length,
+    events,
+    hasBothClasses: clean.length > 0 && events > 0 && events < clean.length,
+  };
 }
 
 /**
@@ -712,31 +749,47 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
   const fitTrainX = trainX.slice(start);
   const fitTrainY = trainY.slice(start);
 
+  // v25 (P1-1): gate fitting and scoring separately. An empty or single-class
+  // training split cannot support a fit (no model output at all); an empty
+  // test split cannot support scored metrics (nulls, never 0.0000 on 0/0).
+  const trainStats = labelStats(fitTrainY);
+  const testStats = labelStats(testY);
+  const hasFit = trainStats.hasBothClasses;
+  const hasTest = testStats.observed > 0;
+
   // Fit on post-warm-up training data only (earliest days, zero future leakage)
-  const coef = fitLogisticRegression(fitTrainX, fitTrainY, fitOpts);
+  const coef = hasFit ? fitLogisticRegression(fitTrainX, fitTrainY, fitOpts) : null;
 
   // Evaluate out-of-sample on strictly future held-out test data
-  const predicted = predictRisks(testX, coef);
-  const ci = bootstrapCI(predicted, testY, {
-    iterations: bootstrapIterations,
-    seed: bootstrapSeed,
-  });
-  const baselineBrier = causalReferenceBrier(fitTrainY, testY);
-  const trainPrevalence = fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : 0;
-  const curve = rocCurve(predicted, testY);
-  const bins = calibrationBins(predicted, testY, 10);
-  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  const predicted = hasFit ? predictRisks(testX, coef) : [];
+  const ci = hasFit && hasTest
+    ? bootstrapCI(predicted, testY, { iterations: bootstrapIterations, seed: bootstrapSeed })
+    : {
+        auc: { point: null, low: null, high: null },
+        brier: { point: null, low: null, high: null },
+        nEvents: testStats.events,
+        nSamples: testStats.observed,
+        lowConfidence: true,
+        method: '7-day block bootstrap',
+      };
+  const baselineBrier = hasFit && hasTest ? causalReferenceBrier(fitTrainY, testY) : null;
+  const trainPrevalence = hasFit && fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : null;
+  const curve = hasFit && hasTest ? rocCurve(predicted, testY) : { fpr: [], tpr: [], thresholds: [] };
+  const bins = hasFit && hasTest ? calibrationBins(predicted, testY, 10) : [];
+  const calCurve = hasFit && hasTest ? computeCalibrationCurve(predicted, testY, 10) : { bins: [], ece: null };
   // P1-4: When 0 events in the evaluation split, BSS is null (not a fake number)
-  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
-  const prAtThresholds = thresholds.map((t) => ({
-    threshold: t,
-    ...precisionRecallAtThreshold(predicted, testY, t),
-  }));
+  const bss = !hasFit || !hasTest || ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
+  const prAtThresholds = hasFit && hasTest
+    ? thresholds.map((t) => ({
+        threshold: t,
+        ...precisionRecallAtThreshold(predicted, testY, t),
+      }))
+    : thresholds.map((t) => ({ threshold: t, precision: null, recall: null, f1: null, tp: 0, fp: 0, tn: 0, fn: 0 }));
 
   return {
     coef,
     predicted,
-    actual: testY,
+    actual: hasFit ? testY : [],
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
@@ -744,7 +797,7 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+    beatsBaseline: !hasFit || !hasTest || ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -758,6 +811,12 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     testSize,
     warmupDays: start,
     splitType: 'temporal',
+    hasFit,
+    hasTest,
+    trainObserved: trainStats.observed,
+    trainEvents: trainStats.events,
+    testObserved: testStats.observed,
+    testEvents: testStats.events,
   };
 }
 
@@ -909,28 +968,45 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
   const fitTrainX = trainX.slice(start);
   const fitTrainY = trainY.slice(start);
 
-  const weights = fitMultiFeatureLogistic(fitTrainX, fitTrainY, fitOpts);
-  const predicted = predictMultiFeatureRisks(testX, weights);
-  const ci = bootstrapCI(predicted, testY, {
-    iterations: bootstrapIterations,
-    seed: bootstrapSeed,
-  });
-  const baselineBrier = causalReferenceBrier(fitTrainY, testY);
-  const trainPrevalence = fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : 0;
-  const curve = rocCurve(predicted, testY);
-  const bins = calibrationBins(predicted, testY, 10);
-  const calCurve = computeCalibrationCurve(predicted, testY, 10);
+  // v25 (P1-1): gate fitting and scoring separately (see evaluateModelHeldOut).
+  const trainStats = labelStats(fitTrainY);
+  const testStats = labelStats(testY);
+  const hasFit = trainStats.hasBothClasses;
+  const hasTest = testStats.observed > 0;
+
+  const weights = hasFit ? fitMultiFeatureLogistic(fitTrainX, fitTrainY, fitOpts) : null;
+  const predicted = hasFit ? predictMultiFeatureRisks(testX, weights) : [];
+  const ci = hasFit && hasTest
+    ? bootstrapCI(predicted, testY, {
+        iterations: bootstrapIterations,
+        seed: bootstrapSeed,
+      })
+    : {
+        auc: { point: null, low: null, high: null },
+        brier: { point: null, low: null, high: null },
+        nEvents: testStats.events,
+        nSamples: testStats.observed,
+        lowConfidence: true,
+        method: '7-day block bootstrap',
+      };
+  const baselineBrier = hasFit && hasTest ? causalReferenceBrier(fitTrainY, testY) : null;
+  const trainPrevalence = hasFit && fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : null;
+  const curve = hasFit && hasTest ? rocCurve(predicted, testY) : { fpr: [], tpr: [], thresholds: [] };
+  const bins = hasFit && hasTest ? calibrationBins(predicted, testY, 10) : [];
+  const calCurve = hasFit && hasTest ? computeCalibrationCurve(predicted, testY, 10) : { bins: [], ece: null };
   // P1-4: When 0 events in the evaluation split, BSS is null
-  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
-  const prAtThresholds = thresholds.map((t) => ({
-    threshold: t,
-    ...precisionRecallAtThreshold(predicted, testY, t),
-  }));
+  const bss = !hasFit || !hasTest || ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
+  const prAtThresholds = hasFit && hasTest
+    ? thresholds.map((t) => ({
+        threshold: t,
+        ...precisionRecallAtThreshold(predicted, testY, t),
+      }))
+    : thresholds.map((t) => ({ threshold: t, precision: null, recall: null, f1: null, tp: 0, fp: 0, tn: 0, fn: 0 }));
 
   return {
     weights,
     predicted,
-    actual: testY,
+    actual: hasFit ? testY : [],
     brier: ci.brier.point,
     brierCI: ci.brier,
     baselineBrier,
@@ -938,7 +1014,7 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+    beatsBaseline: !hasFit || !hasTest || ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -953,6 +1029,12 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     warmupDays: start,
     splitType: 'temporal',
     modelType: 'multi-feature',
+    hasFit,
+    hasTest,
+    trainObserved: trainStats.observed,
+    trainEvents: trainStats.events,
+    testObserved: testStats.observed,
+    testEvents: testStats.events,
   };
 }
 

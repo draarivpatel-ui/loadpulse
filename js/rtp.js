@@ -148,6 +148,9 @@ export function buildRTPSimulation(historicalLoads, protocolId, layoffDays) {
  * @param {number} layoffDays - 7, 14, or 21
  * @param {object} [opts]
  * @param {{b0?: number, b1?: number, b2?: number}} [opts.riskCoef] - logistic coefficients for injuryRisk
+ * @param {boolean} [opts.riskSupported=true] - v25 (P1-1): when false, no usable model
+ *   fit exists (blank outcomes or an empty/single-class training split), so every
+ *   modeled-risk field is null instead of an invented percentage.
  * @returns {object} projection result
  */
 export function computeRTPProjection(historicalLoads, protocolId, layoffDays, opts = {}) {
@@ -155,6 +158,8 @@ export function computeRTPProjection(historicalLoads, protocolId, layoffDays, op
     throw new Error(`Unknown RTP protocol: ${protocolId}`);
   }
   const hist = Array.isArray(historicalLoads) ? historicalLoads : [];
+  // v25 (P1-1): suppress modeled risk entirely when no usable fit exists.
+  const riskSupported = opts.riskSupported !== false;
   const sim = buildRTPSimulation(hist, protocolId, layoffDays);
   const histLen = hist.length;
 
@@ -200,7 +205,7 @@ export function computeRTPProjection(historicalLoads, protocolId, layoffDays, op
       fatigue: ban.fatigue[idx],
       readiness: ban.readiness[idx],
       readinessPct: readyPctSeries[idx],
-      injuryRisk: acwr !== null ? injuryRisk(acwr, opts.riskCoef || {}) : null,
+      injuryRisk: riskSupported && acwr !== null ? injuryRisk(acwr, opts.riskCoef || {}) : null,
     });
   }
 

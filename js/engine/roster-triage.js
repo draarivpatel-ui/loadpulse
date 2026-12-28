@@ -111,6 +111,7 @@ export function computeRosterTriageRow(athlete, model = {}) {
       l2,
       ruleBasedOnly: true,
       modelGated,
+      riskSupported,
     });
     dayOneLimit = result.ceilings[0] ?? null;
     personalCap = result.personalCap;

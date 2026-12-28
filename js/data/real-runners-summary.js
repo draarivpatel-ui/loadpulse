@@ -28,14 +28,29 @@ export const REAL_RUNNERS_SUMMARY = {
     "ci95Low": 0.5089,
     "ci95High": 0.5511,
     "n": 39374,
-    "description": "Last week total km / mean(prior 2 weeks total km)"
+    "description": "Last week total km / mean(prior 2 weeks total km), on ratio-eligible event-days"
   },
   "lastWeekKm": {
     "auc": 0.5364,
     "ci95Low": 0.5084,
     "ci95High": 0.5708,
     "n": 42798,
-    "description": "Total km in the last week before the event day"
+    "description": "Total km in the last week before the event day, all rows"
+  },
+  "matchedComparison": {
+    "runners": 73,
+    "eventDays": 39374,
+    "events": 551,
+    "ratioAuc": 0.5299,
+    "ratioCi95Low": 0.5089,
+    "ratioCi95High": 0.5511,
+    "kmAuc": 0.5188,
+    "kmCi95Low": 0.4889,
+    "kmCi95High": 0.5539,
+    "pairedDifference": 0.01109,
+    "pairedCi95Low": -0.03104,
+    "pairedCi95High": 0.04989,
+    "description": "Ratio AUC minus raw last-week km AUC on the same matched event-days, with a paired 95% athlete-bootstrap interval"
   },
   "acwrBands": [
     {

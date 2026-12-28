@@ -97,7 +97,7 @@ describe('print-sheet: model structure and live values', () => {
       const row = model.runners.bands[i];
       const ci = wilsonCI(band.injuries, band.count);
       assert.equal(row.label, band.label);
-      assert.equal(row.weeks, band.count);
+      assert.equal(row.eventDays, band.count);
       assert.equal(row.injuries, band.injuries);
       assert.equal(row.ratePct, `${(band.rate * 100).toFixed(2)}%`);
       assert.equal(row.ciPct, `[${(ci.low * 100).toFixed(2)}%, ${(ci.high * 100).toFixed(2)}%]`);

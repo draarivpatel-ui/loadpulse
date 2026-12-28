@@ -15,7 +15,7 @@ import {
   buildMultiFeatureMatrix, fitMultiFeatureLogistic, predictMultiFeatureRisks,
   evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
   computeCalibrationCurve, brierSkillScore, expectedCalibrationError,
-  acwrFeatures, dropNullLabels,
+  acwrFeatures, dropNullLabels, labelStats,
 } from './engine/injury-risk.js';
 import {
   getAllDatasets, getDataset, SPORT_PROFILES,
@@ -184,12 +184,15 @@ function fitPooledMultiModel(datasets) {
 /**
  * v24: recompute derived model state after (re)fitting the pooled models.
  * - riskModelSupported: false when no valid outcome label was available for
- *   fitting, which gates every modeled-risk display off (no fabricated risk).
+ *   fitting, or the pooled training labels are single-class (an empty or
+ *   single-class train split cannot support a fit), which gates every
+ *   modeled-risk display off (no fabricated risk).
  * - LOAO results: empty with fewer than 2 athletes (zero training athletes).
  * - ablation: null with fewer than 2 athletes (its LOAO variants are undefined).
  */
 function refreshDerivedModelState() {
-  state.riskModelSupported = Array.isArray(state.pooledTrainY) && state.pooledTrainY.length > 0;
+  const trainStats = labelStats(state.pooledTrainY);
+  state.riskModelSupported = trainStats.observed > 0 && trainStats.hasBothClasses;
   state.loaoResults = computeLOAOResults(state.datasets);
   state.loaoMultiResults = computeLOAOMultiResults(state.datasets);
   state.ablationResults = state.datasets.length >= 2 ? computeAblationStudy(state.datasets) : null;
@@ -357,10 +360,56 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, threshol
   };
 }
 
-/** Count valid (non-null) binary outcome labels in a dataset. */
-function countValidLabels(ds) {
-  if (!ds || !Array.isArray(ds.injuries)) return 0;
-  return ds.injuries.reduce((n, v) => n + (v === 0 || v === 1 ? 1 : 0), 0);
+/**
+ * v25 (P1-1): outcome coverage of the chronological 60/40 split actually used
+ * by the held-out evaluations (split on calendar indices, nulls masked), so
+ * the UI can display explicit coverage (N observed outcomes vs M complaints).
+ */
+function splitCoverage(ds) {
+  const n = ds && Array.isArray(ds.injuries) ? ds.injuries.length : 0;
+  const trainSize = Math.floor(n * 0.6);
+  const train = labelStats(ds.injuries.slice(0, trainSize));
+  const test = labelStats(ds.injuries.slice(trainSize));
+  return {
+    trainObserved: train.observed,
+    trainEvents: train.events,
+    testObserved: test.observed,
+    testEvents: test.events,
+  };
+}
+
+/**
+ * v25 (P1-1): gate test scoring separately from fitting. When the test split
+ * has zero observed outcomes, every scored metric is undefined: null them out
+ * (never 0.0000 on 0/0 observations) and flag the gate so the UI shows
+ * explicit outcome coverage. Fit-supported predictions are kept.
+ */
+function gateTestScoring(evaluation, coverage) {
+  if (!evaluation || evaluation.unsupported) return evaluation;
+  if (coverage.testObserved > 0) return evaluation;
+  const nullCI = { point: null, low: null, high: null };
+  return {
+    ...evaluation,
+    brier: null,
+    brierCI: nullCI,
+    baselineBrier: null,
+    trainPrevalence: null,
+    bss: null,
+    ece: null,
+    calibrationCurve: [],
+    beatsBaseline: null,
+    auc: null,
+    aucCI: nullCI,
+    curve: { fpr: [], tpr: [], thresholds: [] },
+    bins: [],
+    prAtThresholds: (evaluation.prAtThresholds || []).map((p) => ({
+      ...p, precision: null, recall: null, f1: null, tp: 0, fp: 0, tn: 0, fn: 0,
+    })),
+    nEvents: coverage.testEvents,
+    nSamples: coverage.testObserved,
+    lowConfidence: true,
+    testGated: true,
+  };
 }
 
 /**
@@ -413,10 +462,13 @@ function computeAnalysis(dataset, pooledCoef, pooledMultiWeights, pooledTrainY =
   const fatigue14 = computeFatigueSeries(loads);
   const monotony7 = computeMonotonySeries(loads);
   const featureMatrix = buildMultiFeatureMatrix(ewma, fatigue14, monotony7);
-  // v24: with zero valid outcome labels no risk model can be fit or
-  // evaluated; return honest empty evaluations instead of fabricated ones.
-  const hasLabels = countValidLabels(dataset) > 0;
-  const riskEval = !hasLabels
+  // v25 (P1-1): with no usable fit (blank outcomes, or an empty/single-class
+  // training split) no risk model output exists anywhere; return honest empty
+  // evaluations instead of fabricated ones. Test scoring is gated separately:
+  // an empty test split nulls every scored metric and shows explicit coverage.
+  const coverage = splitCoverage(dataset);
+  const modelSupported = state.riskModelSupported;
+  let riskEval = !modelSupported
     ? unsupportedEval('acwr-only')
     : pooledCoef
     ? evaluateHeldOut(dataset, ewma, pooledCoef, pooledTrainY)
@@ -425,7 +477,7 @@ function computeAnalysis(dataset, pooledCoef, pooledMultiWeights, pooledTrainY =
         injuries,
         { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, warmupDays: WARMUP_DAYS, bootstrapIterations: 1000, bootstrapSeed: 42 }
       );
-  const multiRiskEval = !hasLabels
+  let multiRiskEval = !modelSupported
     ? unsupportedEval('multi-feature')
     : pooledMultiWeights
     ? evaluateMultiHeldOut(dataset, featureMatrix, pooledMultiWeights, pooledTrainY)
@@ -434,6 +486,10 @@ function computeAnalysis(dataset, pooledCoef, pooledMultiWeights, pooledTrainY =
         injuries,
         { thresholds: [0.1, 0.2, 0.3], trainFraction: 0.6, warmupDays: WARMUP_DAYS, fitOpts: MULTI_FIT_OPTS, bootstrapIterations: 1000, bootstrapSeed: 42 }
       );
+  riskEval = gateTestScoring(riskEval, coverage);
+  multiRiskEval = gateTestScoring(multiRiskEval, coverage);
+  riskEval.outcomeCoverage = coverage;
+  multiRiskEval.outcomeCoverage = coverage;
   return {
     ewma, coupled, uncoupled, bias, banister: ban,
     fatigue14, monotony7, riskEval, multiRiskEval, dates, loads, injuries,
@@ -632,9 +688,36 @@ function openVerdictAthlete(tab) {
    Overview panel
    ============================================================ */
 
+/**
+ * v25 (P1-2): name the selected athlete on the coach actions so the Print
+ * Sideline Sheet and Copy Share Link buttons can never silently act on a
+ * different athlete than the one the coach selected.
+ */
+function updateCoachActionLabels() {
+  const ds = state.activeDataset;
+  const printBtn = $('print-sheet-btn');
+  if (printBtn) printBtn.textContent = ds ? `Print Sideline Sheet: ${ds.name}` : 'Print Sideline Sheet';
+  const shareBtn = $('share-link-btn');
+  if (shareBtn && !shareBtn.classList.contains('copied')) {
+    shareBtn.textContent = ds && ds.id === 'custom-upload'
+      ? 'Copy Share Link (disabled for uploads)'
+      : ds ? `Copy Share Link: ${ds.name}` : 'Copy Share Link';
+  }
+  // v25 (P2-4): the synthetic-data disclaimer applies to the demo roster
+  // only, never to an uploaded CSV.
+  const footerFine = $('footer-fine');
+  if (footerFine) {
+    footerFine.textContent = ds && ds.id === 'custom-upload'
+      ? 'Uploaded athlete data. Not medical advice. Consult a qualified sports scientist for real athlete decisions.'
+      : 'Synthetic data for demonstration. Not medical advice. Consult a qualified sports scientist for real athlete decisions.';
+  }
+}
+
 function renderOverview() {
   const statsEl = $('overview-stats');
   if (!statsEl) return;
+
+  updateCoachActionLabels();
 
   const triage = getTriage();
   renderVerdict(triage);
@@ -653,9 +736,15 @@ function renderOverview() {
   const avgACWR = athletes.reduce((s, a) => s + (a.acwr ?? 0), 0) / athletes.length;
   const dangerCount = athletes.filter((a) => a.zone === 'danger').length;
   const sweetCount = athletes.filter((a) => a.zone === 'sweet').length;
-  const totalInjuries = state.datasets.reduce(
-    (s, ds) => s + ds.injuries.reduce((x, y) => x + y, 0), 0
-  );
+  // v25 (P1-1): explicit outcome coverage - never count blank labels as
+  // zero complaints. Demo preset labels are synthetic soreness/complaint days.
+  let observedOutcomes = 0;
+  let totalComplaints = 0;
+  for (const ds of state.datasets) {
+    for (const v of ds.injuries) {
+      if (v === 0 || v === 1) { observedOutcomes++; totalComplaints += v; }
+    }
+  }
 
   const uploads = state.customDataset ? 1 : 0;
   const seasons = `${athletes.length - uploads} synthetic seasons${uploads ? ', 1 upload' : ''}`;
@@ -665,7 +754,11 @@ function renderOverview() {
     statCard('Avg ACWR (EWMA)', fmt(avgACWR), 'across all athletes', acwrZone(avgACWR)),
     statCard('Sweet Spot', `${sweetCount}/${athletes.length}`, 'athletes in 0.8-1.3 zone', 'sweet'),
     statCard('Danger Zone', `${dangerCount}/${athletes.length}`, 'athletes above 1.5 ACWR', dangerCount > 0 ? 'danger' : ''),
-    statCard('Total Injuries', String(totalInjuries), 'across all seasons', totalInjuries > 0 ? 'caution' : ''),
+    statCard('Soreness/Complaint Days', observedOutcomes > 0 ? String(totalComplaints) : 'N/A',
+      observedOutcomes > 0
+        ? `${observedOutcomes} observed outcomes${state.customDataset ? '' : ' (synthetic demo labels)'}`
+        : '0 observed outcomes (no outcome labels)',
+      totalComplaints > 0 ? 'caution' : ''),
   ].join('');
 
   renderRiskMatrix($('risk-matrix'), athletes);
@@ -763,13 +856,14 @@ function renderRealRunnersPanel() {
   const el = $('real-runners-panel');
   if (!el || !REAL_RUNNERS_SUMMARY) return;
   const s = REAL_RUNNERS_SUMMARY;
-  const fmtAUC = (m) => m ? `${m.auc.toFixed(3)} (95% CI: ${m.ci95Low.toFixed(3)} to ${m.ci95High.toFixed(3)})` : 'N/A';
+  const m = s.matchedComparison;
+  const fmtAUC = (auc, lo, hi) => `${auc.toFixed(3)} (95% CI: ${lo.toFixed(3)} to ${hi.toFixed(3)})`;
   const fmtPct = (r) => `${(r * 100).toFixed(2)}%`;
 
   el.innerHTML = `
     <div class="stat-grid" style="margin-bottom:16px">
       ${statCard('Runners', String(s.totalAthletes), 'competitive runners', 'sweet')}
-      ${statCard('Weekly Rows', s.totalRows.toLocaleString('en-US'), 'athlete-week observations', '')}
+      ${statCard('Event-Days', s.totalRows.toLocaleString('en-US'), 'event-day observations', '')}
       ${statCard('Injuries', String(s.totalInjuries), `${fmtPct(s.injuryRate)} injury rate`, 'caution')}
     </div>
     <table class="comparison-table">
@@ -778,20 +872,25 @@ function renderRealRunnersPanel() {
       </thead>
       <tbody>
         <tr>
-          <td><strong>Uncoupled ratio</strong><br><span class="comparison-sport">last week km / mean(prior 2 weeks km)</span></td>
-          <td>${fmtAUC(s.uncoupledRatio)}</td>
-          <td>Barely above chance (0.5). The workload ratio alone barely predicts injury in 74 real runners.</td>
+          <td><strong>Uncoupled ratio</strong><br><span class="comparison-sport">last week km / mean(prior 2 weeks km), ${m.runners} runners, ${m.eventDays.toLocaleString('en-US')} matched event-days</span></td>
+          <td>${fmtAUC(m.ratioAuc, m.ratioCi95Low, m.ratioCi95High)}</td>
+          <td>Barely above chance (0.5). The workload ratio alone weakly discriminates injury in real runners.</td>
         </tr>
         <tr>
-          <td><strong>Last-week km alone</strong><br><span class="comparison-sport">total km in the final week</span></td>
-          <td>${fmtAUC(s.lastWeekKm)}</td>
-          <td>Also barely above chance. Raw volume is no better than the ratio.</td>
+          <td><strong>Last-week km, same matched rows</strong><br><span class="comparison-sport">raw km on the identical ${m.eventDays.toLocaleString('en-US')} event-days</span></td>
+          <td>${fmtAUC(m.kmAuc, m.kmCi95Low, m.kmCi95High)}</td>
+          <td>Also weakly discriminating. Paired difference (ratio - km): <strong>${m.pairedDifference >= 0 ? '+' : ''}${m.pairedDifference.toFixed(4)}</strong>, 95% paired athlete-bootstrap [${m.pairedCi95Low.toFixed(4)}, ${m.pairedCi95High.toFixed(4)}] - the interval crosses zero, so which score ranks higher is uncertain.</td>
+        </tr>
+        <tr>
+          <td><strong>Last-week km, all rows</strong><br><span class="comparison-sport">${s.totalAthletes} runners, ${s.totalRows.toLocaleString('en-US')} event-days</span></td>
+          <td>${fmtAUC(s.lastWeekKm.auc, s.lastWeekKm.ci95Low, s.lastWeekKm.ci95High)}</td>
+          <td>Shown for completeness on the full sample; the matched comparison above is the like-for-like one.</td>
         </tr>
       </tbody>
     </table>
     <h3 class="stat-section-header" style="margin-top:16px">Empirical Injury Rate by ACWR Band</h3>
     <table class="comparison-table">
-      <thead><tr><th>ACWR Band</th><th>Weeks</th><th>Injuries</th><th>Injury Rate</th></tr></thead>
+      <thead><tr><th>ACWR Band</th><th>Event-days</th><th>Injuries</th><th>Injury Rate</th></tr></thead>
       <tbody>
         ${s.acwrBands.map((b) => `
           <tr>
@@ -802,7 +901,7 @@ function renderRealRunnersPanel() {
           </tr>`).join('')}
       </tbody>
     </table>
-    <p class="table-note">The injury rate barely moves across ACWR bands (1.19% to 1.60%). This is the honest headline: on 74 real competitive runners, the workload ratio barely predicts injury. LoadPulse is built to be honest about that.</p>
+    <p class="table-note">The injury rate barely moves across ACWR bands (${fmtPct(s.acwrBands[0].rate)} to ${fmtPct(s.acwrBands[s.acwrBands.length - 1].rate)}). Both workload scores discriminate weakly on ${s.totalAthletes} real competitive runners, and the paired difference between them is uncertain. LoadPulse is built to be honest about that.</p>
   `;
 }
 
@@ -814,6 +913,7 @@ function renderEmpiricalEvidencePanel() {
   const el = $('empirical-evidence-panel');
   if (!el || !REAL_RUNNERS_SUMMARY) return;
   const s = REAL_RUNNERS_SUMMARY;
+  const m = s.matchedComparison;
 
   // Compute Wilson 95% CIs for each ACWR band from the live precomputed data
   const bandsWithCI = s.acwrBands.map((b) => {
@@ -831,18 +931,25 @@ function renderEmpiricalEvidencePanel() {
   // AUC comparison entries from the live precomputed data
   const aucEntries = [
     {
-      label: 'Uncoupled Ratio',
-      auc: s.uncoupledRatio.auc,
-      ciLow: s.uncoupledRatio.ci95Low,
-      ciHigh: s.uncoupledRatio.ci95High,
+      label: 'Uncoupled Ratio (matched rows)',
+      auc: m.ratioAuc,
+      ciLow: m.ratioCi95Low,
+      ciHigh: m.ratioCi95High,
       color: getComputedStyle(document.documentElement).getPropertyValue('--caution').trim(),
     },
     {
-      label: 'Raw Last-Week km',
+      label: 'Raw Last-Week km (matched rows)',
+      auc: m.kmAuc,
+      ciLow: m.kmCi95Low,
+      ciHigh: m.kmCi95High,
+      color: getComputedStyle(document.documentElement).getPropertyValue('--danger').trim(),
+    },
+    {
+      label: 'Raw Last-Week km (all rows)',
       auc: s.lastWeekKm.auc,
       ciLow: s.lastWeekKm.ci95Low,
       ciHigh: s.lastWeekKm.ci95High,
-      color: getComputedStyle(document.documentElement).getPropertyValue('--danger').trim(),
+      color: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
     },
   ];
 
@@ -850,14 +957,14 @@ function renderEmpiricalEvidencePanel() {
   const fmtCI = (lo, hi) => `[${(lo * 100).toFixed(2)}%, ${(hi * 100).toFixed(2)}%]`;
 
   el.innerHTML = `
-    <p class="table-note" style="margin-bottom:16px">Precomputed from 74 real competitive runners (42,798 weekly rows, 575 injuries, CC0). Zero runtime network calls. Every number below is computed live from <code>js/data/real-runners-summary.js</code>.</p>
+    <p class="table-note" style="margin-bottom:16px">Precomputed from 74 real competitive runners (${s.totalRows.toLocaleString('en-US')} event-days, 575 injuries, CC0). Zero runtime network calls. Every number below is computed live from <code>js/data/real-runners-summary.js</code>.</p>
 
     <h3 class="stat-section-header">Empirical Injury Rate by ACWR Band (95% Wilson CI)</h3>
     <div id="empirical-injury-chart" class="chart-container"></div>
     <div class="comparison-table-container" style="margin-top:12px">
       <table class="comparison-table">
         <thead>
-          <tr><th>ACWR Band</th><th>Weeks</th><th>Injuries</th><th>Empirical Rate</th><th>95% Wilson CI</th></tr>
+          <tr><th>ACWR Band</th><th>Event-days</th><th>Injuries</th><th>Empirical Rate</th><th>95% Wilson CI</th></tr>
         </thead>
         <tbody>
           ${bandsWithCI.map((b) => `
@@ -871,11 +978,11 @@ function renderEmpiricalEvidencePanel() {
         </tbody>
       </table>
     </div>
-    <p class="table-note">The injury rate barely moves across ACWR bands and every 95% Wilson CI overlaps the others. Naive ACWR cutoffs (0.8, 1.3, 1.5) do not separate high-risk from low-risk weeks on 74 real runners.</p>
+    <p class="table-note">The injury rate barely moves across ACWR bands. The 95% Wilson CIs treat overlapping event-days as independent, so they are descriptive context, not proof that the bands are equivalent; naive ACWR cutoffs (0.8, 1.3, 1.5) do not separate high-risk from low-risk event-days on ${s.totalAthletes} real runners.</p>
 
     <h3 class="stat-section-header" style="margin-top:24px">AUC Comparison: Workload Ratio vs Raw Volume vs Chance</h3>
     <div id="auc-comparison-strip" class="chart-container"></div>
-    <p class="table-note">Both the uncoupled workload ratio (AUC ${s.uncoupledRatio.auc.toFixed(3)}) and raw last-week km (AUC ${s.lastWeekKm.auc.toFixed(3)}) have 95% CIs that include or nearly include chance (0.500). Neither predicts injury meaningfully better than a coin flip on real runners.</p>
+    <p class="table-note">On the same ${m.eventDays.toLocaleString('en-US')} matched event-days (${m.runners} runners, ${m.events} events), the uncoupled workload ratio scores AUC ${m.ratioAuc.toFixed(4)} and raw last-week km scores AUC ${m.kmAuc.toFixed(4)}. The paired difference (ratio - km) is ${m.pairedDifference >= 0 ? '+' : ''}${m.pairedDifference.toFixed(5)} with a 95% paired athlete-bootstrap interval of [${m.pairedCi95Low.toFixed(5)}, ${m.pairedCi95High.toFixed(5)}], which crosses zero: both scores discriminate weakly and which one ranks higher is uncertain. On all ${s.totalRows.toLocaleString('en-US')} event-days, raw last-week km scores AUC ${s.lastWeekKm.auc.toFixed(4)}.</p>
 
     <div class="reproducibility-box">
       <h3 class="stat-section-header" style="margin-top:0">Reproducibility Proof</h3>
@@ -897,6 +1004,11 @@ function renderEmpiricalEvidencePanel() {
 function renderMultiseedAblation() {
   const el = $('multiseed-ablation-panel');
   if (!el || !MULTISEED_ABLATION) return;
+  // v25 (P1-2): demo-only result - isolate it from uploaded single-athlete logs.
+  if (state.customDataset) {
+    el.innerHTML = '<p class="table-note">Multi-seed ablation is computed on the synthetic demo roster and is hidden while viewing an uploaded log.</p>';
+    return;
+  }
   const m = MULTISEED_ABLATION;
   const variants = ['variant1', 'variant2', 'variant3', 'variant4']
     .map((k) => m.variants[k])
@@ -1068,10 +1180,11 @@ function renderRiskPanel() {
 
   const { riskEval, multiRiskEval, ewma, injuries } = analysis;
 
-  // v24: with zero valid outcome labels no risk validation exists. Hide all
-  // modeled-risk output, clear stale charts from any previous dataset, and
-  // keep load-only planning usable.
-  if (countValidLabels(ds) === 0) {
+  // v25 (P1-1): with no usable fit (blank outcomes, or an empty/single-class
+  // training split) no risk validation exists. Hide all modeled-risk output,
+  // clear stale charts from any previous dataset, show explicit outcome
+  // coverage, and keep load-only planning usable.
+  if (riskEval.unsupported || multiRiskEval.unsupported) {
     for (const id of ['roc-chart', 'calibration-chart', 'reliability-chart', 'risk-zone-chart']) {
       const el = $(id);
       if (el) el.innerHTML = '';
@@ -1080,7 +1193,8 @@ function renderRiskPanel() {
       const el = $(id);
       if (el) el.innerHTML = '';
     }
-    $('risk-stats').innerHTML = '<div class="warning-banner">No outcome labels in this dataset, so injury-risk validation is unavailable and no risk numbers are shown. Load-only planning (ACWR, fitness-fatigue, load ceilings, taper) remains fully usable. Upload a CSV with 0/1 outcome labels to enable risk validation.</div>';
+    const cov = riskEval.outcomeCoverage || { trainObserved: 0, trainEvents: 0, testObserved: 0, testEvents: 0 };
+    $('risk-stats').innerHTML = `<div class="warning-banner">No usable outcome labels for model fitting in this dataset (training split: ${cov.trainObserved} observed outcomes, ${cov.trainEvents} complaints; test split: ${cov.testObserved} observed outcomes, ${cov.testEvents} complaints). Risk models need observed 0 and 1 outcomes in the training split, so injury-risk validation is unavailable and no risk numbers are shown. Load-only planning (ACWR, fitness-fatigue, load ceilings, taper) remains fully usable. Upload a CSV with 0/1 outcome labels to enable risk validation.</div>`;
     renderMultiseedAblation();
     renderEmpiricalEvidencePanel();
     return;
@@ -1165,7 +1279,7 @@ function renderRiskPanel() {
               <td>${fmt(row.evalObj.bss, 4)}</td>
               <td>${fmt(row.evalObj.ece, 4)}</td>
               <td>${fmt(row.evalObj.baselineBrier, 4)}</td>
-              <td>${row.evalObj.nEvents}/${row.evalObj.nSamples}${row.evalObj.lowConfidence ? ' <span class="warning-badge low-confidence">Low Conf</span>' : ''}</td>
+              <td>${row.evalObj.testGated ? `${row.evalObj.nSamples} observed outcomes (metrics N/A)` : `${row.evalObj.nEvents}/${row.evalObj.nSamples}`}${row.evalObj.lowConfidence ? ' <span class="warning-badge low-confidence">Low Conf</span>' : ''}</td>
             </tr>`).join('')}
         </tbody>
       </table>`;
@@ -1248,12 +1362,13 @@ function renderRiskPanel() {
 
   // Stats for selected model
   const pr = activeEval.prAtThresholds.find((p) => p.threshold === threshold) || activeEval.prAtThresholds[1];
-  const baselineBrier = activeEval.baselineBrier ?? 0;
-  const beatsBaseline = activeEval.beatsBaseline ?? (activeEval.brier < baselineBrier);
+  // v25: never fabricate a 0.0000 reference Brier on 0 observations.
+  const baselineBrier = activeEval.baselineBrier ?? null;
+  const beatsBaseline = activeEval.beatsBaseline ?? (baselineBrier !== null && activeEval.brier !== null ? activeEval.brier < baselineBrier : null);
 
   const temporalCards = [
     statCard('Temporal AUC', fmtCI(activeEval.auc, activeEval.aucCI, 4), `${activeLabel}: train ${activeEval.warmupDays ?? 0}-${activeEval.trainSize - 1}, test ${activeEval.trainSize}-${activeEval.trainSize + activeEval.testSize - 1}`, activeEval.auc > 0.8 ? 'sweet' : activeEval.auc > 0.7 ? 'caution' : 'danger'),
-    statCard('Temporal Brier', fmtCI(activeEval.brier, activeEval.brierCI, 4), `causal ref: ${fmt(baselineBrier, 4)}`, beatsBaseline ? 'sweet' : 'danger'),
+    statCard('Temporal Brier', fmtCI(activeEval.brier, activeEval.brierCI, 4), `causal ref: ${fmt(baselineBrier, 4)}`, beatsBaseline === null ? '' : beatsBaseline ? 'sweet' : 'danger'),
     statCard('Brier Skill Score', fmt(activeEval.bss, 4), 'BSS = 1 - Brier/ref(p_train)', activeEval.bss > 0 ? 'sweet' : 'danger'),
     statCard('ECE', fmt(activeEval.ece, 4), 'Expected Calibration Error', activeEval.ece < 0.05 ? 'sweet' : activeEval.ece < 0.10 ? 'caution' : 'danger'),
     statCard('Precision @ ' + threshold.toFixed(2), fmt(pr.precision, 3), `${pr.tp} TP / ${pr.fp} FP`, pr.precision > 0.3 ? 'sweet' : 'caution'),
@@ -1271,10 +1386,13 @@ function renderRiskPanel() {
   }
 
   const warningBadges = [
-    activeEval.nEvents === 0
+    activeEval.nEvents === 0 && !activeEval.testGated
       ? '<span class="warning-badge low-confidence">No injury events in this evaluation split: AUC and BSS are undefined (single-class split).</span>'
       : '',
-    lowConfidenceBadge(activeEval.lowConfidence, activeEval.nEvents),
+    activeEval.testGated
+      ? `<span class="warning-badge low-confidence">Test split has ${activeEval.nSamples} observed outcomes (${activeEval.nEvents} complaints): scored metrics are undefined and shown as N/A.</span>`
+      : '',
+    lowConfidenceBadge(activeEval.testGated ? false : activeEval.lowConfidence, activeEval.nEvents),
     activeLoao ? lowConfidenceBadge(activeLoao.lowConfidence, activeLoao.nEvents) : '',
   ].filter(Boolean).join('');
 
@@ -1321,6 +1439,7 @@ function renderTaperSimulator() {
   // Compute all three strategies for side-by-side comparison
   const allProjections = computeAllStrategies(loads, horizon, {
     riskCoef: state.pooledCoef || {},
+    riskSupported: state.riskModelSupported,
   });
   const activeProjection = allProjections[strategyId];
 
@@ -1365,7 +1484,7 @@ function renderTaperSimulator() {
 
     const thead = document.createElement('thead');
     const headRow = document.createElement('tr');
-    for (const h of ['Strategy', 'Race-Day ACWR', 'Zone', 'Readiness %ile', 'Modeled Risk (experimental)', 'Fitness Retention', 'Final-Day Load Cut', 'Over-Cap Days']) {
+    for (const h of ['Strategy', 'Race-Day ACWR', 'Zone', 'Readiness %ile', 'Modeled Soreness/Complaint Prob. (synthetic)', 'Fitness Retention', 'Final-Day Load Cut', 'Over-Cap Days']) {
       const th = document.createElement('th');
       th.textContent = h;
       headRow.appendChild(th);
@@ -1404,7 +1523,9 @@ function renderTaperSimulator() {
   // Set the disclosure text
   const disclosureEl = $('taper-disclosure');
   if (disclosureEl) {
-    disclosureEl.textContent = TAPER_DISCLOSURE;
+    disclosureEl.textContent = state.riskModelSupported
+      ? TAPER_DISCLOSURE
+      : `${TAPER_DISCLOSURE} No usable outcome labels were available for model fitting in this log, so modeled soreness/complaint probabilities are not shown (N/A).`;
   }
 }
 
@@ -1426,6 +1547,7 @@ function renderRTPPlanner() {
   // Compute all three protocols for side-by-side comparison
   const allProjections = computeAllProtocols(loads, layoff, {
     riskCoef: state.pooledCoef || {},
+    riskSupported: state.riskModelSupported,
   });
 
   // Update layoff button active states
@@ -1505,7 +1627,9 @@ function renderRTPPlanner() {
   // Set the disclosure text
   const disclosureEl = $('rtp-disclosure');
   if (disclosureEl) {
-    disclosureEl.textContent = RTP_DISCLOSURE;
+    disclosureEl.textContent = state.riskModelSupported
+      ? RTP_DISCLOSURE
+      : `${RTP_DISCLOSURE} No usable outcome labels were available for model fitting in this log, so modeled soreness/complaint probabilities are not shown (N/A).`;
   }
 }
 
@@ -1517,6 +1641,7 @@ function handleRTPExportCSV() {
   if (!analysis) return;
   const allProjections = computeAllProtocols(analysis.loads, state.rtpLayoff, {
     riskCoef: state.pooledCoef || {},
+    riskSupported: state.riskModelSupported,
   });
   const csv = buildRTPCsv(allProjections, state.rtpLayoff, ds.name);
   const safeName = ds.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
@@ -1533,6 +1658,8 @@ function riskLimits() {
     l2: MULTI_FIT_OPTS.l2,
     ruleBasedOnly: true,
     modelGated: false,
+    // v25 (P1-1): no usable fit -> every modeled-risk field is null (N/A).
+    riskSupported: state.riskModelSupported,
   };
 }
 
@@ -1648,26 +1775,29 @@ function updateOptimizerProjection() {
         <span>Day 1 plan <strong>${planned(1)} AU</strong></span>
         <span>Day 7 ${state.plan.suggestion ? 'target' : 'plan'} (after six days) <strong>${planned(7)} AU</strong></span>`;
       const rows = ceilingResult.ceilings.map((c) => {
-        const riskExceeds = c.predictedRiskUpper95 > ceilingResult.targetRisk;
+        const riskExceeds = c.predictedRiskUpper95 !== null && c.predictedRiskUpper95 !== undefined && c.predictedRiskUpper95 > ceilingResult.targetRisk;
         const riskStyle = riskExceeds ? ' style="color:var(--danger);font-weight:600"' : '';
+        const riskCell = (v) => (v === null || v === undefined ? 'N/A' : `${(v * 100).toFixed(1)}%`);
         return `
         <tr>
           <td>Day ${c.day}</td>
           <td>${c.withinTarget ? `<strong>${formatCeiling(c.ceilingLoad)} AU</strong>` : `<strong>None</strong> (minimum tested ${formatCeiling(c.ceilingLoad)} AU)`}</td>
-          <td${riskStyle}>${(c.predictedRisk * 100).toFixed(1)}%</td>
-          <td${riskStyle}>${(c.predictedRiskUpper95 * 100).toFixed(1)}%</td>
+          <td${riskStyle}>${riskCell(c.predictedRisk)}</td>
+          <td${riskStyle}>${riskCell(c.predictedRiskUpper95)}</td>
           <td>${fmt(c.projectedACWR)} ${zoneBadge(acwrZone(c.projectedACWR))}</td>
         </tr>`;
       }).join('');
 
-      const modelLabel = ceilingResult.modelGated
+      const modelLabel = !ceilingResult.riskSupported
+        ? 'Model risk (N/A: no usable outcome labels)'
+        : ceilingResult.modelGated
         ? 'Model risk (gated)'
         : 'Model risk (experimental, not used for the cap)';
 
       ceilingEl.innerHTML = `
         <h3 class="stat-section-header">${ceilingResult.allWithinTarget ? 'Highest Load Within Limits (AU)' : 'Highest Load Within Limits (AU): limits not met every day'}</h3>
         <p class="ceiling-note${ceilingResult.allWithinTarget ? '' : ' over-limit'}">${ceilingResult.message}</p>
-        <p class="ceiling-note">Each day's ceiling assumes the earlier days were trained at the loads in this table, so later days can differ from the plan above. Driven by transparent load rules: ACWR planning band, personal cap${Number.isFinite(ceilingResult.personalCap) ? ` (${formatCeiling(ceilingResult.personalCap)} AU)` : ''}, and ramp limit.</p>
+        <p class="ceiling-note">Each day's ceiling assumes the earlier days were trained at the loads in this table, so later days can differ from the plan above. Driven by transparent load rules: the upper ACWR bound (projected ACWR &lt;= 1.30), the personal cap${Number.isFinite(ceilingResult.personalCap) ? ` (${formatCeiling(ceilingResult.personalCap)} AU)` : ''}, and the pre-spike median after a spike. The 0.8 lower band edge and the 35% day-over-day ramp are Auto-Suggest targets, not hard ceiling rules; manual plans are validated against the hard rules only.</p>
         <table class="comparison-table">
           <thead>
             <tr>
@@ -1758,7 +1888,18 @@ function renderHeadToHeadPanel() {
 
   const dsA = state.datasets.find((d) => d.id === state.compareAthleteA);
   const dsB = state.datasets.find((d) => d.id === state.compareAthleteB);
-  if (!dsA || !dsB) return;
+  if (!dsA || !dsB || state.datasets.length < 2) {
+    // v25 (P1-2): explicit one-athlete state. Never leave a stale two-athlete
+    // table, chart or priority advice from a previous roster under a single
+    // upload; demo-only comparisons stay isolated to the demo roster.
+    if (chartEl) chartEl.innerHTML = '';
+    if (tableEl) tableEl.innerHTML = '';
+    if (actionEl) {
+      const names = state.datasets.map((d) => d.name).join(', ');
+      actionEl.innerHTML = `<div class="priority-action-box">Compare needs two athletes. This view currently has ${state.datasets.length}: ${escapeHtml(names)}. Demo-roster comparisons are isolated to the demo roster; use Back to demo roster to restore them, or upload a second log.</div>`;
+    }
+    return;
+  }
 
   const analysisA = state.analyses[dsA.id] || (state.analyses[dsA.id] = computeAnalysis(dsA, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
   const analysisB = state.analyses[dsB.id] || (state.analyses[dsB.id] = computeAnalysis(dsB, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
@@ -1845,7 +1986,7 @@ function renderHeadToHeadPanel() {
             <td>${fmtDelta(h2h.deltas.readiness, 0)}</td>
           </tr>
           <tr>
-            <td><strong>Modeled Risk (experimental)</strong></td>
+            <td><strong>Modeled Soreness/Complaint Prob. (synthetic)</strong></td>
             <td>${fmtPct(h2h.a.calibratedRisk)}</td>
             <td>${fmtPct(h2h.b.calibratedRisk)}</td>
             <td>${riskDeltaDisplay}</td>
@@ -1906,7 +2047,7 @@ function renderRosterTriagePanel() {
       <th>Safe Ceiling (AU)</th>
       <th>Recent 7d Avg (AU)</th>
       <th>Status</th>
-      <th>7d Risk</th>
+      <th>Modeled 7d Soreness/Complaint Prob. (synthetic)</th>
     </tr>`;
 
   const body = board.rows.map((r) => {
@@ -2041,6 +2182,20 @@ function handleCSVUpload(file) {
       state.pooledMultiWeights = pooledMulti.weights;
       state.pooledTrainMultiX = pooledMulti.trainFeatures;
       refreshDerivedModelState();
+      // v25 (P1-2): a single-athlete upload invalidates every multi-athlete
+      // view. Clear stale Compare selections, tables, charts and advice and
+      // the demo-only ablation tables BEFORE returning, so no demo result
+      // survives under the one-athlete upload.
+      state.compareAthleteA = null;
+      state.compareAthleteB = null;
+      for (const id of [
+        'compare-chart', 'compare-delta-table', 'compare-priority-action',
+        'ablation-table', 'model-comparison-table', 'multiseed-ablation-panel',
+        'roc-chart', 'calibration-chart', 'reliability-chart', 'risk-zone-chart',
+      ]) {
+        const el = $(id);
+        if (el) el.innerHTML = '';
+      }
       for (const ds of state.datasets) {
         delete state.analyses[ds.id];
         state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY);
@@ -2107,6 +2262,7 @@ function setActiveDataset(id) {
     const sel = $(sid);
     if (sel) sel.value = id;
   }
+  updateCoachActionLabels();
   renderCurrentTab();
 }
 
@@ -2117,7 +2273,9 @@ function setActiveDataset(id) {
 /** Snapshot the current athlete, planner overrides, and compare state. */
 function currentSharePayload() {
   const ds = state.activeDataset;
-  if (!ds) return null;
+  // v25 (P1-2): a temporary CSV upload can never be shared - the recipient's
+  // browser cannot resolve the uploaded athlete.
+  if (!ds || ds.id === 'custom-upload') return null;
   const payload = { v: SHARE_VERSION, a: ds.id, p: null, c: null };
   if (state.plan.athleteId === ds.id && state.plan.loads.length === SHARE_PLAN_DAYS) {
     payload.p = {
@@ -2135,7 +2293,14 @@ function currentSharePayload() {
 function applySharedPlan() {
   const knownIds = state.datasets.map((d) => d.id);
   const shared = parseShareHash(location.hash, knownIds);
-  if (!shared) return;
+  if (!shared) {
+    // v25 (P1-2): say so instead of silently reopening on a demo athlete.
+    if (typeof location.hash === 'string' && location.hash.startsWith('#plan=')) {
+      const statusEl = $('share-status');
+      if (statusEl) statusEl.textContent = 'Shared link not loaded: it references an athlete that is not available in this session (temporary CSV uploads cannot be shared).';
+    }
+    return;
+  }
   const ds = state.datasets.find((d) => d.id === shared.a);
   if (!ds) return;
   setActiveDataset(ds.id);
@@ -2163,6 +2328,13 @@ async function handleCopyShareLink() {
   const btn = $('share-link-btn');
   const statusEl = $('share-status');
   if (!btn) return;
+  // v25 (P1-2): never share a temporary CSV upload. The recipient cannot
+  // resolve the uploaded athlete, so the URL would silently reopen on a demo
+  // athlete. Offer local export instead.
+  if (state.activeDataset && state.activeDataset.id === 'custom-upload') {
+    if (statusEl) statusEl.textContent = 'Share links are disabled for temporary CSV uploads: the recipient cannot resolve the uploaded athlete, and the link would reopen on a demo athlete. Use Export CSV, Export JSON or Export Coach Brief instead.';
+    return;
+  }
   const payload = currentSharePayload();
   const hash = payload ? buildShareHash(payload, state.datasets.map((d) => d.id)) : null;
   if (!hash) {
@@ -2199,7 +2371,7 @@ async function handleCopyShareLink() {
   if (statusEl) statusEl.textContent = 'Share link copied to clipboard.';
   setTimeout(() => {
     btn.classList.remove('copied');
-    btn.textContent = 'Copy Share Link';
+    updateCoachActionLabels();
   }, 2000);
 }
 
@@ -2263,7 +2435,7 @@ function renderPrintSheet(model) {
   table.className = 'print-table';
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const htext of ['ACWR Band', 'Weeks', 'Injuries', 'Injury Rate', '95% Wilson CI']) {
+  for (const htext of ['ACWR Band', 'Event-days', 'Injuries', 'Injury Rate', '95% Wilson CI']) {
     const th = document.createElement('th');
     th.textContent = htext;
     headRow.appendChild(th);
@@ -2273,7 +2445,7 @@ function renderPrintSheet(model) {
   const tbody = document.createElement('tbody');
   for (const b of model.runners.bands) {
     const tr = document.createElement('tr');
-    const cells = [b.label, b.weeks.toLocaleString('en-US'), String(b.injuries), b.ratePct, b.ciPct];
+    const cells = [b.label, b.eventDays.toLocaleString('en-US'), String(b.injuries), b.ratePct, b.ciPct];
     for (const v of cells) {
       const td = document.createElement('td');
       td.textContent = v;
@@ -2313,6 +2485,7 @@ function populatePrintSheet() {
   // Compact RTP summary for the selected layoff duration
   const rtpProjections = computeAllProtocols(analysis.loads, state.rtpLayoff, {
     riskCoef: state.pooledCoef || {},
+    riskSupported: state.riskModelSupported,
   });
   const rtpRows = RTP_PROTOCOL_IDS.map((id) => {
     const p = rtpProjections[id];
@@ -2360,7 +2533,7 @@ function handleExportCSV() {
   const ds = state.activeDataset;
   if (!ds) return;
   const analysis = getActiveAnalysis();
-  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2);
+  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2, state.riskModelSupported);
   exportCSV(report);
 }
 
@@ -2368,7 +2541,7 @@ function handleExportJSON() {
   const ds = state.activeDataset;
   if (!ds) return;
   const analysis = getActiveAnalysis();
-  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2);
+  const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2, state.riskModelSupported);
   exportJSON(report);
 }
 
@@ -2534,7 +2707,7 @@ function init() {
       const ds = state.activeDataset;
       if (!ds) return;
       const analysis = getActiveAnalysis();
-      const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2);
+      const report = buildReport(ds, analysis, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainMultiX, MULTI_FIT_OPTS.l2, state.riskModelSupported);
       // v24: derive the verdict from the SAME athlete as the report, never
       // from the roster leader, so the brief never mixes two athletes.
       const verdict = getAthleteVerdict(ds);

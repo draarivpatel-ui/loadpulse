@@ -54,7 +54,7 @@ export function buildPrintSheetModel(input) {
     const ci = wilsonCI(b.injuries, b.count);
     return {
       label: String(b.label),
-      weeks: b.count,
+      eventDays: b.count,
       injuries: b.injuries,
       ratePct: fmtPct2(b.rate),
       ciPct: `[${fmtPct2(ci.low)}, ${fmtPct2(ci.high)}]`,
@@ -66,12 +66,17 @@ export function buildPrintSheetModel(input) {
   const day1Within = ceiling.withinTarget === true && day1Finite;
 
   const disclosures = [
-    'The safe daily load ceiling is rule-based, not model-based: it enforces the ACWR planning band (0.8 to 1.3), the athlete-specific personal cap, and a ramp limit.',
+    // v25 (P1-3): state the exact bounds the ceiling actually enforces. The
+    // 0.8 lower band edge and the 35% day-over-day ramp are Auto-Suggest
+    // targets, not hard ceiling rules.
+    'The safe daily load ceiling is rule-based, not model-based: it enforces the upper ACWR bound (projected ACWR <= 1.30), the athlete-specific personal cap, and the pre-spike median after a spike. The 0.8 lower band edge and the 35% day-over-day ramp are Auto-Suggest targets, not hard ceiling rules.',
     capFinite
       ? `Personal cap: ${formatCeiling(ceiling.personalCap)} AU, derived from this athlete's own logged history (rule-based).`
       : 'Personal cap: not enough logged history yet (rule-based).',
     'Modeled injury risk is experimental and is not used to set the cap.',
-    'Empirical context: on 74 real competitive runners (Lovdal et al. 2021, CC0), injury rates barely move across ACWR bands and every 95% Wilson CI overlaps the others.',
+    // v25 (P1-4): Wilson intervals treat overlapping event-days as
+    // independent; they are descriptive context, not proof of equivalence.
+    'Empirical context: on 74 real competitive runners (Lovdal et al. 2021, CC0), injury rates barely move across ACWR bands. The 95% Wilson CI intervals treat overlapping event-days as independent and are descriptive context, not proof that the bands are equivalent.',
   ];
 
   return {
@@ -98,7 +103,8 @@ export function buildPrintSheetModel(input) {
     },
     runners: {
       heading: `Empirical Context: ${runners.totalAthletes ?? 74} Competitive Runners (Lovdal et al. 2021, CC0)`,
-      summaryLine: `${(runners.totalRows ?? 0).toLocaleString('en-US')} athlete-weeks, ${runners.totalInjuries ?? 0} injuries`,
+      // v25 (P1-4): each row is an event day, not an athlete-week.
+      summaryLine: `${(runners.totalRows ?? 0).toLocaleString('en-US')} event-days, ${runners.totalInjuries ?? 0} injuries`,
       bands: bandRows,
     },
     rtp: input.rtp && Array.isArray(input.rtp.rows) && input.rtp.rows.length > 0

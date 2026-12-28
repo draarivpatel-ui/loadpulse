@@ -111,6 +111,37 @@ function clusteredBootstrapAUC(scores, labels, athleteIds, iterations = 2000, se
   return { low: lo, high: hi };
 }
 
+/* ---------- Paired athlete-bootstrap CI for an AUC difference ----------
+ * v25 (P1-4): resamples whole athletes and computes BOTH scores on the same
+ * resampled rows, so the difference is a matched (paired) comparison. */
+function pairedBootstrapDiff(scoresA, scoresB, labels, athleteIds, iterations = 2000, seed = 42) {
+  const uniqueAthletes = [...new Set(athleteIds)];
+  const byAthlete = new Map();
+  for (const a of uniqueAthletes) byAthlete.set(a, []);
+  for (let i = 0; i < labels.length; i++) {
+    byAthlete.get(athleteIds[i]).push(i);
+  }
+  const rng = mulberry32(seed);
+  const diffs = [];
+  for (let it = 0; it < iterations; it++) {
+    const idx = [];
+    for (let k = 0; k < uniqueAthletes.length; k++) {
+      const a = uniqueAthletes[Math.floor(rng() * uniqueAthletes.length)];
+      idx.push(...byAthlete.get(a));
+    }
+    const bl = idx.map((i) => labels[i]);
+    const pos = bl.reduce((s, v) => s + v, 0);
+    if (pos === 0 || pos === bl.length) continue;
+    const aA = rocAUC(idx.map((i) => scoresA[i]), bl);
+    const aB = rocAUC(idx.map((i) => scoresB[i]), bl);
+    diffs.push(aA - aB);
+  }
+  diffs.sort((a, b) => a - b);
+  const lo = diffs[Math.floor(0.025 * diffs.length)] ?? 0;
+  const hi = diffs[Math.min(diffs.length - 1, Math.ceil(0.975 * diffs.length) - 1)] ?? 0;
+  return { low: lo, high: hi };
+}
+
 /* ---------- Download file ---------- */
 async function download(url, dest) {
   const res = await fetch(url);
@@ -189,9 +220,14 @@ async function main() {
   const kmScores = [];
   const kmLabels = [];
   const kmAthleteIds = [];
+  // v25 (P1-4): matched rows - raw last-week km restricted to the SAME
+  // ratio-eligible rows, so the two scores are compared on one sample.
+  const matchedKmScores = [];
+  const matchedKmLabels = [];
+  const matchedKmAthleteIds = [];
 
   for (const r of rows) {
-    // Last-week km alone
+    // Last-week km alone (all rows)
     kmScores.push(r.w0);
     kmLabels.push(r.injury);
     kmAthleteIds.push(r.athleteId);
@@ -203,6 +239,10 @@ async function main() {
         ratioScores.push(r.w0 / priorAvg);
         ratioLabels.push(r.injury);
         ratioAthleteIds.push(r.athleteId);
+        // Same row, raw km score (matched comparison)
+        matchedKmScores.push(r.w0);
+        matchedKmLabels.push(r.injury);
+        matchedKmAthleteIds.push(r.athleteId);
       }
     }
   }
@@ -211,9 +251,19 @@ async function main() {
   const ratioCI = clusteredBootstrapAUC(ratioScores, ratioLabels, ratioAthleteIds);
   const kmAUC = rocAUC(kmScores, kmLabels);
   const kmCI = clusteredBootstrapAUC(kmScores, kmLabels, kmAthleteIds);
+  // v25 (P1-4): matched-row paired comparison
+  const matchedKmAUC = rocAUC(matchedKmScores, matchedKmLabels);
+  const matchedKmCI = clusteredBootstrapAUC(matchedKmScores, matchedKmLabels, matchedKmAthleteIds);
+  const pairedDiff = ratioAUC - matchedKmAUC;
+  const pairedCI = pairedBootstrapDiff(ratioScores, matchedKmScores, ratioLabels, ratioAthleteIds);
+  const matchedRunners = new Set(matchedKmAthleteIds).size;
+  const matchedEvents = matchedKmLabels.reduce((s, v) => s + v, 0);
 
   console.log(`Uncoupled ratio AUC: ${ratioAUC.toFixed(4)} (95% CI: ${ratioCI.low.toFixed(4)} to ${ratioCI.high.toFixed(4)})`);
-  console.log(`Last-week km AUC: ${kmAUC.toFixed(4)} (95% CI: ${kmCI.low.toFixed(4)} to ${kmCI.high.toFixed(4)})`);
+  console.log(`Last-week km AUC (all rows): ${kmAUC.toFixed(4)} (95% CI: ${kmCI.low.toFixed(4)} to ${kmCI.high.toFixed(4)})`);
+  console.log(`Matched rows: ${matchedRunners} runners, ${matchedKmScores.length} event-days, ${matchedEvents} events`);
+  console.log(`Last-week km AUC (matched rows): ${matchedKmAUC.toFixed(4)} (95% CI: ${matchedKmCI.low.toFixed(4)} to ${matchedKmCI.high.toFixed(4)})`);
+  console.log(`Paired difference (ratio - matched km): ${pairedDiff.toFixed(5)} (95% CI: ${pairedCI.low.toFixed(5)} to ${pairedCI.high.toFixed(5)})`);
 
   // Empirical injury rates across ACWR bands (using uncoupled ratio)
   const bands = [
@@ -277,14 +327,33 @@ async function main() {
       ci95Low: Math.round(ratioCI.low * 10000) / 10000,
       ci95High: Math.round(ratioCI.high * 10000) / 10000,
       n: ratioScores.length,
-      description: 'Last week total km / mean(prior 2 weeks total km)',
+      description: 'Last week total km / mean(prior 2 weeks total km), on ratio-eligible event-days',
     },
     lastWeekKm: {
       auc: Math.round(kmAUC * 10000) / 10000,
       ci95Low: Math.round(kmCI.low * 10000) / 10000,
       ci95High: Math.round(kmCI.high * 10000) / 10000,
       n: kmScores.length,
-      description: 'Total km in the last week before the event day',
+      description: 'Total km in the last week before the event day, all rows',
+    },
+    // v25 (P1-4): matched-row paired comparison. Both scores are computed on
+    // the SAME ratio-eligible event-days, and the difference interval comes
+    // from a paired athlete bootstrap (whole athletes resampled, both scores
+    // recomputed on each resample).
+    matchedComparison: {
+      runners: matchedRunners,
+      eventDays: matchedKmScores.length,
+      events: matchedEvents,
+      ratioAuc: Math.round(ratioAUC * 10000) / 10000,
+      ratioCi95Low: Math.round(ratioCI.low * 10000) / 10000,
+      ratioCi95High: Math.round(ratioCI.high * 10000) / 10000,
+      kmAuc: Math.round(matchedKmAUC * 10000) / 10000,
+      kmCi95Low: Math.round(matchedKmCI.low * 10000) / 10000,
+      kmCi95High: Math.round(matchedKmCI.high * 10000) / 10000,
+      pairedDifference: Math.round(pairedDiff * 100000) / 100000,
+      pairedCi95Low: Math.round(pairedCI.low * 100000) / 100000,
+      pairedCi95High: Math.round(pairedCI.high * 100000) / 100000,
+      description: 'Ratio AUC minus raw last-week km AUC on the same matched event-days, with a paired 95% athlete-bootstrap interval',
     },
     acwrBands,
   };

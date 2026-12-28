@@ -357,7 +357,7 @@
         <div class="optimizer-actions">
           <button id="roster-export-csv" class="btn btn-outline" type="button">Export Roster CSV</button>
         </div>
-        <p class="table-note">Every athlete on the roster ranked by the same priority score as the sideline board. Safe ceiling is the rule-based Highest Load Within Limits for tomorrow (transparent load rules only: ACWR planning band, personal cap, pre-spike median). Violation flags when the recent 7-day average exceeds that ceiling. Modeled 7-day risk is experimental and not used for the ceiling. Click any row to open that athlete's taper plan.</p>
+        <p class="table-note">Every athlete on the roster ranked by the same rule-based priority score as the sideline board (zone severity and close-call status only; the experimental model probability is not part of the ranking). Safe ceiling is the rule-based Highest Load Within Limits for tomorrow (transparent load rules only: upper ACWR bound &lt;= 1.30, personal cap, pre-spike median). Violation flags when the recent 7-day average exceeds that ceiling. The modeled 7-day soreness/complaint probability is compounded from the synthetic-fit logistic model assuming day-to-day independence (1 - product(1 - p_day)); it is experimental and not used for the ceiling. Click any row to open that athlete's taper plan.</p>
       </div>
     </section>
 
@@ -412,11 +412,11 @@
 
   <footer class="site-footer">
     <p>LoadPulse &middot; AQX Sports Analytics Data Bowl 5.0 &middot; Zero backend, offline-first, deterministic.</p>
-    <p class="footer-fine">Synthetic data for demonstration. Not medical advice. Consult a qualified sports scientist for real athlete decisions.</p>
+    <p class="footer-fine" id="footer-fine">Synthetic data for demonstration. Not medical advice. Consult a qualified sports scientist for real athlete decisions.</p>
   </footer>
 
   <!-- Ink-friendly 1-page coach sheet. Hidden on screen, shown by @media print. -->
-  <section id="print-sheet" class="print-sheet" aria-label="Coach sideline clearance sheet">
+  <section id="print-sheet" class="print-sheet" aria-label="Coach sideline planning sheet">
     <h2 id="print-sheet-title" class="print-sheet-title"></h2>
     <div id="print-sheet-body"></div>
   </section>

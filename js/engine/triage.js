@@ -162,6 +162,7 @@ export function computeTriage(athletes, model = {}) {
       l2,
       ruleBasedOnly: true,
       modelGated,
+      riskSupported,
     })
     : { ceilings: [], avgCeiling: null, personalCap: Infinity, preSpikeMedian: Infinity };
   const back = ceilings.find((c) => c.projectedACWR >= SWEET_SPOT_MIN && c.projectedACWR <= SWEET_SPOT_MAX);
@@ -233,7 +234,7 @@ export function formatVerdict(triage) {
   else action = `Cap tomorrow at ${cap} AU`;
 
   let warning = '';
-  if (noSafeLoad) warning = `Rest / recovery needed: ${describeShortfall(lead.limit)}`;
+  if (noSafeLoad) warning = `Rest / recovery needed: ${describeShortfall(lead.limit, { riskApplied: false })}`;
   else if (gaps) warning = `${cap} AU is the highest tested load that qualifies, but not every lower load does: ${gaps} would exceed the ACWR planning band.`;
 
   const notes = [];
@@ -244,11 +245,12 @@ export function formatVerdict(triage) {
       : `Even at the daily ceiling, ACWR stays outside the ${range} for ${HORIZON_DAYS} days.`);
   }
 
-  // v13: Report modeled risk honestly as experimental unless gated
+  // v13: Report modeled risk honestly as experimental unless gated.
+  // v25 (P1-5): label it as the synthetic soreness/complaint probability.
   if (isNum(lead.risk7) && isNum(baseline)) {
     const points = (lead.risk7 - baseline) * 100;
     const size = Math.abs(points).toFixed(1);
-    const prefix = modelGated ? 'Modeled risk' : 'Experimental modeled risk (not used for the cap)';
+    const prefix = modelGated ? 'Modeled risk' : 'Modeled soreness/complaint probability (synthetic, not used for the cap)';
     if (points >= 0) notes.push(`${prefix} is ${size} points over baseline.`);
     else if (lead.zone === 'sweet' || lead.zone === 'unknown') notes.push(`${prefix} is ${size} points under baseline.`);
     else notes.push(`Flagged on load: ${prefix.toLowerCase()} is ${size} points under baseline.`);

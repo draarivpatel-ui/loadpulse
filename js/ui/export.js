@@ -32,14 +32,20 @@ export function downloadFile(content, filename, mimeType) {
  *
  * @param {object} dataset - {name, sport, dates, loads, injuries, acwrSeries}
  * @param {object} analysis - {ewma, coupled, uncoupled, banister, riskEval}
+ * @param {boolean} [riskSupported=true] - v25 (P1-1): when false, no usable model
+ *   fit exists, so modeled-risk fields are null (never invented percentages).
  * @returns {object}
  */
-export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWeights = null, trainingFeatures = null, l2 = 0.01) {
+export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWeights = null, trainingFeatures = null, l2 = 0.01, riskSupported = true) {
   const { dates, loads, injuries } = dataset;
   const { ewma: ewmaArr, coupled, uncoupled, banister: ban, riskEval, multiRiskEval } = analysis;
 
   // P2-3: Use the consistent trailing 42-day percentile Readiness scale (0-100)
   const readyPct = readinessPercentile(ban.readiness);
+
+  // v25 (P1-1): explicit outcome coverage (observed outcomes vs complaints).
+  const observedOutcomes = injuries.reduce((n, v) => n + (v === 0 || v === 1 ? 1 : 0), 0);
+  const reportedEvents = injuries.reduce((n, v) => n + (v === 1 ? 1 : 0), 0);
 
   const rows = dates.map((date, i) => ({
     date,
@@ -67,6 +73,7 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
     l2,
     ruleBasedOnly: true,
     modelGated: false,
+    riskSupported,
   });
 
   return {
@@ -85,7 +92,9 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
       total_load: loads.reduce((a, b) => a + b, 0),
       avg_daily_load: loads.reduce((a, b) => a + b, 0) / loads.length,
       max_daily_load: Math.max(...loads),
-      total_injuries: injuries.reduce((a, b) => a + (b ?? 0), 0),
+      total_injuries: reportedEvents,
+      observed_outcomes: observedOutcomes,
+      model_supported: riskSupported,
       brier_score: riskEval ? riskEval.brier : null,
       brier_skill_score: riskEval ? riskEval.bss : null,
       ece: riskEval ? riskEval.ece : null,
@@ -100,6 +109,7 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
       model_type: ceilingResult.modelType,
       rule_based_only: ceilingResult.ruleBasedOnly,
       model_gated: ceilingResult.modelGated,
+      risk_supported: riskSupported,
       personal_cap_au: Number.isFinite(ceilingResult.personalCap) ? ceilingResult.personalCap : null,
       pre_spike_median_au: Number.isFinite(ceilingResult.preSpikeMedian) ? ceilingResult.preSpikeMedian : null,
       avg_ceiling_au: ceilingResult.avgCeiling,
@@ -139,7 +149,7 @@ export function exportCSV(report, opts = {}) {
   const ceiling = report.highest_load_within_limits;
   const ceilingLines = ceiling && ceiling.daily_ceilings
     ? ceiling.daily_ceilings.map((c) =>
-        `#   Day ${c.day}: ${c.within_target ? 'ceiling' : 'NO LOAD MEETS THE LIMITS, minimum tested'} ${Math.floor(c.ceiling_load_au)} AU | risk ${(c.predicted_risk * 100).toFixed(1)}% (upper 95% CI ${(c.predicted_risk_upper_95ci * 100).toFixed(1)}%) | ACWR ${c.projected_acwr?.toFixed(2) ?? 'N/A'}`
+        `#   Day ${c.day}: ${c.within_target ? 'ceiling' : 'NO LOAD MEETS THE LIMITS, minimum tested'} ${Math.floor(c.ceiling_load_au)} AU | risk ${c.predicted_risk === null || c.predicted_risk === undefined ? 'N/A' : (c.predicted_risk * 100).toFixed(1) + '%'} (upper 95% CI ${c.predicted_risk_upper_95ci === null || c.predicted_risk_upper_95ci === undefined ? 'N/A' : (c.predicted_risk_upper_95ci * 100).toFixed(1) + '%'}) | ACWR ${c.projected_acwr?.toFixed(2) ?? 'N/A'}`
       ).join('\n') + '\n'
     : '';
   const header = `# LoadPulse ${report.meta.versionLabel} Report: ${report.meta.athlete} (${report.meta.sport})\n` +
@@ -171,6 +181,14 @@ export function exportJSON(report) {
  */
 export function exportCoachBrief(report, verdict) {
   const ceiling = report.highest_load_within_limits;
+  // v25 (P1-1): explicit outcome coverage instead of "0 complaints" on 0 observations.
+  const observed = report.summary.observed_outcomes ?? 0;
+  const coverageLine = observed > 0
+    ? `| Soreness/Complaint Days | ${report.summary.total_injuries} of ${observed} observed outcomes |`
+    : '| Outcome Coverage | 0 observed outcomes (no outcome labels in this log) |';
+  const riskNote = report.summary.model_supported === false
+    ? '\nModeled risk: N/A (no usable outcome labels for model fitting; no risk percentages are shown).\n'
+    : '';
   const lines = [
     `# LoadPulse Coach Brief: ${report.meta.athlete}`,
     '',
@@ -188,7 +206,7 @@ export function exportCoachBrief(report, verdict) {
     `| Total Load | ${report.summary.total_load.toLocaleString('en-US')} AU |`,
     `| Avg Daily Load | ${report.summary.avg_daily_load.toFixed(0)} AU |`,
     `| Max Daily Load | ${report.summary.max_daily_load.toLocaleString('en-US')} AU |`,
-    `| Soreness/Complaint Days | ${report.summary.total_injuries} |`,
+    coverageLine,
     `| ACWR-Only AUC | ${report.summary.roc_auc?.toFixed(4) ?? 'N/A'} |`,
     `| Multi-Feature AUC | ${report.summary.multi_feature_roc_auc?.toFixed(4) ?? 'N/A'} |`,
     '',
@@ -196,7 +214,7 @@ export function exportCoachBrief(report, verdict) {
     '',
     `Personal cap: ${ceiling.personal_cap_au !== null ? Math.floor(ceiling.personal_cap_au).toLocaleString('en-US') + ' AU' : 'N/A'}`,
     `Rule-based only: ${ceiling.rule_based_only ? 'Yes' : 'No'} | Model gated: ${ceiling.model_gated ? 'Yes' : 'No (experimental)'}`,
-    '',
+    riskNote,
     `| Day | Ceiling (AU) | Projected ACWR | Within Target |`,
     `|-----|-------------|----------------|---------------|`,
     ...(ceiling.daily_ceilings || []).map((c) =>

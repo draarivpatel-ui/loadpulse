@@ -267,10 +267,10 @@ describe('v24 fix 3: missing-outcome handling', () => {
   });
 
   test('main.js renderRiskPanel clears stale charts and shows a specific message with no labels', () => {
-    const fn = MAIN_JS.match(/function renderRiskPanel\(\)[\s\S]*?countValidLabels\(ds\) === 0[\s\S]*?return;/);
+    const fn = MAIN_JS.match(/function renderRiskPanel\(\)[\s\S]*?riskEval\.unsupported \|\| multiRiskEval\.unsupported[\s\S]*?return;/);
     assert.ok(fn, 'no-label guard missing in renderRiskPanel');
     assert.ok(fn[0].includes('roc-chart'), 'must clear the ROC chart');
-    assert.ok(fn[0].includes('No outcome labels'), 'must show a specific insufficient-data message');
+    assert.ok(fn[0].includes('No usable outcome labels'), 'must show a specific insufficient-data message');
   });
 
   test('main.js refreshDerivedModelState gates risk support and LOAO', () => {
@@ -306,10 +306,10 @@ describe('v24 fix 4: honest calibration wording', () => {
     assert.ok(RTP_DISCLOSURE.includes('descriptive benchmark context only'));
   });
 
-  test('compare.js priority sentences say modeled risk (experimental), never calibrated', () => {
+  test('compare.js priority sentences label the synthetic probability, never calibrated', () => {
     assert.ok(!COMPARE_JS.includes('calibrated risk ${'), 'user-facing calibrated risk string remains');
     assert.ok(!COMPARE_JS.includes('calibrated injury risk'), 'user-facing calibrated injury risk remains');
-    assert.ok(COMPARE_JS.includes('modeled risk (experimental)'));
+    assert.ok(COMPARE_JS.includes('modeled soreness/complaint probability (synthetic)'));
   });
 
   test('computeHeadToHead priority action carries the honest label', () => {
@@ -329,8 +329,8 @@ describe('v24 fix 4: honest calibration wording', () => {
     assert.ok(!h2h.priorityAction.includes('calibrated'), 'priority action must not say calibrated');
   });
 
-  test('main.js Compare table labels modeled risk as experimental', () => {
-    assert.ok(MAIN_JS.includes('Modeled Risk (experimental)'), 'Compare table label missing');
+  test('main.js Compare table labels the modeled probability as synthetic', () => {
+    assert.ok(MAIN_JS.includes('Modeled Soreness/Complaint Prob. (synthetic)'), 'Compare table label missing');
     assert.ok(!MAIN_JS.includes('<strong>Calibrated Risk</strong>'), 'old Calibrated Risk label remains');
   });
 
@@ -475,16 +475,16 @@ describe('v24 additional fixes and hygiene', () => {
     assert.ok(fn && fn[0].includes("addEventListener('change'"), 'change sync listener missing');
   });
 
-  test('sw.js cache is bumped to loadpulse-v24', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v24'"), 'sw.js must use loadpulse-v24');
+  test('sw.js cache is bumped to loadpulse-v25', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v25'"), 'sw.js must use loadpulse-v25');
     assert.ok(!SW_JS.includes("'loadpulse-v23'"), 'sw.js must not reference loadpulse-v23');
   });
 
-  test('version.js and package.json are 24.0.0 / v24', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '24.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v24'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v24'"));
-    assert.equal(JSON.parse(PACKAGE_JSON).version, '24.0.0');
+  test('version.js and package.json are 25.0.0 / v24', () => {
+    assert.ok(VERSION_JS.includes("VERSION = '25.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v25'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v25'"));
+    assert.equal(JSON.parse(PACKAGE_JSON).version, '25.0.0');
   });
 
   test('changed source files contain no em dash or en dash', () => {

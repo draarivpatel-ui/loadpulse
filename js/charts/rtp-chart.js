@@ -1,8 +1,9 @@
 /**
  * Safe-DOM SVG Chart Renderer for the 28-Day Return-to-Play Planner
  *
- * Renders all three RTP protocol EWMA ACWR curves on one fixed 0.5 to 2.2
- * y-domain with horizontal 1.3 caution and 1.5 high-risk reference lines.
+ * Renders all three RTP protocol EWMA ACWR curves on a y-domain that defaults
+ * to 0.5 to 2.2 and expands to include all plotted data, with horizontal 1.3
+ * caution and 1.5 high-risk reference lines.
  *
  * All elements are constructed via document.createElementNS and textContent.
  * Zero innerHTML with dynamic data. Zero external dependencies.
@@ -17,7 +18,9 @@ import { RTP_DAYS } from '../rtp.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
-/** Fixed y-domain for the RTP ACWR trajectory chart. */
+/** Default y-domain for the RTP ACWR trajectory chart. v25 (P2-3): the
+ *  rendered domain expands beyond these defaults when data falls outside
+ *  them, so low fixtures (e.g. 0.1617) are never silently clipped. */
 const Y_MIN = 0.5;
 const Y_MAX = 2.2;
 
@@ -48,9 +51,9 @@ function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-/** Clamp a value into the fixed y-domain for drawing. */
-function clampY(v) {
-  return Math.min(Y_MAX, Math.max(Y_MIN, v));
+/** Clamp a value into the active y-domain for drawing. */
+function clampY(v, yMin, yMax) {
+  return Math.min(yMax, Math.max(yMin, v));
 }
 
 /**
@@ -70,6 +73,23 @@ export function renderRTPChart(container, opts) {
   container.replaceChildren();
   if (!projections || !Array.isArray(protocolIds) || protocolIds.length === 0) return;
 
+  // v25 (P2-3): expand the y-domain to include all plotted data (rounded out
+  // to 0.1) so nothing is silently clipped to the default 0.5-2.2 range.
+  let dataMin = Infinity;
+  let dataMax = -Infinity;
+  for (const id of protocolIds) {
+    const p = projections[id];
+    if (!p || !Array.isArray(p.days)) continue;
+    for (const d of p.days) {
+      const v = d.acwr;
+      if (v === null || Number.isNaN(v)) continue;
+      if (v < dataMin) dataMin = v;
+      if (v > dataMax) dataMax = v;
+    }
+  }
+  const yMin = Number.isFinite(dataMin) ? Math.min(Y_MIN, Math.floor(dataMin * 10) / 10) : Y_MIN;
+  const yMax = Number.isFinite(dataMax) ? Math.max(Y_MAX, Math.ceil(dataMax * 10) / 10) : Y_MAX;
+
   const days = RTP_DAYS;
   const W = 800;
   const H = height;
@@ -83,15 +103,17 @@ export function renderRTPChart(container, opts) {
     'aria-label': `Return-to-play EWMA ACWR trajectories for a ${layoffDays}-day layoff followed by a 28-day ramp, comparing ${protocolIds.length} protocols`,
     'data-layoff': String(layoffDays),
     'data-role': 'rtp-chart',
+    'data-y-min': String(yMin),
+    'data-y-max': String(yMax),
   });
 
   const x = (dayIdx) => margin.left + (dayIdx / (days - 1)) * iw;
-  const y = (v) => margin.top + ih - ((clampY(v) - Y_MIN) / (Y_MAX - Y_MIN)) * ih;
+  const y = (v) => margin.top + ih - ((clampY(v, yMin, yMax) - yMin) / (yMax - yMin)) * ih;
 
-  // Grid lines + y-axis labels across the fixed 0.5 to 2.2 domain
+  // Grid lines + y-axis labels across the active domain
   const yTicks = 5;
   for (let i = 0; i <= yTicks; i++) {
-    const val = Y_MIN + (i / yTicks) * (Y_MAX - Y_MIN);
+    const val = yMin + (i / yTicks) * (yMax - yMin);
     const yy = y(val);
     el('line', {
       x1: margin.left, y1: yy, x2: W - margin.right, y2: yy,
@@ -182,4 +204,26 @@ export function renderRTPChart(container, opts) {
   }
 
   container.appendChild(svg);
+
+  // v25 (P2-3): horizontal scroll cue when the chart overflows its container
+  // (phone viewports), so Day 28 and the threshold labels are discoverable.
+  const parent = container.parentElement;
+  if (parent) {
+    let cue = null;
+    for (const child of parent.children) {
+      if (child.classList && child.classList.contains('chart-scroll-cue')) { cue = child; break; }
+    }
+    const overflows = container.scrollWidth > container.clientWidth + 1;
+    if (overflows && !cue) {
+      cue = document.createElement('p');
+      cue.className = 'chart-scroll-cue table-note';
+      container.insertAdjacentElement('beforebegin', cue);
+    }
+    if (cue) {
+      cue.textContent = overflows
+        ? 'Scroll the chart sideways to see all 28 days and the 1.3 / 1.5 threshold labels.'
+        : '';
+      if (!overflows) cue.remove();
+    }
+  }
 }

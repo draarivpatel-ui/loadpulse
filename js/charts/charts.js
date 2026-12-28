@@ -886,7 +886,7 @@ export function renderRiskMatrix(container, athletes) {
         <div class="lane-track">${bands}${a.acwr === null ? '' : `<b class="lane-marker ${a.zone}" style="left:${pct(a.acwr)}"></b>`}</div>
       </td>
       <td class="lane-zone"><span class="zone-badge ${a.zone}">${ZONE_LABELS[a.zone]}</span></td>
-      <td class="lane-num" data-label="7-day risk">${formatPct(a.risk7)}</td>
+      <td class="lane-num" data-label="7-day modeled soreness/complaint probability (synthetic)">${formatPct(a.risk7)}</td>
       <td class="lane-num" data-label="Readiness">${fmt(a.readiness, 0)}</td>
     </tr>`).join('');
 
@@ -899,12 +899,13 @@ export function renderRiskMatrix(container, athletes) {
           <th scope="col">ACWR</th>
           <th class="lane-scale" aria-hidden="true"><div>${ticks}</div></th>
           <th scope="col">Zone</th>
-          <th scope="col">7-day risk</th>
+          <th scope="col">7-day modeled soreness/complaint prob. (synthetic)</th>
           <th scope="col">Readiness</th>
         </tr>
       </thead>
       <tbody>${rows}</tbody>
-    </table>`;
+    </table>
+    <p class="table-note">The 7-day column is the modeled soreness/complaint probability (synthetic), compounded from the synthetic-fit logistic model assuming day-to-day independence; it is experimental and not used for the ceiling or the priority ranking.</p>`;
 }
 
 /**

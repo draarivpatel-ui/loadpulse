@@ -473,28 +473,39 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
     }
   }
 
-  // Rule 2: Personal cap
-  const personalCap = computePersonalCap(historicalLoads);
-  if (Number.isFinite(personalCap)) {
+  // v25 (P1-3): starting caps computed ONCE from the original history. The
+  // ceiling search, the manual validator and the prescribed-rest check all use
+  // these same bounds (recomputing them from history+plan would shift the
+  // rolling windows as plan days are appended and let the validator disagree
+  // with the planner).
+  const acuteHist = ewma(historicalLoads, LAMBDA_ACUTE);
+  const chronicHist = ewma(historicalLoads, LAMBDA_CHRONIC);
+  const hLen = historicalLoads.length;
+  const startingACWR = chronicHist[hLen - 1] === 0 ? null : acuteHist[hLen - 1] / chronicHist[hLen - 1];
+  const startingPersonalCap = computePersonalCap(historicalLoads);
+  const startingPreSpikeMedian = computePreSpikeMedian(historicalLoads);
+  const startingIsPostSpike = startingACWR !== null && startingACWR > PRE_SPIKE_ACWR_THRESHOLD;
+  const startingCaps = {
+    personalCap: startingPersonalCap,
+    preSpikeMedian: startingPreSpikeMedian,
+    isPostSpike: startingIsPostSpike,
+  };
+
+  // Rule 2: Personal cap (exact bounds: no 0.1 AU slack)
+  if (Number.isFinite(startingPersonalCap)) {
     for (let i = 0; i < plannedLoads.length; i++) {
-      if (plannedLoads[i] > personalCap + 0.1) {
-        violations.push(`Day ${i + 1}: planned load ${formatCeiling(plannedLoads[i])} AU exceeds personal cap ${formatCeiling(personalCap)} AU (95th percentile of your historical loads)`);
+      if (plannedLoads[i] > startingPersonalCap + 1e-9) {
+        violations.push(`Day ${i + 1}: planned load ${plannedLoads[i].toFixed(1)} AU exceeds personal cap ${formatCeiling(startingPersonalCap)} AU (95th percentile of your historical loads)`);
       }
     }
   }
 
   // Rule 3: Post-spike rules (starting ACWR > 1.30)
-  const acuteHist = ewma(historicalLoads, LAMBDA_ACUTE);
-  const chronicHist = ewma(historicalLoads, LAMBDA_CHRONIC);
-  const hLen = historicalLoads.length;
-  const startingACWR = chronicHist[hLen - 1] === 0 ? null : acuteHist[hLen - 1] / chronicHist[hLen - 1];
-
-  if (startingACWR !== null && startingACWR > PRE_SPIKE_ACWR_THRESHOLD) {
-    const preSpikeMedian = computePreSpikeMedian(historicalLoads);
-    if (Number.isFinite(preSpikeMedian)) {
+  if (startingIsPostSpike) {
+    if (Number.isFinite(startingPreSpikeMedian)) {
       for (let i = 0; i < plannedLoads.length; i++) {
-        if (plannedLoads[i] > preSpikeMedian + 0.1) {
-          violations.push(`Day ${i + 1}: planned load ${formatCeiling(plannedLoads[i])} AU exceeds pre-spike median ${formatCeiling(preSpikeMedian)} AU (starting ACWR ${startingACWR.toFixed(2)} > ${PRE_SPIKE_ACWR_THRESHOLD})`);
+        if (plannedLoads[i] > startingPreSpikeMedian + 1e-9) {
+          violations.push(`Day ${i + 1}: planned load ${plannedLoads[i].toFixed(1)} AU exceeds pre-spike median ${formatCeiling(startingPreSpikeMedian)} AU (starting ACWR ${startingACWR.toFixed(2)} > ${PRE_SPIKE_ACWR_THRESHOLD})`);
         }
       }
     }
@@ -518,9 +529,10 @@ export function validatePlan(historicalLoads, plannedLoads, opts = {}) {
     });
   }
 
-  // Rule 5: Zero-load days
+  // Rule 5: Zero-load days (excused only when the starting-caps ceiling
+  // prescribes full rest for that day)
   for (let i = 0; i < plannedLoads.length; i++) {
-    if (plannedLoads[i] <= 0 && !(limits && restIsPrescribed(historicalLoads, plannedLoads.slice(0, i), limits))) {
+    if (plannedLoads[i] <= 0 && !(limits && restIsPrescribed(historicalLoads, plannedLoads.slice(0, i), limits, startingCaps))) {
       violations.push(`Day ${i + 1}: zero load day may accelerate fitness decay`);
     }
   }
@@ -546,9 +558,12 @@ function fmtOver(value, limit, decimals) {
   return text;
 }
 
-/** True when the limits leave no better option than full rest on the next day. */
-function restIsPrescribed(historicalLoads, earlierPlan, limits) {
-  const [limit] = computeSafeDailyLoadCeiling([...historicalLoads, ...earlierPlan], { ...limits, days: 1 }).ceilings;
+/** True when the limits leave no better option than full rest on the next day.
+ *  v25 (P1-3): uses the starting caps (computed from the original history) so
+ *  the prescribed-rest check agrees with the planner instead of recomputing
+ *  caps from history+plan whose rolling windows shift as days are appended. */
+function restIsPrescribed(historicalLoads, earlierPlan, limits, startingCaps) {
+  const [limit] = computeSafeDailyLoadCeiling([...historicalLoads, ...earlierPlan], { ...limits, days: 1, ruleCaps: startingCaps }).ceilings;
   return limit.withinTarget ? limit.ceilingLoad < 1 : limit.recoveryLoad === 0;
 }
 
@@ -568,9 +583,14 @@ function nearestLoadWithinLimit(load, limit) {
    ============================================================ */
 
 /** Plain-language reason a day has no acceptable load. Shared by board, planner and exports. */
-export function describeShortfall(c, { targetRisk = TARGET_RISK, maxSafeACWR = SWEET_SPOT_MAX } = {}) {
-  const reading = (risk, acwr) => `${fmtOver(risk * 100, targetRisk * 100, 1)}% risk, ACWR ${acwr === null ? 'N/A' : fmtOver(acwr, maxSafeACWR, 2)}`;
-  return `no load meets \u2264 ${(targetRisk * 100).toFixed(0)}% risk and ACWR \u2264 ${maxSafeACWR.toFixed(2)}. `
+export function describeShortfall(c, { targetRisk = TARGET_RISK, maxSafeACWR = SWEET_SPOT_MAX, riskApplied = true } = {}) {
+  // v25: null risk/ACWR (no usable model fit) renders as N/A, never 0.0%.
+  const reading = (risk, acwr) => `${Number.isFinite(risk) ? `${fmtOver(risk * 100, targetRisk * 100, 1)}% risk` : 'risk N/A'}, ACWR ${acwr === null || acwr === undefined ? 'N/A' : fmtOver(acwr, maxSafeACWR, 2)}`;
+  // v25 (P1-3): only promise the risk limit when it is actually applied.
+  const limitText = riskApplied
+    ? `no load meets \u2264 ${(targetRisk * 100).toFixed(0)}% risk and ACWR \u2264 ${maxSafeACWR.toFixed(2)}. `
+    : `no load meets ACWR \u2264 ${maxSafeACWR.toFixed(2)} within the hard caps. `;
+  return limitText
     + `The minimum tested ${formatCeiling(c.ceilingLoad)} AU still yields ${reading(c.predictedRisk, c.projectedACWR)}; `
     + `full rest yields ${reading(c.restRisk, c.restACWR)}.`;
 }
@@ -810,6 +830,12 @@ function findGaps(ceiling, meetsLimits) {
  *   Model-predicted risk is computed for display but NEVER constrains the cap.
  * @param {boolean} [opts.modelGated=false] - legacy flag, always false in this build.
  *   The cap is always rule-based; model risk is labeled "experimental, not used for the cap".
+ * @param {boolean} [opts.riskSupported=true] - v25 (P1-1): when false, no usable model
+ *   fit exists (blank outcomes or an empty/single-class training split), so every
+ *   modeled-risk field is null (never an invented 50.0% / 97.7% from zero weights).
+ * @param {object} [opts.ruleCaps] - v25 (P1-3): optional {personalCap, preSpikeMedian,
+ *   isPostSpike} computed from the ORIGINAL history, used instead of caps recomputed
+ *   from history+plan so the validator and planner agree on exact bounds.
  * @returns {{ceilings: object[], targetRisk: number, maxSafeACWR: number, modelType: string, avgCeiling: number, allWithinTarget: boolean, message: string, ruleBasedOnly: boolean, modelGated: boolean, personalCap: number, preSpikeMedian: number}}
  */
 export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
@@ -826,6 +852,8 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     maxCap = null,
     ruleBasedOnly = false,
     modelGated = false,
+    riskSupported = true,
+    ruleCaps = null,
   } = opts;
 
   if (!Array.isArray(historicalLoads) || historicalLoads.length === 0) {
@@ -839,6 +867,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
       message: 'No historical load data provided.',
       ruleBasedOnly,
       modelGated,
+      riskSupported,
       personalCap: Infinity,
       preSpikeMedian: Infinity,
     };
@@ -863,13 +892,16 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
 
   // v13: Personal cap and pre-spike median constrain the search ceiling.
   // The headline ceiling is driven by transparent load rules ONLY.
-  const personalCap = computePersonalCap(historicalLoads);
-  const preSpikeMedian = computePreSpikeMedian(historicalLoads);
+  // v25 (P1-3): when ruleCaps is provided (validator / prescribed-rest checks),
+  // use those starting caps instead of recomputing from history+plan.
+  const personalCap = ruleCaps ? ruleCaps.personalCap : computePersonalCap(historicalLoads);
+  const preSpikeMedian = ruleCaps ? ruleCaps.preSpikeMedian : computePreSpikeMedian(historicalLoads);
   const acuteHistForRule = ewma(historicalLoads, LAMBDA_ACUTE);
   const chronicHistForRule = ewma(historicalLoads, LAMBDA_CHRONIC);
   const startingACWRForRule = chronicHistForRule[hLen - 1] === 0 ? null
     : acuteHistForRule[hLen - 1] / chronicHistForRule[hLen - 1];
-  const isPostSpike = startingACWRForRule !== null && startingACWRForRule > PRE_SPIKE_ACWR_THRESHOLD;
+  const isPostSpike = ruleCaps ? ruleCaps.isPostSpike
+    : (startingACWRForRule !== null && startingACWRForRule > PRE_SPIKE_ACWR_THRESHOLD);
 
   const requestedCap = maxCap ?? baseAvg * CEILING_SEARCH_MULTIPLIER;
   let absMax = Math.min(requestedCap, personalCap);
@@ -957,10 +989,11 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
       // v13: When ruleBasedOnly, feasibility is determined by transparent load
       // rules ONLY (ACWR band + personal cap + pre-spike median, already
       // enforced via absMax). Model risk is displayed but never constrains.
-      // When not ruleBasedOnly, model risk also constrains (legacy behavior).
+      // When not ruleBasedOnly, model risk also constrains (legacy behavior),
+      // except when no usable fit exists (v25: riskSupported false).
       const feasible = withinHardCaps && (ruleBasedOnly
         ? safeACWR
-        : safeACWR && pointRisk <= targetRisk);
+        : safeACWR && (!riskSupported || pointRisk <= targetRisk));
       return {
         load: candLoad,
         risk: pointRisk,
@@ -1111,15 +1144,17 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     const restEv = evaluateCandidate(0);
     const excess = (e) => Math.max(0, e.risk / targetRisk - 1) + Math.max(0, (e.acwr ?? 0) / maxSafeACWR - 1);
 
+    // v25 (P1-1): with no usable model fit, every modeled-risk field is null
+    // (never an invented percentage from unfitted zero weights).
     ceilings.push({
       day: d + 1,
       ceilingLoad: chosenLoad,
-      predictedRisk: finalEv.risk,
-      predictedRiskUpper95: finalEv.upper95,
+      predictedRisk: riskSupported ? finalEv.risk : null,
+      predictedRiskUpper95: riskSupported ? finalEv.upper95 : null,
       projectedACWR: finalEv.acwr,
       withinTarget: finalEv.feasible,
       gaps: finalEv.feasible ? findGaps(chosenLoad, (load) => evaluateCandidate(load).feasible) : [],
-      restRisk: restEv.risk,
+      restRisk: riskSupported ? restEv.risk : null,
       restACWR: restEv.acwr,
       recoveryLoad: finalEv.feasible || excess(finalEv) <= excess(restEv) ? chosenLoad : 0,
     });
@@ -1149,7 +1184,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     } else {
       message = missed.map((c) => {
         const earlier = c.day > 1 ? ', after training earlier days at the loads below' : '';
-        return `No load meets the transparent load rules on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR })}`;
+        return `No load meets the transparent load rules on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR, riskApplied: false })}`;
       }).join(' ');
     }
     const gapDays = ceilings
@@ -1170,7 +1205,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     } else {
       message = missed.map((c) => {
         const earlier = c.day > 1 ? ', after training earlier days at the loads below' : '';
-        return `Rest / recovery needed on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR })}`;
+        return `Rest / recovery needed on Day ${c.day}${earlier}: ${describeShortfall(c, { targetRisk, maxSafeACWR, riskApplied: riskSupported })}`;
       }).join(' ');
     }
     const gapDays = ceilings
@@ -1185,6 +1220,12 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     message += ` The search stops at ${bound}. Each ceiling is the highest qualifying load found within that range.`;
   }
 
+  // v25 (P1-1): disclose when modeled risk is unavailable instead of showing
+  // invented percentages from an unfitted model.
+  if (!riskSupported) {
+    message += ' Modeled risk is unavailable (no usable outcome labels for model fitting), so all risk figures are N/A.';
+  }
+
   return {
     ceilings,
     targetRisk,
@@ -1195,6 +1236,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
     message,
     ruleBasedOnly,
     modelGated,
+    riskSupported,
     personalCap,
     preSpikeMedian,
   };
