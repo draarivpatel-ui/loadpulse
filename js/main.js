@@ -28,6 +28,9 @@ import { PlanSession } from './engine/plan-session.js';
 import { computeHeadToHead } from './engine/compare.js';
 import { computeTriage, formatVerdict, formatCeiling, ZONE_LABELS } from './engine/triage.js';
 import {
+  computeRosterTriage, buildRosterTriageCsv, formatViolationLabel, violationClass,
+} from './engine/roster-triage.js';
+import {
   TAPER_HORIZONS, DEFAULT_HORIZON, TAPER_STRATEGIES, TAPER_STRATEGY_IDS,
   computeTaperProjection, computeAllStrategies, TAPER_DISCLOSURE,
 } from './taper.js';
@@ -440,6 +443,7 @@ function renderCurrentTab() {
     case 'risk': renderRiskPanel(); break;
     case 'optimizer': renderOptimizerPanel(); break;
     case 'compare': renderHeadToHeadPanel(); break;
+    case 'roster': renderRosterTriagePanel(); break;
     case 'data': renderDataPanel(); break;
   }
 }
@@ -1722,6 +1726,116 @@ function renderHeadToHeadPanel() {
 }
 
 /* ============================================================
+   Roster Triage Board panel (v23)
+   ============================================================ */
+
+function getRosterTriage() {
+  const athletes = state.datasets.map((ds) => {
+    const a = state.analyses[ds.id] || (state.analyses[ds.id] = computeAnalysis(ds, state.pooledCoef, state.pooledMultiWeights, state.pooledTrainY));
+    return {
+      id: ds.id,
+      name: ds.name,
+      sport: ds.sport,
+      loads: ds.loads,
+      dates: ds.dates,
+      ewma: a.ewma,
+      uncoupled: a.uncoupled,
+      dailyRisk: a.multiRiskEval?.fullPredicted?.at(-1),
+    };
+  });
+  return computeRosterTriage(athletes, {
+    weights: state.pooledMultiWeights,
+    trainingFeatures: state.pooledTrainMultiX,
+    trainLabels: state.pooledTrainY,
+    l2: MULTI_FIT_OPTS.l2,
+    modelGated: false,
+  });
+}
+
+function renderRosterTriagePanel() {
+  const board = getRosterTriage();
+  const statsEl = $('roster-summary-stats');
+  const tableEl = $('roster-triage-table');
+  if (!board || !tableEl) return;
+
+  // Summary stat cards
+  if (statsEl) {
+    const s = board.summary;
+    statsEl.innerHTML = [
+      statCard('Athletes', String(s.total), 'on the roster'),
+      statCard('Danger zone', String(s.danger), 'ACWR above 1.5', s.danger > 0 ? 'danger' : ''),
+      statCard('Over ceiling', String(s.overCeiling), 'recent 7d avg exceeds safe ceiling', s.overCeiling > 0 ? 'danger' : ''),
+      statCard('Rest needed', String(s.restNeeded), 'no load meets the limits', s.restNeeded > 0 ? 'caution' : ''),
+      statCard('Within limits', String(s.safe), 'recent load inside safe ceiling', s.safe > 0 ? 'sweet' : ''),
+      statCard('Sweet spot', String(s.sweet), 'ACWR 0.8 to 1.3', s.sweet > 0 ? 'sweet' : ''),
+    ].join('');
+  }
+
+  // Triage table
+  const header = `
+    <tr>
+      <th>#</th>
+      <th>Athlete</th>
+      <th>ACWR</th>
+      <th>Safe Ceiling (AU)</th>
+      <th>Recent 7d Avg (AU)</th>
+      <th>Status</th>
+      <th>7d Risk</th>
+    </tr>`;
+
+  const body = board.rows.map((r) => {
+    const vClass = violationClass(r.violation);
+    const vLabel = formatViolationLabel(r.violation);
+    const riskDisplay = r.risk7 !== null && Number.isFinite(r.risk7)
+      ? (r.risk7 * 100).toFixed(1) + '%'
+      : 'N/A';
+    return `
+    <tr class="roster-row" data-athlete-id="${escapeHtml(r.id)}" tabindex="0" role="button" aria-label="Open taper plan for ${escapeHtml(r.name)}">
+      <td>${r.rank}</td>
+      <td><strong>${escapeHtml(r.name)}</strong><br><span class="comparison-sport">${escapeHtml(r.sport)}</span></td>
+      <td>${fmt(r.acwr)} ${zoneBadge(r.zone)}${r.closeCall ? ' <span class="warning-badge close-call">Close</span>' : ''}</td>
+      <td class="roster-ceiling">${r.ceilingDisplay}</td>
+      <td>${r.recentAvgDisplay}</td>
+      <td><span class="action-badge ${vClass}">${vLabel}</span></td>
+      <td>${riskDisplay}</td>
+    </tr>`;
+  }).join('');
+
+  tableEl.innerHTML = `
+    <table class="comparison-table roster-triage-table">
+      <thead>${header}</thead>
+      <tbody>${body}</tbody>
+    </table>`;
+
+  // Wire row click + keyboard to drill into the athlete's taper plan
+  tableEl.querySelectorAll('.roster-row').forEach((row) => {
+    const open = () => {
+      const id = row.getAttribute('data-athlete-id');
+      state.activeDataset = state.datasets.find((d) => d.id === id);
+      populateAthleteSelects();
+      setActiveDataset(id);
+      switchTab('optimizer');
+      if (!state.plan.hasEdits(id)) autoSuggestTaper();
+      window.scrollTo(0, 0);
+    };
+    row.addEventListener('click', open);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open();
+      }
+    });
+  });
+}
+
+function handleRosterExportCSV() {
+  const board = getRosterTriage();
+  if (!board) return;
+  const csv = buildRosterTriageCsv(board);
+  downloadFile(csv, 'loadpulse-roster-triage.csv', 'text/csv');
+}
+
+/* ============================================================
    Data panel
    ============================================================ */
 
@@ -2249,6 +2363,12 @@ function init() {
   const rtpExportBtn = $('rtp-export-csv');
   if (rtpExportBtn) {
     rtpExportBtn.addEventListener('click', handleRTPExportCSV);
+  }
+
+  // v23: Roster triage CSV export
+  const rosterExportBtn = $('roster-export-csv');
+  if (rosterExportBtn) {
+    rosterExportBtn.addEventListener('click', handleRosterExportCSV);
   }
 
   // v19: keep the print sheet (with RTP summary) current for Ctrl+P / menu print

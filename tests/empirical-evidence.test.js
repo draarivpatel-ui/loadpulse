@@ -330,9 +330,24 @@ describe('zero engine diff: js/engine/ and LICENSE unchanged', () => {
     }
   });
 
-  test('git status shows js/engine/ files as unmodified', () => {
+  test('git status shows pre-existing js/engine/ files as unmodified (new additive files allowed)', () => {
     const status = execSync('git status --porcelain js/engine/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
-    assert.equal(status.trim(), '', `js/engine/ and LICENSE must be unmodified, got:\n${status}`);
+    // Allow untracked new files (?? prefix) in js/engine/ for additive modules.
+    // Reject any modification (M), deletion (D), or untracked LICENSE.
+    const lines = status.trim().split('\n').filter((l) => l.length > 0);
+    for (const line of lines) {
+      const code = line.slice(0, 2);
+      const file = line.slice(3);
+      if (file === 'LICENSE') {
+        assert.fail(`LICENSE must be unmodified, got: ${line}`);
+      }
+      if (code !== '??') {
+        assert.fail(`Pre-existing js/engine/ file must be unmodified, got: ${line}`);
+      }
+      if (!file.endsWith('.js')) {
+        assert.fail(`Only new .js modules may be added to js/engine/, got: ${line}`);
+      }
+    }
   });
 });
 

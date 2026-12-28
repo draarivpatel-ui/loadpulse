@@ -55,7 +55,7 @@ describe('P1-1: single <h1> in index.html', () => {
     const h1InPanelHeader = INDEX_HTML.match(/<div class="panel-header">[\s\S]*?<h1/g);
     assert.ok(!h1InPanelHeader, 'No <h1> should appear inside panel-header blocks');
     const panelTitles = INDEX_HTML.match(/<h2 class="panel-title">/g) || [];
-    assert.equal(panelTitles.length, 6, `Expected 6 panel-title <h2> elements, found ${panelTitles.length}`);
+    assert.equal(panelTitles.length, 7, `Expected 7 panel-title <h2> elements, found ${panelTitles.length}`);
   });
 
   test('CSS preserves visual sizing via .panel-title class', () => {
@@ -66,15 +66,15 @@ describe('P1-1: single <h1> in index.html', () => {
 
 // ---------- P1-2/3/4 & P2-1: Service Worker ----------
 describe('Service Worker (sw.js) lifecycle', () => {
-  test('cache name is loadpulse-v22', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v22'"), 'sw.js should use loadpulse-v22 cache');
+  test('cache name is loadpulse-v23', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v23'"), 'sw.js should use loadpulse-v23 cache');
     assert.ok(!SW_JS.includes("'loadpulse-v20'"), 'sw.js should not reference loadpulse-v20');
   });
 
-  test('version.js exports v22 constants', () => {
-    assert.ok(VERSION_JS.includes("'22.0.0'"), 'version.js should export 22.0.0');
-    assert.ok(VERSION_JS.includes("'v22'"), 'version.js should export v22 label');
-    assert.ok(VERSION_JS.includes("'loadpulse-v22'"), 'version.js should export loadpulse-v22 cache name');
+  test('version.js exports v23 constants', () => {
+    assert.ok(VERSION_JS.includes("'23.0.0'"), 'version.js should export 23.0.0');
+    assert.ok(VERSION_JS.includes("'v23'"), 'version.js should export v22 label');
+    assert.ok(VERSION_JS.includes("'loadpulse-v23'"), 'version.js should export loadpulse-v23 cache name');
   });
 
   test('skipWaiting is chained inside install waitUntil', () => {

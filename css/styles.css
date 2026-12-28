@@ -978,6 +978,26 @@ strong, b { font-weight: 700; }
 .action-badge.caution { background: var(--caution-subtle); color: var(--caution); }
 .action-badge.danger { background: var(--danger-subtle); color: var(--danger); }
 .action-badge.low { background: var(--low-subtle); color: var(--low); }
+.action-badge.unknown { background: var(--bg-subtle); color: var(--text-muted); }
+
+/* ---------- Roster Triage Board (v23) ---------- */
+.roster-triage-table .roster-row {
+  cursor: pointer;
+}
+.roster-triage-table .roster-row:hover td,
+.roster-triage-table .roster-row:focus-visible td {
+  background: var(--accent-subtle);
+}
+.roster-triage-table .roster-row:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -1px;
+}
+.roster-triage-table .roster-ceiling {
+  font-family: var(--font-data);
+  font-weight: 700;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
 
 /* ---------- Ceiling box ---------- */
 .ceiling-box {

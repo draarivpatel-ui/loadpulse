@@ -43,6 +43,7 @@
       <button class="tab" role="tab" aria-selected="false" data-tab="risk" id="tab-risk">Injury Risk</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="optimizer" id="tab-optimizer">Taper Planner</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="compare" id="tab-compare">Compare Athletes</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="roster" id="tab-roster">Roster Triage</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="data" id="tab-data">Data &amp; Export</button>
     </nav>
     <button class="tab-scroll-btn tab-scroll-next" id="tab-scroll-next" type="button" aria-label="Scroll tabs right" aria-controls="tab-bar" hidden>
@@ -341,6 +342,22 @@
       <div class="card">
         <h2>Priority Action</h2>
         <div id="compare-priority-action"></div>
+      </div>
+    </section>
+
+    <!-- ===== ROSTER TRIAGE (v23) ===== -->
+    <section id="panel-roster" class="panel" role="tabpanel" aria-labelledby="tab-roster" hidden>
+      <div class="panel-header">
+        <h2 class="panel-title">Roster Triage Board</h2>
+      </div>
+      <div class="stat-grid" id="roster-summary-stats"></div>
+      <div class="card">
+        <h2>All Athletes Ranked by Priority</h2>
+        <div id="roster-triage-table" class="comparison-table-container"></div>
+        <div class="optimizer-actions">
+          <button id="roster-export-csv" class="btn btn-outline" type="button">Export Roster CSV</button>
+        </div>
+        <p class="table-note">Every athlete on the roster ranked by the same priority score as the sideline board. Safe ceiling is the rule-based Highest Load Within Limits for tomorrow (transparent load rules only: ACWR planning band, personal cap, pre-spike median). Violation flags when the recent 7-day average exceeds that ceiling. Modeled 7-day risk is experimental and not used for the ceiling. Click any row to open that athlete's taper plan.</p>
       </div>
     </section>
 

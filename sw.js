@@ -4,7 +4,7 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v22';
+const CACHE_NAME = 'loadpulse-v23';
 const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [
@@ -22,6 +22,7 @@ const ASSETS = [
   'js/engine/optimizer.js',
   'js/engine/compare.js',
   'js/engine/triage.js',
+  'js/engine/roster-triage.js',
   'js/engine/plan-session.js',
   'js/taper.js',
   'js/rtp.js',
