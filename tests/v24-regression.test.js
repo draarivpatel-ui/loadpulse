@@ -475,16 +475,16 @@ describe('v24 additional fixes and hygiene', () => {
     assert.ok(fn && fn[0].includes("addEventListener('change'"), 'change sync listener missing');
   });
 
-  test('sw.js cache is bumped to loadpulse-v25', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v25'"), 'sw.js must use loadpulse-v25');
+  test('sw.js cache is bumped to loadpulse-v26', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v26'"), 'sw.js must use loadpulse-v26');
     assert.ok(!SW_JS.includes("'loadpulse-v23'"), 'sw.js must not reference loadpulse-v23');
   });
 
-  test('version.js and package.json are 25.0.0 / v24', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '25.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v25'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v25'"));
-    assert.equal(JSON.parse(PACKAGE_JSON).version, '25.0.0');
+  test('version.js and package.json are 26.0.0 / v24', () => {
+    assert.ok(VERSION_JS.includes("VERSION = '26.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v26'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v26'"));
+    assert.equal(JSON.parse(PACKAGE_JSON).version, '26.0.0');
   });
 
   test('changed source files contain no em dash or en dash', () => {

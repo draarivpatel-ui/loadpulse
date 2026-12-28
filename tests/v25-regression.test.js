@@ -405,16 +405,16 @@ describe('v25 P1-5: synthetic labeling and rule-based priority', () => {
 });
 
 /* ============================================================
-   P2-1..P2-4: SW v25, mobile tour, RTP chart, clean docs
+   P2-1..P2-4: SW v26, mobile tour, RTP chart, clean docs
    ============================================================ */
 
 describe('v25 P2: service worker, mobile tour, RTP chart, clean pack', () => {
-  test('P2-1: cache bumped to loadpulse-v25 with scoped cleanup intact', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v25'"));
+  test('P2-1: cache bumped to loadpulse-v26 with scoped cleanup intact', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v26'"));
     assert.ok(SW_JS.includes("n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME"));
-    assert.ok(VERSION_JS.includes("VERSION = '25.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v25'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v25'"));
+    assert.ok(VERSION_JS.includes("VERSION = '26.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v26'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v26'"));
   });
 
   test('P2-3: demo tour scrolls its title into view instead of the page top', () => {

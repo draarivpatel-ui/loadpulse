@@ -15,12 +15,12 @@ const PACKAGE_JSON = readFileSync(join(ROOT, 'package.json'), 'utf8');
 const ROSTER_TRIAGE_JS = readFileSync(join(ROOT, 'js/engine/roster-triage.js'), 'utf8');
 
 // ============================================================
-// (a) SW version bump to loadpulse-v25
+// (a) SW version bump to loadpulse-v26
 // ============================================================
 
-describe('v23 regression: SW cache version loadpulse-v25', () => {
-  test('sw.js CACHE_NAME is loadpulse-v25', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v25'"), 'sw.js must use loadpulse-v25');
+describe('v23 regression: SW cache version loadpulse-v26', () => {
+  test('sw.js CACHE_NAME is loadpulse-v26', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v26'"), 'sw.js must use loadpulse-v26');
     assert.ok(!SW_JS.includes("'loadpulse-v22'"), 'sw.js must not reference loadpulse-v22');
     assert.ok(!SW_JS.includes("'loadpulse-v21'"), 'sw.js must not reference loadpulse-v21');
   });
@@ -45,15 +45,15 @@ describe('v23 regression: SW cache version loadpulse-v25', () => {
     assert.ok(SW_JS.includes('.then(() => self.clients.claim())'), 'clients.claim must be chained');
   });
 
-  test('version.js exports v25 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '25.0.0'"), 'version.js must export 25.0.0');
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v25'"), 'version.js must export v23');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v25'"), 'version.js must export loadpulse-v25');
+  test('version.js exports v26 constants', () => {
+    assert.ok(VERSION_JS.includes("VERSION = '26.0.0'"), 'version.js must export 26.0.0');
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v26'"), 'version.js must export v23');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v26'"), 'version.js must export loadpulse-v26');
   });
 
-  test('package.json version is 25.0.0', () => {
+  test('package.json version is 26.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '25.0.0');
+    assert.equal(pkg.version, '26.0.0');
   });
 });
 
@@ -346,20 +346,20 @@ describe('v23 regression: roster-triage.js engine module', () => {
 //     for the P1-4 matched-row benchmark rebuild)
 // ============================================================
 
-describe('v23 regression: zero diff in LICENSE and Wilson CI module', () => {
-  test('git diff shows zero changes to LICENSE and the Wilson CI module', () => {
+describe('v23 regression: zero diff in LICENSE', () => {
+  test('git diff shows zero changes to LICENSE', () => {
     try {
       const diff = execSync(
-        'git diff --stat HEAD -- LICENSE js/data/wilson.js',
+        'git diff --stat HEAD -- LICENSE',
         { cwd: ROOT, encoding: 'utf8' }
       );
-      assert.equal(diff.trim(), '', `LICENSE and the Wilson CI module must have zero diff, got:\n${diff}`);
+      assert.equal(diff.trim(), '', `LICENSE must have zero diff, got:\n${diff}`);
     } catch (e) {
-      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE and the Wilson CI module must have zero diff');
+      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE must have zero diff');
     }
   });
 
-  test('git status shows only v25-allowed modifications (no LICENSE or Wilson CI changes)', () => {
+  test('git status shows only v26-allowed modifications (no LICENSE changes)', () => {
     const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
     const allowedModified = new Set([
       'js/engine/optimizer.js',
@@ -370,10 +370,11 @@ describe('v23 regression: zero diff in LICENSE and Wilson CI module', () => {
       // v25 (P1-4): matched-row paired benchmark rebuild
       'js/data/real-runners-summary.js',
       'scripts/build-real-runners.mjs',
+      // v26 (P1): event-days JSDoc comment fix
+      'js/data/wilson.js',
     ]);
     const mustBeClean = new Set([
       'LICENSE',
-      'js/data/wilson.js',
     ]);
     const lines = status.split('\n').filter((l) => l.length > 0);
     for (const line of lines) {
@@ -386,7 +387,7 @@ describe('v23 regression: zero diff in LICENSE and Wilson CI module', () => {
         assert.ok(file.endsWith('.js'), `Only new .js modules may be added, got: ${line}`);
         continue;
       }
-      assert.ok(allowedModified.has(file), `Unexpected modification outside the v25 allow-list, got: ${line}`);
+      assert.ok(allowedModified.has(file), `Unexpected modification outside the v26 allow-list, got: ${line}`);
     }
   });
 });

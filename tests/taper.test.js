@@ -642,9 +642,9 @@ describe('taper: safe-DOM SVG construction', () => {
 // Service worker v19 parity
 // ============================================================
 
-describe('taper: loadpulse-v25 SW parity', () => {
-  test('sw.js cache name is loadpulse-v25', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v25'"));
+describe('taper: loadpulse-v26 SW parity', () => {
+  test('sw.js cache name is loadpulse-v26', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v26'"));
     assert.ok(!SW_JS.includes("'loadpulse-v20'"));
   });
 
@@ -656,15 +656,15 @@ describe('taper: loadpulse-v25 SW parity', () => {
     assert.ok(SW_JS.includes("'js/charts/taper-chart.js'"));
   });
 
-  test('version.js exports v25 constants', () => {
-    assert.ok(VERSION_JS.includes("'25.0.0'"));
-    assert.ok(VERSION_JS.includes("'v25'"));
-    assert.ok(VERSION_JS.includes("'loadpulse-v25'"));
+  test('version.js exports v26 constants', () => {
+    assert.ok(VERSION_JS.includes("'26.0.0'"));
+    assert.ok(VERSION_JS.includes("'v26'"));
+    assert.ok(VERSION_JS.includes("'loadpulse-v26'"));
   });
 
-  test('package.json version is 25.0.0', () => {
+  test('package.json version is 26.0.0', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '25.0.0');
+    assert.equal(pkg.version, '26.0.0');
   });
 });
 

@@ -103,7 +103,7 @@ export function buildPrintSheetModel(input) {
     },
     runners: {
       heading: `Empirical Context: ${runners.totalAthletes ?? 74} Competitive Runners (Lovdal et al. 2021, CC0)`,
-      // v25 (P1-4): each row is an event day, not an athlete-week.
+      // v25 (P1-4): each row is an event day.
       summaryLine: `${(runners.totalRows ?? 0).toLocaleString('en-US')} event-days, ${runners.totalInjuries ?? 0} injuries`,
       bands: bandRows,
     },

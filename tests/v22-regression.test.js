@@ -141,12 +141,12 @@ describe('v22 regression: fade mask offset inside button edges (P2-2)', () => {
 });
 
 // ============================================================
-// (c) SW version bump to loadpulse-v25
+// (c) SW version bump to loadpulse-v26
 // ============================================================
 
-describe('v22 regression: SW cache version loadpulse-v25', () => {
-  test('sw.js CACHE_NAME is loadpulse-v25', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v25'"), 'sw.js must use loadpulse-v25');
+describe('v22 regression: SW cache version loadpulse-v26', () => {
+  test('sw.js CACHE_NAME is loadpulse-v26', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v26'"), 'sw.js must use loadpulse-v26');
     assert.ok(!SW_JS.includes("'loadpulse-v21'"), 'sw.js must not reference loadpulse-v21');
     assert.ok(!SW_JS.includes("'loadpulse-v20'"), 'sw.js must not reference loadpulse-v20');
   });
@@ -164,15 +164,15 @@ describe('v22 regression: SW cache version loadpulse-v25', () => {
     assert.ok(SW_JS.includes('.then(() => self.clients.claim())'), 'clients.claim must be chained');
   });
 
-  test('version.js exports v25 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '25.0.0'"), 'version.js must export 25.0.0');
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v25'"), 'version.js must export v22');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v25'"), 'version.js must export loadpulse-v25');
+  test('version.js exports v26 constants', () => {
+    assert.ok(VERSION_JS.includes("VERSION = '26.0.0'"), 'version.js must export 26.0.0');
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v26'"), 'version.js must export v22');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v26'"), 'version.js must export loadpulse-v26');
   });
 
-  test('package.json version is 25.0.0', () => {
+  test('package.json version is 26.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '25.0.0');
+    assert.equal(pkg.version, '26.0.0');
   });
 });
 

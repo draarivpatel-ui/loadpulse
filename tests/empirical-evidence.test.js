@@ -308,26 +308,27 @@ describe('empirical evidence panel: integration wiring', () => {
   });
 });
 
-// ---------- Zero diff verification (v25 policy) ----------
+// ---------- Zero diff verification (v26 policy) ----------
 
-describe('zero diff: LICENSE and Wilson CI module unchanged', () => {
-  test('git diff shows zero changes to LICENSE and the Wilson CI module', () => {
+describe('zero diff: LICENSE unchanged', () => {
+  test('git diff shows zero changes to LICENSE', () => {
     try {
       const diff = execSync(
-        'git diff --stat HEAD -- LICENSE js/data/wilson.js',
+        'git diff --stat HEAD -- LICENSE',
         { cwd: ROOT, encoding: 'utf8' }
       );
-      assert.equal(diff.trim(), '', `LICENSE and the Wilson CI module must have zero diff, got:\n${diff}`);
+      assert.equal(diff.trim(), '', `LICENSE must have zero diff, got:\n${diff}`);
     } catch (e) {
-      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE and the Wilson CI module must have zero diff');
+      assert.equal(e.stdout ? e.stdout.trim() : '', '', 'LICENSE must have zero diff');
     }
   });
 
-  test('git status shows only v25-allowed modifications (LICENSE and Wilson CI unmodified)', () => {
+  test('git status shows only v26-allowed modifications (LICENSE unmodified)', () => {
     const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
     // v24 intentionally modifies these engine files for the Astra judge fixes;
     // v25 (P1-4) additionally rebuilds the benchmark summary and its builder
-    // for the matched-row paired comparison.
+    // for the matched-row paired comparison;
+    // v26 (P1) intentionally modifies wilson.js for the event-days JSDoc fix.
     const allowedModified = new Set([
       'js/engine/optimizer.js',
       'js/engine/triage.js',
@@ -335,12 +336,12 @@ describe('zero diff: LICENSE and Wilson CI module unchanged', () => {
       'js/engine/injury-risk.js',
       'js/engine/compare.js',
       'js/data/real-runners-summary.js',
+      'js/data/wilson.js',
       'scripts/build-real-runners.mjs',
     ]);
-    // LICENSE and the Wilson CI module must stay strictly intact.
+    // LICENSE must stay strictly intact.
     const mustBeClean = new Set([
       'LICENSE',
-      'js/data/wilson.js',
     ]);
     const lines = status.split('\n').filter((l) => l.length > 0);
     for (const line of lines) {
@@ -355,7 +356,7 @@ describe('zero diff: LICENSE and Wilson CI module unchanged', () => {
       }
       assert.ok(
         allowedModified.has(file),
-        `Unexpected modification outside the v24 allow-list, got: ${line}`
+        `Unexpected modification outside the v26 allow-list, got: ${line}`
       );
     }
   });

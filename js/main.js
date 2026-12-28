@@ -15,7 +15,7 @@ import {
   buildMultiFeatureMatrix, fitMultiFeatureLogistic, predictMultiFeatureRisks,
   evaluateMultiFeatureHeldOut, loaoCrossValidateMultiFeature,
   computeCalibrationCurve, brierSkillScore, expectedCalibrationError,
-  acwrFeatures, dropNullLabels, labelStats,
+  acwrFeatures, dropNullLabels, labelStats, calendarHeldOutSplit,
 } from './engine/injury-risk.js';
 import {
   getAllDatasets, getDataset, SPORT_PROFILES,
@@ -255,11 +255,12 @@ function computeLOAOMultiResults(datasets) {
  */
 function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0.3]) {
   const acwrFilled = ewma.map((v) => (v === null ? 1.0 : v));
-  const { trainY, testX, testY, trainSize, testSize } = trainTestSplit(acwrFilled, ds.injuries, 0.6);
-  const start = trainSize > WARMUP_DAYS ? WARMUP_DAYS : 0;
+  // v26 (P1): use the shared calendar-first split helper (single source of
+  // truth with the standalone evaluators in injury-risk.js).
+  const { calTrainY, testX, testY, trainSize, testSize, warmupDays: start } = calendarHeldOutSplit(acwrFilled, ds.injuries, 0.6, WARMUP_DAYS);
   const refTrainY = Array.isArray(pooledTrainY) && pooledTrainY.length > 0
     ? pooledTrainY
-    : trainY.slice(start);
+    : calTrainY.slice(start);
   const predicted = predictRisks(testX, coef);
   const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
   const baselineBrier = causalReferenceBrier(refTrainY, testY);
@@ -311,11 +312,12 @@ function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0
  * using the causal training-set prevalence p_train for BSS reference Brier.
  */
 function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, thresholds = [0.1, 0.2, 0.3]) {
-  const { trainY, testX, testY, trainSize, testSize } = trainTestSplit(featureMatrix, ds.injuries, 0.6);
-  const start = trainSize > WARMUP_DAYS ? WARMUP_DAYS : 0;
+  // v26 (P1): use the shared calendar-first split helper (single source of
+  // truth with the standalone evaluators in injury-risk.js).
+  const { calTrainY, testX, testY, trainSize, testSize, warmupDays: start } = calendarHeldOutSplit(featureMatrix, ds.injuries, 0.6, WARMUP_DAYS);
   const refTrainY = Array.isArray(pooledTrainY) && pooledTrainY.length > 0
     ? pooledTrainY
-    : trainY.slice(start);
+    : calTrainY.slice(start);
   const predicted = predictMultiFeatureRisks(testX, weights);
   const ci = bootstrapCI(predicted, testY, { iterations: 1000, seed: 42 });
   const baselineBrier = causalReferenceBrier(refTrainY, testY);

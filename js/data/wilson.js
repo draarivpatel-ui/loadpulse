@@ -16,7 +16,7 @@ export const Z_95 = 1.959963984540054;
  * Compute the Wilson score interval for a binomial proportion.
  *
  * @param {number} injuries - number of positive events (e.g. injuries)
- * @param {number} rows - total number of trials (e.g. athlete-week rows)
+ * @param {number} rows - total number of trials (e.g. event-day rows)
  * @param {number} [z=Z_95] - z-score for the desired confidence level
  * @returns {{point: number, low: number, high: number}} point estimate and CI bounds
  */

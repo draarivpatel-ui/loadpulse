@@ -43,11 +43,13 @@ const ZERO_LOADS = new Array(28).fill(0);
 // v24 policy: these files must stay byte-identical to the v23 HEAD.
 // v24 intentionally modifies js/engine/optimizer.js, triage.js,
 // injury-risk.js, compare.js and roster-triage.js (Astra judge fixes), so
-// they are no longer pinned here. LICENSE and the Wilson CI module stay
-// strictly intact.
+// they are no longer pinned here.
 // v25 policy (P1-4): js/data/real-runners-summary.js and
 // scripts/build-real-runners.mjs are intentionally rebuilt for the
 // matched-row paired comparison, so they are no longer pinned here either.
+// v26 policy (P1): js/data/wilson.js is intentionally modified for the
+// event-days JSDoc comment fix, so it is no longer pinned here. LICENSE
+// stays strictly intact.
 const ENGINE_BASE_SHA256 = {
   'js/engine/ablation.js': '58c81254f5944b30d12e11b096d9cb8c136a838876d802f6c63d6d1309d45c14',
   'js/engine/banister.js': 'fa7f48fe0f68dc2f60bf76d78e140d7122f199b7ec67cb6e49591a7502862f98',
@@ -55,7 +57,6 @@ const ENGINE_BASE_SHA256 = {
   'js/engine/datasets.js': 'e43d2096ed9ed746aea2eaae1640497b80d2f54426a73ad6f23d67adf282b6b3',
   'js/engine/ewma.js': '8e036f9e1de241dc392ae2316d8eacfa7031072365f22d23e7192df9c6badeb2',
   'js/engine/plan-session.js': 'aa8d3016cc03c56accf31262128d47909f4c0828000802499263628526316024',
-  'js/data/wilson.js': '1e2959486cda0f2308e670294bb31f2a3ecefde76da606fbadca18beb0842605',
   'LICENSE': '7c232d96fe3f7589c3b4830806743f1da9194ee0ea10ba34d8bab022e7052939',
 };
 
@@ -623,8 +624,8 @@ describe('rtp: integration with real preset datasets', () => {
 // ============================================================
 
 describe('rtp: static hygiene and wiring', () => {
-  test('sw.js bumps the cache to loadpulse-v25 with the prefix scoped', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v25'"));
+  test('sw.js bumps the cache to loadpulse-v26 with the prefix scoped', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v26'"));
     assert.ok(SW_JS.includes("const CACHE_PREFIX = 'loadpulse-'"));
     assert.ok(!SW_JS.includes('loadpulse-v20'));
   });
@@ -642,10 +643,10 @@ describe('rtp: static hygiene and wiring', () => {
   });
 
   test('version.js and package.json are bumped to v25', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '25.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v25'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v25'"));
-    assert.ok(PACKAGE_JSON.includes('"version": "25.0.0"'));
+    assert.ok(VERSION_JS.includes("VERSION = '26.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v26'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v26'"));
+    assert.ok(PACKAGE_JSON.includes('"version": "26.0.0"'));
   });
 
   test('index.html contains the RTP planner card with 7d/14d/21d buttons', () => {
@@ -739,7 +740,7 @@ describe('rtp: static hygiene and wiring', () => {
     assert.ok(!cssRegion.includes('\u2014') && !cssRegion.includes('\u2013'), 'RTP CSS region contains a dash');
   });
 
-  test('zero diff in pinned engine files, Wilson CI and LICENSE (SHA-256; v25 rebuilds the benchmark builder and summary for P1-4)', () => {
+  test('zero diff in pinned engine files and LICENSE (SHA-256; v26 intentionally modifies wilson.js for the event-days JSDoc fix)', () => {
     for (const [relPath, expected] of Object.entries(ENGINE_BASE_SHA256)) {
       const actual = sha256File(relPath);
       assert.equal(actual, expected, `${relPath} was modified (expected 0 diff)`);

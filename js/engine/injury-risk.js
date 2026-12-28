@@ -143,6 +143,56 @@ export function trainTestSplit(acwrValues, labels, trainFraction = 0.6) {
 }
 
 /**
+ * Calendar-first chronological train/test split with null-label masking.
+ *
+ * v26 (P1): splits the FULL calendar first (null outcomes included), then
+ * masks null outcomes inside the train split (for fitting) and leaves the
+ * test split unmasked (nulls are masked only when scoring metrics). This
+ * matches the live app's calendar-first semantics exactly: the train/test
+ * boundary is always at floor(calendarN * trainFraction) calendar days,
+ * never at a compressed label-observed subsequence position. Dropping
+ * missing outcomes before splitting would compress calendar time (seven
+ * remaining observations could span far more than seven calendar days).
+ *
+ * This is the single source of truth for held-out splitting, shared by
+ * the standalone evaluators (evaluateModelHeldOut, evaluateMultiFeatureHeldOut)
+ * and the live app (evaluateHeldOut, evaluateMultiHeldOut in main.js).
+ *
+ * @param {Array} values - feature values in chronological order (full calendar)
+ * @param {Array} labels - binary labels in chronological order (may contain nulls)
+ * @param {number} [trainFraction=0.6] - fraction of earliest calendar days for training
+ * @param {number} [warmupDays=0] - leading calendar days to exclude from fitting
+ * @returns {{fitX: Array, fitY: Array, calTrainX: Array, calTrainY: Array, testX: Array, testY: Array, trainSize: number, testSize: number, warmupDays: number}}
+ */
+export function calendarHeldOutSplit(values, labels, trainFraction = 0.6, warmupDays = 0) {
+  const n = values.length;
+  const trainSize = Math.floor(n * trainFraction);
+  const start = warmupDays > 0 && trainSize > warmupDays ? warmupDays : 0;
+
+  // Calendar slices (nulls included) - the split boundary is a calendar index
+  const calTrainX = values.slice(0, trainSize);
+  const calTrainY = labels.slice(0, trainSize);
+  const testX = values.slice(trainSize);
+  const testY = labels.slice(trainSize);
+
+  // Mask nulls inside the train split only, after warmup slicing on calendar
+  // indices. The test split keeps nulls; they are masked at scoring time.
+  const [fitX, fitY] = dropNullLabels(calTrainX.slice(start), calTrainY.slice(start));
+
+  return {
+    fitX,
+    fitY,
+    calTrainX,
+    calTrainY,
+    testX,
+    testY,
+    trainSize,
+    testSize: n - trainSize,
+    warmupDays: start,
+  };
+}
+
+/**
  * Deterministic seeded block bootstrap confidence intervals for AUC and Brier.
  *
  * P2-2: Resamples contiguous 7-day blocks (not i.i.d. single-day pairs) to
@@ -742,12 +792,19 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     warmupDays = 0,
   } = opts;
 
-  // P1-4: Exclude null labels before splitting
-  const [x, y] = dropNullLabels(acwrValues, injuryLabels);
-  const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(x, y, trainFraction);
-  const start = warmupDays > 0 && trainSize > warmupDays ? warmupDays : 0;
-  const fitTrainX = trainX.slice(start);
-  const fitTrainY = trainY.slice(start);
+  // v26 (P1): calendar-first split. Split the FULL calendar first (nulls
+  // included), then mask nulls inside the train split for fitting. The test
+  // split keeps nulls; they are masked only when scoring display metrics.
+  // This matches the live app's evaluateHeldOut semantics exactly.
+  const {
+    fitX: fitTrainX,
+    fitY: fitTrainY,
+    testX,
+    testY,
+    trainSize,
+    testSize,
+    warmupDays: start,
+  } = calendarHeldOutSplit(acwrValues, injuryLabels, trainFraction, warmupDays);
 
   // v25 (P1-1): gate fitting and scoring separately. An empty or single-class
   // training split cannot support a fit (no model output at all); an empty
@@ -760,8 +817,10 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
   // Fit on post-warm-up training data only (earliest days, zero future leakage)
   const coef = hasFit ? fitLogisticRegression(fitTrainX, fitTrainY, fitOpts) : null;
 
-  // Evaluate out-of-sample on strictly future held-out test data
+  // Evaluate out-of-sample on strictly future held-out test data.
+  // Predictions cover the full test calendar slice; nulls are masked for scoring.
   const predicted = hasFit ? predictRisks(testX, coef) : [];
+  const [pMasked, yMasked] = hasFit ? dropNullLabels(predicted, testY) : [[], []];
   const ci = hasFit && hasTest
     ? bootstrapCI(predicted, testY, { iterations: bootstrapIterations, seed: bootstrapSeed })
     : {
@@ -774,15 +833,15 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
       };
   const baselineBrier = hasFit && hasTest ? causalReferenceBrier(fitTrainY, testY) : null;
   const trainPrevalence = hasFit && fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : null;
-  const curve = hasFit && hasTest ? rocCurve(predicted, testY) : { fpr: [], tpr: [], thresholds: [] };
-  const bins = hasFit && hasTest ? calibrationBins(predicted, testY, 10) : [];
-  const calCurve = hasFit && hasTest ? computeCalibrationCurve(predicted, testY, 10) : { bins: [], ece: null };
+  const curve = hasFit && hasTest ? rocCurve(pMasked, yMasked) : { fpr: [], tpr: [], thresholds: [] };
+  const bins = hasFit && hasTest ? calibrationBins(pMasked, yMasked, 10) : [];
+  const calCurve = hasFit && hasTest ? computeCalibrationCurve(pMasked, yMasked, 10) : { bins: [], ece: null };
   // P1-4: When 0 events in the evaluation split, BSS is null (not a fake number)
   const bss = !hasFit || !hasTest || ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = hasFit && hasTest
     ? thresholds.map((t) => ({
         threshold: t,
-        ...precisionRecallAtThreshold(predicted, testY, t),
+        ...precisionRecallAtThreshold(pMasked, yMasked, t),
       }))
     : thresholds.map((t) => ({ threshold: t, precision: null, recall: null, f1: null, tp: 0, fp: 0, tn: 0, fn: 0 }));
 
@@ -957,16 +1016,17 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     warmupDays = 0,
   } = opts;
 
-  // P1-4: Exclude null labels before splitting
-  const [fm, yl] = dropNullLabels(featureMatrix, injuryLabels);
-  const { trainX, trainY, testX, testY, trainSize, testSize } = trainTestSplit(
-    fm,
-    yl,
-    trainFraction
-  );
-  const start = warmupDays > 0 && trainSize > warmupDays ? warmupDays : 0;
-  const fitTrainX = trainX.slice(start);
-  const fitTrainY = trainY.slice(start);
+  // v26 (P1): calendar-first split (see evaluateModelHeldOut). Split the full
+  // calendar first, then mask nulls inside the train split for fitting.
+  const {
+    fitX: fitTrainX,
+    fitY: fitTrainY,
+    testX,
+    testY,
+    trainSize,
+    testSize,
+    warmupDays: start,
+  } = calendarHeldOutSplit(featureMatrix, injuryLabels, trainFraction, warmupDays);
 
   // v25 (P1-1): gate fitting and scoring separately (see evaluateModelHeldOut).
   const trainStats = labelStats(fitTrainY);
@@ -976,6 +1036,7 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
 
   const weights = hasFit ? fitMultiFeatureLogistic(fitTrainX, fitTrainY, fitOpts) : null;
   const predicted = hasFit ? predictMultiFeatureRisks(testX, weights) : [];
+  const [pMasked, yMasked] = hasFit ? dropNullLabels(predicted, testY) : [[], []];
   const ci = hasFit && hasTest
     ? bootstrapCI(predicted, testY, {
         iterations: bootstrapIterations,
@@ -991,15 +1052,15 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
       };
   const baselineBrier = hasFit && hasTest ? causalReferenceBrier(fitTrainY, testY) : null;
   const trainPrevalence = hasFit && fitTrainY.length > 0 ? fitTrainY.reduce((a, b) => a + b, 0) / fitTrainY.length : null;
-  const curve = hasFit && hasTest ? rocCurve(predicted, testY) : { fpr: [], tpr: [], thresholds: [] };
-  const bins = hasFit && hasTest ? calibrationBins(predicted, testY, 10) : [];
-  const calCurve = hasFit && hasTest ? computeCalibrationCurve(predicted, testY, 10) : { bins: [], ece: null };
+  const curve = hasFit && hasTest ? rocCurve(pMasked, yMasked) : { fpr: [], tpr: [], thresholds: [] };
+  const bins = hasFit && hasTest ? calibrationBins(pMasked, yMasked, 10) : [];
+  const calCurve = hasFit && hasTest ? computeCalibrationCurve(pMasked, yMasked, 10) : { bins: [], ece: null };
   // P1-4: When 0 events in the evaluation split, BSS is null
   const bss = !hasFit || !hasTest || ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = hasFit && hasTest
     ? thresholds.map((t) => ({
         threshold: t,
-        ...precisionRecallAtThreshold(predicted, testY, t),
+        ...precisionRecallAtThreshold(pMasked, yMasked, t),
       }))
     : thresholds.map((t) => ({ threshold: t, precision: null, recall: null, f1: null, tp: 0, fp: 0, tn: 0, fn: 0 }));
 

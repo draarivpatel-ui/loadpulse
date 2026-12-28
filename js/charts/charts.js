@@ -1160,7 +1160,7 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
       'data-band': b.label,
       tabindex: 0,
       role: 'img',
-      'aria-label': `ACWR band ${b.label}: injury rate ${(b.rate * 100).toFixed(2)} percent, 95% CI ${(b.ciLow * 100).toFixed(2)} to ${(b.ciHigh * 100).toFixed(2)} percent, ${b.injuries} injuries in ${b.count} weeks`,
+      'aria-label': `ACWR band ${b.label}: injury rate ${(b.rate * 100).toFixed(2)} percent, 95% CI ${(b.ciLow * 100).toFixed(2)} to ${(b.ciHigh * 100).toFixed(2)} percent, ${b.injuries} injuries in ${b.count} event-days`,
     }, svg);
 
     // CI whisker: vertical line from ciLow to ciHigh
@@ -1219,7 +1219,7 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
     const tooltipHtml = `<strong>ACWR ${escapeHtml(b.label)}</strong><br>`
       + `Injury rate: <strong>${(b.rate * 100).toFixed(2)}%</strong><br>`
       + `95% Wilson CI: [${(b.ciLow * 100).toFixed(2)}%, ${(b.ciHigh * 100).toFixed(2)}%]<br>`
-      + `${b.injuries} injuries / ${b.count.toLocaleString('en-US')} weeks`;
+      + `${b.injuries} injuries / ${b.count.toLocaleString('en-US')} event-days`;
     bar.addEventListener('mousemove', (evt) => showTooltip(evt, tooltipHtml));
     bar.addEventListener('mouseleave', hideTooltip);
     bar.addEventListener('focus', (evt) => {
