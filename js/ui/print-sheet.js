@@ -5,7 +5,8 @@
  * athlete's EWMA ACWR, Banister fitness-fatigue readiness, the rule-based
  * safe daily load ceiling with its explicit personal-cap disclosure, the
  * 74-runner Lovdal 2021 empirical injury-rate context with exact Wilson
- * 95% CIs, and a non-medical educational disclaimer.
+ * 95% CIs and athlete-clustered bootstrap 95% CIs (v27), and a non-medical
+ * educational disclaimer.
  *
  * The model is plain data. The DOM rendering in main.js uses textContent
  * only, so no hash or user string ever reaches an HTML sink.
@@ -58,6 +59,9 @@ export function buildPrintSheetModel(input) {
       injuries: b.injuries,
       ratePct: fmtPct2(b.rate),
       ciPct: `[${fmtPct2(ci.low)}, ${fmtPct2(ci.high)}]`,
+      clusterCiPct: (typeof b.clusterCi95Low === 'number' && typeof b.clusterCi95High === 'number')
+        ? `[${fmtPct2(b.clusterCi95Low)}, ${fmtPct2(b.clusterCi95High)}]`
+        : 'N/A',
     };
   });
 
@@ -76,7 +80,8 @@ export function buildPrintSheetModel(input) {
     'Modeled injury risk is experimental and is not used to set the cap.',
     // v25 (P1-4): Wilson intervals treat overlapping event-days as
     // independent; they are descriptive context, not proof of equivalence.
-    'Empirical context: on 74 real competitive runners (Lovdal et al. 2021, CC0), injury rates barely move across ACWR bands. The 95% Wilson CI intervals treat overlapping event-days as independent and are descriptive context, not proof that the bands are equivalent.',
+    // v27: cluster bootstrap intervals account for within-athlete correlation.
+    'Empirical context: on 74 real competitive runners (Lovdal et al. 2021, CC0), injury rates barely move across ACWR bands. Two 95% CI types are shown: Wilson intervals treat overlapping event-days as independent; athlete-clustered bootstrap intervals resample whole athletes and are wider due to within-athlete correlation. Both are descriptive context, not proof that the bands are equivalent.',
   ];
 
   return {

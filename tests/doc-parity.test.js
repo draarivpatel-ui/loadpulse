@@ -306,13 +306,13 @@ describe('doc-parity: README.md matches live engine output', () => {
     }
   });
 
-  test('cache version is loadpulse-v26', () => {
-    assert.ok(README.includes('loadpulse-v26'), 'README must reference loadpulse-v26 cache');
+  test('cache version is loadpulse-v27', () => {
+    assert.ok(README.includes('loadpulse-v27'), 'README must reference loadpulse-v27 cache');
     assert.ok(!README.includes('loadpulse-v21'), 'README must not reference loadpulse-v21 cache');
   });
 
-  test('version header is v26', () => {
-    assert.ok(README.includes('# LoadPulse v26'), 'README title must be LoadPulse v25');
+  test('version header is v27', () => {
+    assert.ok(README.includes('# LoadPulse v27'), 'README title must be LoadPulse v27');
   });
 });
 
@@ -414,8 +414,8 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     }
   });
 
-  test('cache version is loadpulse-v26', () => {
-    assert.ok(DEVPOST.includes('loadpulse-v26'), 'DEVPOST must reference loadpulse-v26 cache');
+  test('cache version is loadpulse-v27', () => {
+    assert.ok(DEVPOST.includes('loadpulse-v27'), 'DEVPOST must reference loadpulse-v27 cache');
     assert.ok(!DEVPOST.includes('loadpulse-v21'), 'DEVPOST must not reference loadpulse-v21 cache');
   });
 
@@ -456,7 +456,7 @@ describe('doc-parity: cross-doc consistency', () => {
   test('claimed test count in docs matches actual suite count', () => {
     // Expected count from `node --test tests/*.test.js` (npm test).
     // Update this constant AND the docs whenever tests are added or removed.
-    const EXPECTED_TEST_COUNT = 1309;
+    const EXPECTED_TEST_COUNT = 1352;
     const readmeMatch = README.match(/(\d+) tests, \d+ passed/);
     assert.ok(readmeMatch, 'README must claim a test count');
     assert.equal(parseInt(readmeMatch[1], 10), EXPECTED_TEST_COUNT,

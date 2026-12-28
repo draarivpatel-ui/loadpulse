@@ -917,7 +917,8 @@ function renderEmpiricalEvidencePanel() {
   const s = REAL_RUNNERS_SUMMARY;
   const m = s.matchedComparison;
 
-  // Compute Wilson 95% CIs for each ACWR band from the live precomputed data
+  // Compute Wilson 95% CIs for each ACWR band from the live precomputed data,
+  // and pair them with the precomputed athlete-clustered bootstrap 95% CIs.
   const bandsWithCI = s.acwrBands.map((b) => {
     const ci = wilsonCI(b.injuries, b.count);
     return {
@@ -927,6 +928,8 @@ function renderEmpiricalEvidencePanel() {
       rate: b.rate,
       ciLow: ci.low,
       ciHigh: ci.high,
+      clusterCiLow: b.clusterCi95Low,
+      clusterCiHigh: b.clusterCi95High,
     };
   });
 
@@ -961,12 +964,12 @@ function renderEmpiricalEvidencePanel() {
   el.innerHTML = `
     <p class="table-note" style="margin-bottom:16px">Precomputed from 74 real competitive runners (${s.totalRows.toLocaleString('en-US')} event-days, 575 injuries, CC0). Zero runtime network calls. Every number below is computed live from <code>js/data/real-runners-summary.js</code>.</p>
 
-    <h3 class="stat-section-header">Empirical Injury Rate by ACWR Band (95% Wilson CI)</h3>
+    <h3 class="stat-section-header">Empirical Injury Rate by ACWR Band (95% CIs)</h3>
     <div id="empirical-injury-chart" class="chart-container"></div>
     <div class="comparison-table-container" style="margin-top:12px">
       <table class="comparison-table">
         <thead>
-          <tr><th>ACWR Band</th><th>Event-days</th><th>Injuries</th><th>Empirical Rate</th><th>95% Wilson CI</th></tr>
+          <tr><th>ACWR Band</th><th>Event-days</th><th>Injuries</th><th>Empirical Rate</th><th>95% Wilson CI</th><th>95% Cluster Bootstrap CI</th></tr>
         </thead>
         <tbody>
           ${bandsWithCI.map((b) => `
@@ -976,11 +979,12 @@ function renderEmpiricalEvidencePanel() {
               <td>${b.injuries}</td>
               <td>${fmtPct(b.rate)}</td>
               <td>${fmtCI(b.ciLow, b.ciHigh)}</td>
+              <td>${fmtCI(b.clusterCiLow, b.clusterCiHigh)}</td>
             </tr>`).join('')}
         </tbody>
       </table>
     </div>
-    <p class="table-note">The injury rate barely moves across ACWR bands. The 95% Wilson CIs treat overlapping event-days as independent, so they are descriptive context, not proof that the bands are equivalent; naive ACWR cutoffs (0.8, 1.3, 1.5) do not separate high-risk from low-risk event-days on ${s.totalAthletes} real runners.</p>
+    <p class="table-note">The injury rate barely moves across ACWR bands. Two 95% confidence intervals are shown side by side. The Wilson CI treats every event-day as an independent trial. The athlete-clustered bootstrap CI resamples whole athletes with replacement (fixed seed, 2000 iterations, same method as the paired AUC bootstrap above), so it accounts for the fact that event-days from the same runner overlap and are correlated. Because of that within-athlete correlation, the cluster bootstrap CIs are wider than the naive Wilson CIs. Neither interval shows the bands separating: naive ACWR cutoffs (0.8, 1.3, 1.5) do not separate high-risk from low-risk event-days on ${s.totalAthletes} real runners.</p>
 
     <h3 class="stat-section-header" style="margin-top:24px">AUC Comparison: Workload Ratio vs Raw Volume vs Chance</h3>
     <div id="auc-comparison-strip" class="chart-container"></div>
@@ -2437,7 +2441,7 @@ function renderPrintSheet(model) {
   table.className = 'print-table';
   const thead = document.createElement('thead');
   const headRow = document.createElement('tr');
-  for (const htext of ['ACWR Band', 'Event-days', 'Injuries', 'Injury Rate', '95% Wilson CI']) {
+  for (const htext of ['ACWR Band', 'Event-days', 'Injuries', 'Injury Rate', '95% Wilson CI', '95% Cluster CI']) {
     const th = document.createElement('th');
     th.textContent = htext;
     headRow.appendChild(th);
@@ -2447,7 +2451,7 @@ function renderPrintSheet(model) {
   const tbody = document.createElement('tbody');
   for (const b of model.runners.bands) {
     const tr = document.createElement('tr');
-    const cells = [b.label, b.eventDays.toLocaleString('en-US'), String(b.injuries), b.ratePct, b.ciPct];
+    const cells = [b.label, b.eventDays.toLocaleString('en-US'), String(b.injuries), b.ratePct, b.ciPct, b.clusterCiPct];
     for (const v of cells) {
       const td = document.createElement('td');
       td.textContent = v;

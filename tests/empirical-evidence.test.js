@@ -323,12 +323,13 @@ describe('zero diff: LICENSE unchanged', () => {
     }
   });
 
-  test('git status shows only v26-allowed modifications (LICENSE unmodified)', () => {
+  test('git status shows only v27-allowed modifications (LICENSE unmodified)', () => {
     const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
     // v24 intentionally modifies these engine files for the Astra judge fixes;
     // v25 (P1-4) additionally rebuilds the benchmark summary and its builder
     // for the matched-row paired comparison;
-    // v26 (P1) intentionally modifies wilson.js for the event-days JSDoc fix.
+    // v26 (P1) intentionally modifies wilson.js for the event-days JSDoc fix;
+    // v27 adds cluster-bootstrap.js and rebuilds the summary with cluster CIs.
     const allowedModified = new Set([
       'js/engine/optimizer.js',
       'js/engine/triage.js',
@@ -337,6 +338,7 @@ describe('zero diff: LICENSE unchanged', () => {
       'js/engine/compare.js',
       'js/data/real-runners-summary.js',
       'js/data/wilson.js',
+      'js/data/cluster-bootstrap.js',
       'scripts/build-real-runners.mjs',
     ]);
     // LICENSE must stay strictly intact.
@@ -356,7 +358,7 @@ describe('zero diff: LICENSE unchanged', () => {
       }
       assert.ok(
         allowedModified.has(file),
-        `Unexpected modification outside the v26 allow-list, got: ${line}`
+        `Unexpected modification outside the v27 allow-list, got: ${line}`
       );
     }
   });

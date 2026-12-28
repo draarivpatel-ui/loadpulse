@@ -111,6 +111,39 @@ function clusteredBootstrapAUC(scores, labels, athleteIds, iterations = 2000, se
   return { low: lo, high: hi };
 }
 
+/* ---------- Athlete-clustered bootstrap CI for a proportion ----------
+ * v27: resamples whole athletes with replacement and recomputes the band
+ * injury rate on each resample. Accounts for within-athlete correlation
+ * across overlapping event-days, producing a wider (more honest) interval
+ * than a naive row-level Wilson CI. Same Mulberry32 PRNG and percentile
+ * method as the paired AUC bootstrap above. */
+function clusteredBootstrapProportion(items, athleteIds, iterations = 2000, seed = 42) {
+  const uniqueAthletes = [...new Set(athleteIds)];
+  const byAthlete = new Map();
+  for (const a of uniqueAthletes) byAthlete.set(a, []);
+  for (let i = 0; i < items.length; i++) {
+    byAthlete.get(athleteIds[i]).push(i);
+  }
+  const rng = mulberry32(seed);
+  const samples = [];
+  for (let it = 0; it < iterations; it++) {
+    let injuries = 0;
+    let count = 0;
+    for (let k = 0; k < uniqueAthletes.length; k++) {
+      const a = uniqueAthletes[Math.floor(rng() * uniqueAthletes.length)];
+      for (const idx of byAthlete.get(a)) {
+        injuries += items[idx].injury;
+        count++;
+      }
+    }
+    if (count > 0) samples.push(injuries / count);
+  }
+  samples.sort((a, b) => a - b);
+  const lo = samples[Math.floor(0.025 * samples.length)] ?? 0;
+  const hi = samples[Math.min(samples.length - 1, Math.ceil(0.975 * samples.length) - 1)] ?? 0;
+  return { low: lo, high: hi };
+}
+
 /* ---------- Paired athlete-bootstrap CI for an AUC difference ----------
  * v25 (P1-4): resamples whole athletes and computes BOTH scores on the same
  * resampled rows, so the difference is a matched (paired) comparison. */
@@ -295,16 +328,40 @@ async function main() {
     else { bands[3].count++; bands[3].injuries += inj; }
   }
 
-  const acwrBands = bands.map((b) => ({
-    label: b.label,
-    count: b.count,
-    injuries: b.injuries,
-    rate: b.count > 0 ? b.injuries / b.count : 0,
-  }));
+  // v27: compute athlete-clustered bootstrap 95% CIs for each band.
+  // Build per-band row arrays with athlete IDs for the cluster resampling.
+  const bandRows = [[], [], [], []];
+  const bandAthleteIds = [[], [], [], []];
+  for (let i = 0; i < ratioScores.length; i++) {
+    const ratio = ratioScores[i];
+    const inj = ratioLabels[i];
+    const aid = ratioAthleteIds[i];
+    let bIdx;
+    if (ratio < 0.8) bIdx = 0;
+    else if (ratio <= 1.3) bIdx = 1;
+    else if (ratio <= 1.5) bIdx = 2;
+    else bIdx = 3;
+    bandRows[bIdx].push({ injury: inj });
+    bandAthleteIds[bIdx].push(aid);
+  }
+
+  const acwrBands = bands.map((b, bIdx) => {
+    const clusterCI = b.count > 0
+      ? clusteredBootstrapProportion(bandRows[bIdx], bandAthleteIds[bIdx])
+      : { low: 0, high: 0 };
+    return {
+      label: b.label,
+      count: b.count,
+      injuries: b.injuries,
+      rate: b.count > 0 ? b.injuries / b.count : 0,
+      clusterCi95Low: clusterCI.low,
+      clusterCi95High: clusterCI.high,
+    };
+  });
 
   console.log('Injury rates by ACWR band:');
   for (const b of acwrBands) {
-    console.log(`  ${b.label}: n=${b.count}, injuries=${b.injuries}, rate=${(b.rate * 100).toFixed(2)}%`);
+    console.log(`  ${b.label}: n=${b.count}, injuries=${b.injuries}, rate=${(b.rate * 100).toFixed(2)}%, cluster 95% CI [${(b.clusterCi95Low * 100).toFixed(2)}%, ${(b.clusterCi95High * 100).toFixed(2)}%]`);
   }
 
   // Build the output module

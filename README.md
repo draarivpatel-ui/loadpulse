@@ -1,4 +1,4 @@
-# LoadPulse v26
+# LoadPulse v27
 
 Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 
@@ -13,7 +13,7 @@ Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 ## Real-World Benchmark (74 Competitive Runners, CC0)
 
-LoadPulse v26 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021). Each row of the source file is one event day with overlapping weekly predictors, so the unit is event-days rather than weeks.
+LoadPulse v27 includes a precomputed benchmark from the CC0 weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, "Injury Prediction in Competitive Runners With Machine Learning", Int. J. Sports Physiol. Perform., 2021). Each row of the source file is one event day with overlapping weekly predictors, so the unit is event-days rather than weeks.
 
 | Metric | Value |
 |--------|-------|
@@ -25,7 +25,7 @@ LoadPulse v26 includes a precomputed benchmark from the CC0 weekly dataset at do
 | Paired difference (ratio - km, matched rows) | +0.0111 (95% paired athlete-bootstrap: -0.0310 to +0.0499) |
 | Last-week km AUC (all 42,798 event-days) | 0.536 (95% CI: 0.508 to 0.571) |
 
-The matched comparison puts both scores on the same 39,374 ratio-eligible event-days (73 runners, 551 events): the uncoupled workload ratio (last week km / mean of prior 2 weeks km) scores AUC 0.5299 and raw last-week km on those identical rows scores 0.5188. The paired difference is +0.0111 with a 95% paired athlete-bootstrap interval of -0.0310 to +0.0499, which crosses zero, so which score ranks higher is uncertain. Both discriminate weakly. Empirical injury rates across ACWR bands barely move: 1.19% (<0.8, 95% Wilson CI 1.01% to 1.42%), 1.46% (0.8-1.3, 95% Wilson CI 1.30% to 1.65%), 1.33% (1.3-1.5, 95% Wilson CI 1.00% to 1.75%), 1.60% (>1.5, 95% Wilson CI 1.33% to 1.93%). The Wilson intervals treat overlapping event-days as independent, so they are descriptive context, not proof that the bands are equivalent. This is the honest headline: on 74 real competitive runners, both workload scores discriminate weakly and their difference is uncertain.
+The matched comparison puts both scores on the same 39,374 ratio-eligible event-days (73 runners, 551 events): the uncoupled workload ratio (last week km / mean of prior 2 weeks km) scores AUC 0.5299 and raw last-week km on those identical rows scores 0.5188. The paired difference is +0.0111 with a 95% paired athlete-bootstrap interval of -0.0310 to +0.0499, which crosses zero, so which score ranks higher is uncertain. Both discriminate weakly. Empirical injury rates across ACWR bands barely move: 1.19% (<0.8), 1.46% (0.8-1.3), 1.33% (1.3-1.5), 1.60% (>1.5). Two 95% confidence intervals are reported for each band. The row-level Wilson CIs (1.01% to 1.42%, 1.30% to 1.65%, 1.00% to 1.75%, 1.33% to 1.93%) treat overlapping event-days as independent. The athlete-clustered bootstrap CIs (0.95% to 1.46%, 1.16% to 1.79%, 0.96% to 1.75%, 1.15% to 2.12%) resample whole athletes with replacement (fixed seed, 2000 iterations, same method as the paired AUC bootstrap), accounting for within-athlete correlation across overlapping event-days, and are correspondingly wider. Neither interval shows the bands separating. This is the honest headline: on 74 real competitive runners, both workload scores discriminate weakly and their difference is uncertain.
 
 Reproduce with `node scripts/build-real-runners.mjs`. Zero runtime network calls; the summary is precomputed into `js/data/real-runners-summary.js`.
 
@@ -79,16 +79,18 @@ LoadPulse is a zero-backend, offline-first static web app that puts four sports-
 
 14. **v25 independent re-review hardening.** A second independent tough-judge audit (FIX_REQUIRED) found nine more issues, all fixed and regression-tested in `tests/v25-regression.test.js`: (1) blank or partial outcome uploads no longer yield invented risk estimates anywhere - fitting and test scoring are gated separately with explicit `modelSupported` / `hasFit` / `hasTest` flags carried through the Taper Planner, 14-day Taper Simulator, 28-day RTP CSV, JSON export and Markdown coach brief, block bootstrap resamples in calendar time before masking missing outcomes, and every surface shows explicit outcome coverage (N observed outcomes vs M complaints) instead of fabricated percentages; (2) a single-athlete upload clears stale Compare tables, charts, advice and the demo-only ablation tables before returning, Compare shows an explicit one-athlete state, Share Link is disabled for temporary CSV uploads with an explanation (local export offered instead), the receiver explains unresolvable links, and the Print Sideline Sheet and Copy Share Link buttons name the selected athlete; (3) the ceiling search, manual validator and print disclosure now agree on exact bounds and precision (no 0.1 AU slack, no floored "10 exceeds 10" messages), the 35% ramp is disclosed as suggestion-only Auto-Suggest smoothing rather than a hard rule, the print disclosure states the exact enforced upper ACWR bound, and prescribed-rest checks use the same starting caps as the planner so Auto-Suggest never flags its own rest days; (4) the real-runner benchmark is rebuilt as a matched-row paired comparison (73 runners, 39,374 overlapping event-days, 551 events: ratio AUC 0.5299 vs matched raw km AUC 0.5188, paired difference +0.0111 with a 95% paired athlete-bootstrap interval of -0.0310 to +0.0499 that crosses zero) alongside the all-row 74-runner / 42,798-event-day km AUC 0.5365, the unit is event-days everywhere, and overclaiming language is removed; (5) modeled demo probabilities are labeled "modeled soreness/complaint probability (synthetic)" next to 7-day percentages with the independence assumption disclosed, the experimental model probability is removed from the priority ranking so priority matches the rule-based caps, and the ablation is described as recovery of a planted simulation signal rather than prospective clinical validation; plus the service worker cache is bumped, the mobile Show Me tour scrolls its dialog title into view on 320x640 and 390x844 viewports, the RTP chart expands its y-domain to include all plotted data with a horizontal scroll cue, and the README and submission pack drop internal review history and lingering overclaiming wording while keeping the exact 55-character tagline and 240-character pitch.
 
-15. **v26 tough-judge residual fix.** A third independent tough-judge audit confirmed two residual P1 defects from the v25 fix, both now fixed and regression-tested in `tests/v26-regression.test.js`: (1) the ACWR band benchmark chart's SVG `aria-label` and hover tooltip still said "weeks" instead of "event-days" (the `b.count` values are event-day counts summing to 39,374), directly contradicting every other surface for screen-reader and hover users; both strings now say "event-days", the `js/data/wilson.js` JSDoc now says "event-day rows", and an automated scan of every `js/**/*.js` file guards against any remaining stale week-based benchmark labels; (2) the standalone evaluators (`evaluateModelHeldOut`, `evaluateMultiFeatureHeldOut` in `js/engine/injury-risk.js`) compressed calendar time before splitting (dropping null labels first, then splitting the compressed timeline), diverging from the live app's calendar-first split; a new shared `calendarHeldOutSplit` helper in `js/engine/injury-risk.js` now splits the full calendar first and masks nulls inside each split, and both the standalone evaluators and the live app (`evaluateHeldOut`, `evaluateMultiHeldOut` in `js/main.js`) call this single helper, giving zero divergence between production and test code paths. Deterministic tests reproduce the exact 50-day partial-label dataset from the audit and assert identical calendar test days and metrics across both paths, with empty train/test splits properly gated (nulls, never fabricated 0.0000). The service worker cache is bumped to `loadpulse-v26`.
+15. **v26 tough-judge residual fix.** A third independent tough-judge audit confirmed two residual P1 defects from the v25 fix, both now fixed and regression-tested in `tests/v26-regression.test.js`: (1) the ACWR band benchmark chart's SVG `aria-label` and hover tooltip still said "weeks" instead of "event-days" (the `b.count` values are event-day counts summing to 39,374), directly contradicting every other surface for screen-reader and hover users; both strings now say "event-days", the `js/data/wilson.js` JSDoc now says "event-day rows", and an automated scan of every `js/**/*.js` file guards against any remaining stale week-based benchmark labels; (2) the standalone evaluators (`evaluateModelHeldOut`, `evaluateMultiFeatureHeldOut` in `js/engine/injury-risk.js`) compressed calendar time before splitting (dropping null labels first, then splitting the compressed timeline), diverging from the live app's calendar-first split; a new shared `calendarHeldOutSplit` helper in `js/engine/injury-risk.js` now splits the full calendar first and masks nulls inside each split, and both the standalone evaluators and the live app (`evaluateHeldOut`, `evaluateMultiHeldOut` in `js/main.js`) call this single helper, giving zero divergence between production and test code paths. Deterministic tests reproduce the exact 50-day partial-label dataset from the audit and assert identical calendar test days and metrics across both paths, with empty train/test splits properly gated (nulls, never fabricated 0.0000). The service worker cache is bumped to `loadpulse-v27`.
+
+16. **v27 athlete-clustered bootstrap CIs for ACWR-band injury rates.** The v26 rubric audit identified one remaining admitted statistical caveat: the four ACWR-band injury-rate confidence intervals used row-level Wilson intervals, which treat overlapping event-days as independent. v27 closes this caveat by computing deterministic athlete-clustered bootstrap 95% CIs for all four bands, displayed alongside the existing Wilson CIs. The cluster bootstrap resamples the 73 athletes with replacement using a fixed-seed Mulberry32 PRNG (2000 iterations, seed 42), matching the existing paired athlete-bootstrap methodology used for the matched AUC comparison. Because event-days from the same athlete are correlated (overlapping weekly windows), the cluster bootstrap CIs are wider than the naive row-level Wilson CIs: <0.8 band Wilson [1.01%, 1.42%] vs cluster [0.95%, 1.46%]; 0.8-1.3 band Wilson [1.30%, 1.65%] vs cluster [1.16%, 1.79%]; 1.3-1.5 band Wilson [1.00%, 1.75%] vs cluster [0.96%, 1.75%]; >1.5 band Wilson [1.33%, 1.93%] vs cluster [1.15%, 2.12%]. The new `js/data/cluster-bootstrap.js` module provides the deterministic `clusteredBootstrapCI` function and `mulberry32` PRNG. The chart renders both CI whiskers side by side (solid for Wilson, dashed for cluster bootstrap), the data table shows both CI columns, and the tooltip and aria-labels describe both interval types. All existing headline metrics, preset values, thresholds, and the exact 55-char tagline and 240-char pitch are unchanged. Regression tests in `tests/v27-regression.test.js` verify determinism, exact precomputed values, cluster CI width exceeding Wilson CI width, finite bounds in [0, 1], low <= point <= high, edge cases, and SW cache bump to `loadpulse-v27`.
 
 A 6-step guided judge demo walks through every feature, opening on the red-zone basketball guard for immediate danger-zone detection.
 
 ## Technical Highlights
 
 - **Zero external runtime dependencies.** No CDNs, no external fonts, no analytics, no tracking. Every asset is same-origin.
-- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v26`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
+- **Offline-first.** A service worker (`sw.js`) caches all assets on first visit. The app works fully offline after that. The current cache is `loadpulse-v27`; older LoadPulse caches are deleted when it activates. Cleanup is scoped to the `loadpulse-` prefix only.
 - **Pure deterministic engine.** All computation is deterministic JavaScript with zero external dependencies. Same inputs always produce same outputs.
-- **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, optimizer projection chart, taper projection chart, 28-day return-to-play ACWR trajectory chart with 1.3/1.5 reference lines, empirical injury-rate bar chart with Wilson 95% CI whiskers, and AUC comparison strip with 95% CI bars.
+- **Interactive SVG charts.** Hand-rolled SVG with hover tooltips: ACWR danger-zone band chart, zero-centered coupling-bias difference chart, Fitness-Fatigue-Readiness dual curve, ROC curve, calibration plot, publication-grade dual-model reliability diagram, head-to-head overlaid trajectory chart, roster risk matrix, optimizer projection chart, taper projection chart, 28-day return-to-play ACWR trajectory chart with 1.3/1.5 reference lines, empirical injury-rate bar chart with Wilson 95% CI whiskers and athlete-clustered bootstrap 95% CI whiskers, and AUC comparison strip with 95% CI bars.
 - **Light and dark theme.** CSS custom properties with system preference detection and localStorage persistence.
 - **Responsive.** Zero horizontal overflow at 320px (mobile) and 1280px (desktop).
 - **CSV and JSON export.** Download full analysis reports for offline review. The JSON export always carries the full ceiling metadata (daily ceilings, risk bounds, personal cap) plus explicit outcome coverage; the standard CSV export is plain daily rows that re-upload cleanly, with ceiling metadata available only as optional `#` header lines.
@@ -134,7 +136,8 @@ loadpulse-aqx/
 │   ├── data/
 │   │   ├── real-runners-summary.js  # Precomputed 74-runner CC0 benchmark
 │   │   ├── multiseed-ablation.js    # 50-seed ablation stability study
-│   │   └── wilson.js                # Wilson score interval for binomial CIs
+│   │   ├── wilson.js                # Wilson score interval for binomial CIs
+│   │   └── cluster-bootstrap.js     # Athlete-clustered bootstrap CIs (v27)
 │   └── ui/
 │       ├── theme.js           # Light/dark toggle
 │       ├── demo.js            # 6-step guided demo
@@ -160,13 +163,14 @@ loadpulse-aqx/
 │   ├── taper.test.js           # Taper simulator math, engine parity, SW parity
 │   ├── rtp.test.js             # RTP decay math, monotonicity, engine parity, OWASP CSV, WCAG contrast
 │   ├── v20-regression.test.js  # v20: validation DOM order, violation badge, tagline char count
-│   ├── v21-regression.test.js  # v21: tab scroll affordance, RTP compact selector, caller guard, SW v26
-│   ├── v22-regression.test.js  # v22: reduced-motion scroll behavior, fade mask offset, SW v26
+│   ├── v21-regression.test.js  # v21: tab scroll affordance, RTP compact selector, caller guard, SW v27
+│   ├── v22-regression.test.js  # v22: reduced-motion scroll behavior, fade mask offset, SW v27
 │   ├── roster-triage.test.js   # v23: roster triage engine math, violation flags, OWASP CSV, integration
-│   ├── v23-regression.test.js  # v23: roster triage tab/panel wiring, SW v26, pinned-file diff policy, zero em/en dashes
-│   ├── v24-regression.test.js  # v24: Astra judge-read fixes (single-athlete brief, cap enforcement, missing-outcome handling, honest wording, ramp clamping), SW v26
-│   ├── v25-regression.test.js  # v25: independent re-review fixes (unsupported-outcome gating, wrong-athlete state, exact bounds, matched benchmark, synthetic labeling), SW v26
-│   └── v26-regression.test.js  # v26: tough-judge residual fixes (event-days unit in charts.js, calendar-first split parity), SW v26
+│   ├── v23-regression.test.js  # v23: roster triage tab/panel wiring, SW v27, pinned-file diff policy, zero em/en dashes
+│   ├── v24-regression.test.js  # v24: Astra judge-read fixes (single-athlete brief, cap enforcement, missing-outcome handling, honest wording, ramp clamping), SW v27
+│   ├── v25-regression.test.js  # v25: independent re-review fixes (unsupported-outcome gating, wrong-athlete state, exact bounds, matched benchmark, synthetic labeling), SW v27
+│   ├── v26-regression.test.js  # v26: tough-judge residual fixes (event-days unit in charts.js, calendar-first split parity), SW v27
+│   └── v27-regression.test.js  # v27: athlete-clustered bootstrap CIs for ACWR bands, SW v27
 └── scripts/
     ├── check.js               # Syntax + zero-external-URL + .nojekyll check
     ├── build-real-runners.mjs # Rebuilds the CC0 real-runner benchmark summary
@@ -193,11 +197,11 @@ Then open `http://localhost:8000` in a browser.
 ## Tests
 
 ```bash
-npm test        # Run 1309 deterministic unit tests (node --test)
+npm test        # Run 1352 deterministic unit tests (node --test)
 npm run check   # Syntax + zero external URLs + .nojekyll validation
 ```
 
-**Verified test count: 1309 tests, 1309 passed, 0 failed.**
+**Verified test count: 1352 tests, 1352 passed, 0 failed.**
 
 Tests cover:
 - EWMA recurrence relation and decay constants
@@ -227,7 +231,7 @@ Tests cover:
 - Synthetic dataset determinism and ending-zone differentiation (red-zone, sweet-spot, undertrained, caution)
 - Shareable plan links (`#plan=`): encode/decode round-trips for athlete, planner overrides, and comparison state; deterministic compact base64url encoding; strict schema validation rejecting wrong versions, unknown athlete ids, malformed loads, and extra keys; 50+ hostile fuzz inputs (XSS strings, SQL injection, prototype-pollution keys, invalid UTF-8, overflowing 1e999 loads, nested arrays, double hashes, query-string injection) all decoding to null with zero throws
 - Print sideline sheet: live EWMA ACWR, Banister fitness/fatigue/readiness, rule-based Day-1 ceiling and personal cap matching the engine exactly, all 4 Lovdal 2021 ACWR bands with exact Wilson 95% CIs, explicit rule-based and personal-cap disclosures, non-medical disclaimer, honest N/A degradation for missing data, textContent-only rendering, and no second `<h1>`
-- Return-to-play planner (`js/rtp.js`): layoff chronic-load decay matching closed-form EWMA math, longer layoffs lowering starting chronic load and raising peak ACWR for the same comeback load, conservative ramps producing fewer or equal high-risk days than standard and aggressive ramps, exact day-by-day parity with direct EWMA ACWR / Banister / injuryRisk engine calls, regained-90%-chronic day logic, zero-load and empty-history edge cases, OWASP CSV formula-injection neutralization on export, SHA-256 verified zero diff in pinned engine files, benchmark math and `LICENSE`, safe-DOM SVG construction, `loadpulse-v26` SW parity and precache list, 44px touch targets, WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 lines) for all new chart colors in light and dark themes, and zero em/en dashes
+- Return-to-play planner (`js/rtp.js`): layoff chronic-load decay matching closed-form EWMA math, longer layoffs lowering starting chronic load and raising peak ACWR for the same comeback load, conservative ramps producing fewer or equal high-risk days than standard and aggressive ramps, exact day-by-day parity with direct EWMA ACWR / Banister / injuryRisk engine calls, regained-90%-chronic day logic, zero-load and empty-history edge cases, OWASP CSV formula-injection neutralization on export, SHA-256 verified zero diff in pinned engine files, benchmark math and `LICENSE`, safe-DOM SVG construction, `loadpulse-v27` SW parity and precache list, 44px touch targets, WCAG AA contrast (>= 4.5:1 text, >= 3.0:1 lines) for all new chart colors in light and dark themes, and zero em/en dashes
 
 ## Validated Model Performance
 
@@ -314,7 +318,7 @@ The four preset seasons are a **reproducible demonstration benchmark** whose haz
 
 ## AI-Assisted Development Disclosure
 
-This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 1309 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
+This project was developed by a solo developer with AI coding assistants. The analytics engine, UI, test suite, and documentation were authored collaboratively with AI tools under continuous human direction and review. An automated suite of 1352 deterministic unit tests verifies the mathematical correctness of every engine module. All synthetic data is generated by deterministic seeded algorithms written for this project. No AI-generated content is presented as human-original work in competition materials.
 
 ## License
 

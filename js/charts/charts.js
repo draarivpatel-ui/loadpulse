@@ -1122,11 +1122,11 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
   const svg = el('svg', {
     viewBox: `0 0 ${W} ${H}`,
     role: 'img',
-    'aria-label': 'Empirical injury rate by ACWR band with 95% Wilson confidence intervals, 74 real runners',
+    'aria-label': 'Empirical injury rate by ACWR band with 95% Wilson and athlete-clustered bootstrap confidence intervals, 74 real runners',
   });
 
-  // Y domain: 0 to max CI high * 1.15
-  const maxVal = Math.max(...bands.map((b) => b.ciHigh)) * 1.15;
+  // Y domain: 0 to max CI high (Wilson or cluster) * 1.15
+  const maxVal = Math.max(...bands.map((b) => Math.max(b.ciHigh, b.clusterCiHigh ?? 0))) * 1.15;
   const y = (v) => margin.top + ih - (v / maxVal) * ih;
 
   // Grid + y-axis labels (as percentages)
@@ -1160,29 +1160,52 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
       'data-band': b.label,
       tabindex: 0,
       role: 'img',
-      'aria-label': `ACWR band ${b.label}: injury rate ${(b.rate * 100).toFixed(2)} percent, 95% CI ${(b.ciLow * 100).toFixed(2)} to ${(b.ciHigh * 100).toFixed(2)} percent, ${b.injuries} injuries in ${b.count} event-days`,
+      'aria-label': `ACWR band ${b.label}: injury rate ${(b.rate * 100).toFixed(2)} percent, 95% Wilson CI ${(b.ciLow * 100).toFixed(2)} to ${(b.ciHigh * 100).toFixed(2)} percent, 95% cluster bootstrap CI ${(b.clusterCiLow * 100).toFixed(2)} to ${(b.clusterCiHigh * 100).toFixed(2)} percent, ${b.injuries} injuries in ${b.count} event-days`,
     }, svg);
 
-    // CI whisker: vertical line from ciLow to ciHigh
+    // Wilson CI whisker: vertical line from ciLow to ciHigh (solid, left-offset)
     const whiskerTop = y(b.ciHigh);
     const whiskerBot = y(b.ciLow);
+    const wilsonOffset = -barW * 0.15;
     el('line', {
-      x1: cx, y1: whiskerTop, x2: cx, y2: whiskerBot,
+      x1: cx + wilsonOffset, y1: whiskerTop, x2: cx + wilsonOffset, y2: whiskerBot,
       stroke: cssVar('--text'), 'stroke-width': 2,
       'data-role': 'ci-whisker',
     }, svg);
-    // CI caps (horizontal ticks at top and bottom)
-    const capW = barW * 0.3;
+    // Wilson CI caps (horizontal ticks at top and bottom)
+    const capW = barW * 0.2;
     el('line', {
-      x1: cx - capW, y1: whiskerTop, x2: cx + capW, y2: whiskerTop,
+      x1: cx + wilsonOffset - capW, y1: whiskerTop, x2: cx + wilsonOffset + capW, y2: whiskerTop,
       stroke: cssVar('--text'), 'stroke-width': 2,
       'data-role': 'ci-cap-top',
     }, svg);
     el('line', {
-      x1: cx - capW, y1: whiskerBot, x2: cx + capW, y2: whiskerBot,
+      x1: cx + wilsonOffset - capW, y1: whiskerBot, x2: cx + wilsonOffset + capW, y2: whiskerBot,
       stroke: cssVar('--text'), 'stroke-width': 2,
       'data-role': 'ci-cap-bot',
     }, svg);
+
+    // Cluster bootstrap CI whisker: dashed line, right-offset
+    if (b.clusterCiLow != null && b.clusterCiHigh != null) {
+      const clusterTop = y(b.clusterCiHigh);
+      const clusterBot = y(b.clusterCiLow);
+      const clusterOffset = barW * 0.15;
+      el('line', {
+        x1: cx + clusterOffset, y1: clusterTop, x2: cx + clusterOffset, y2: clusterBot,
+        stroke: cssVar('--text-secondary'), 'stroke-width': 2, 'stroke-dasharray': '4 3',
+        'data-role': 'cluster-ci-whisker',
+      }, svg);
+      el('line', {
+        x1: cx + clusterOffset - capW, y1: clusterTop, x2: cx + clusterOffset + capW, y2: clusterTop,
+        stroke: cssVar('--text-secondary'), 'stroke-width': 2, 'stroke-dasharray': '4 3',
+        'data-role': 'cluster-ci-cap-top',
+      }, svg);
+      el('line', {
+        x1: cx + clusterOffset - capW, y1: clusterBot, x2: cx + clusterOffset + capW, y2: clusterBot,
+        stroke: cssVar('--text-secondary'), 'stroke-width': 2, 'stroke-dasharray': '4 3',
+        'data-role': 'cluster-ci-cap-bot',
+      }, svg);
+    }
 
     // Point estimate marker (small diamond on the bar top)
     el('circle', {
@@ -1197,11 +1220,20 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
       'font-size': 11, 'font-weight': 700, fill: cssVar('--text'),
     }, svg).textContent = (b.rate * 100).toFixed(2) + '%';
 
-    // CI range label below the value
+    // CI range label below the value (Wilson)
     el('text', {
-      x: cx, y: whiskerTop - 22, 'text-anchor': 'middle',
+      x: cx + wilsonOffset, y: whiskerTop - 22, 'text-anchor': 'middle',
       'font-size': 8, fill: cssVar('--text-muted'),
-    }, svg).textContent = `[${(b.ciLow * 100).toFixed(2)}-${(b.ciHigh * 100).toFixed(2)}]`;
+    }, svg).textContent = `W[${(b.ciLow * 100).toFixed(2)}-${(b.ciHigh * 100).toFixed(2)}]`;
+
+    // Cluster CI range label (if present)
+    if (b.clusterCiLow != null && b.clusterCiHigh != null) {
+      const clusterTop = y(b.clusterCiHigh);
+      el('text', {
+        x: cx + barW * 0.15, y: clusterTop - 22, 'text-anchor': 'middle',
+        'font-size': 8, fill: cssVar('--text-muted'),
+      }, svg).textContent = `C[${(b.clusterCiLow * 100).toFixed(2)}-${(b.clusterCiHigh * 100).toFixed(2)}]`;
+    }
 
     // X-axis band label
     el('text', {
@@ -1219,6 +1251,7 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
     const tooltipHtml = `<strong>ACWR ${escapeHtml(b.label)}</strong><br>`
       + `Injury rate: <strong>${(b.rate * 100).toFixed(2)}%</strong><br>`
       + `95% Wilson CI: [${(b.ciLow * 100).toFixed(2)}%, ${(b.ciHigh * 100).toFixed(2)}%]<br>`
+      + `95% Cluster Bootstrap CI: [${(b.clusterCiLow * 100).toFixed(2)}%, ${(b.clusterCiHigh * 100).toFixed(2)}%]<br>`
       + `${b.injuries} injuries / ${b.count.toLocaleString('en-US')} event-days`;
     bar.addEventListener('mousemove', (evt) => showTooltip(evt, tooltipHtml));
     bar.addEventListener('mouseleave', hideTooltip);

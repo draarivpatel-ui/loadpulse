@@ -624,8 +624,8 @@ describe('rtp: integration with real preset datasets', () => {
 // ============================================================
 
 describe('rtp: static hygiene and wiring', () => {
-  test('sw.js bumps the cache to loadpulse-v26 with the prefix scoped', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v26'"));
+  test('sw.js bumps the cache to loadpulse-v27 with the prefix scoped', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v27'"));
     assert.ok(SW_JS.includes("const CACHE_PREFIX = 'loadpulse-'"));
     assert.ok(!SW_JS.includes('loadpulse-v20'));
   });
@@ -642,11 +642,11 @@ describe('rtp: static hygiene and wiring', () => {
     assert.ok(SW_JS.includes("addEventListener('activate'"));
   });
 
-  test('version.js and package.json are bumped to v25', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '26.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v26'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v26'"));
-    assert.ok(PACKAGE_JSON.includes('"version": "26.0.0"'));
+  test('version.js and package.json are bumped to v27', () => {
+    assert.ok(VERSION_JS.includes("VERSION = '27.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v27'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v27'"));
+    assert.ok(PACKAGE_JSON.includes('"version": "27.0.0"'));
   });
 
   test('index.html contains the RTP planner card with 7d/14d/21d buttons', () => {

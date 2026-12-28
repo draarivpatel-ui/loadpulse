@@ -139,8 +139,9 @@ describe('print-sheet: honest disclosures and disclaimer', () => {
     assert.ok(model.disclaimer.includes('Consult a qualified sports scientist or physician'));
   });
 
-  test('empirical context disclosure mentions overlapping Wilson CIs', () => {
-    assert.ok(allText.includes('95% Wilson CI'));
+  test('empirical context disclosure mentions overlapping Wilson CIs and cluster bootstrap', () => {
+    assert.ok(allText.includes('Wilson'));
+    assert.ok(allText.includes('cluster'));
     assert.ok(allText.includes('74 real competitive runners'));
   });
 
