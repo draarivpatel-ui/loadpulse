@@ -616,9 +616,32 @@ export function renderReliabilityDiagram(container, opts) {
   // Axis labels
   el('text', { x: margin.left + iw / 2, y: H - 8, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600 }, svg).textContent = 'Mean Predicted Risk';
   const yLabel = el('text', { x: 14, y: margin.top + ih / 2, 'text-anchor': 'middle', 'font-size': 10, fill: cssVar('--text-secondary'), 'font-weight': 600, transform: `rotate(-90 14 ${margin.top + ih / 2})` }, svg);
-  yLabel.textContent = 'Observed Injury Rate';
+  yLabel.textContent = 'Simulated Complaint Rate';
 
   // Draw each series
+  // P1-8 (v29): collision-free count-label placement. Both models can place
+  // bins in the same small region (e.g. two near-zero points around x=0.2),
+  // so a naive cy - r - 3 offset overlaps labels. Track placed label boxes
+  // and nudge colliding labels upward until they clear.
+  const placedLabels = [];
+  const LABEL_W = 30;
+  const LABEL_H = 10;
+  const tryPlaceLabel = (cx, cy, r) => {
+    let ly = cy - r - 3;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const box = { x1: cx - LABEL_W / 2, x2: cx + LABEL_W / 2, y1: ly - LABEL_H, y2: ly + 2 };
+      const hit = placedLabels.some((p) => !(box.x2 < p.x1 || box.x1 > p.x2 || box.y2 < p.y1 || box.y1 > p.y2));
+      if (!hit) {
+        placedLabels.push(box);
+        return ly;
+      }
+      ly -= LABEL_H + 2;
+    }
+    const box = { x1: cx - LABEL_W / 2, x2: cx + LABEL_W / 2, y1: ly - LABEL_H, y2: ly + 2 };
+    placedLabels.push(box);
+    return ly;
+  };
+
   for (const series of [seriesA, seriesB]) {
     if (!series || !series.bins || series.bins.length === 0) continue;
     const sorted = [...series.bins].sort((a, b) => a.meanPredicted - b.meanPredicted);
@@ -642,16 +665,25 @@ export function renderReliabilityDiagram(container, opts) {
         cx, cy, r,
         fill: series.color, opacity: 0.8, 'data-role': 'reliability-dot',
         stroke: series.color, 'stroke-width': 2,
+        tabindex: 0,
+        role: 'img',
+        'aria-label': `${series.label} bin ${b.binLower.toFixed(1)} to ${b.binUpper.toFixed(1)}: predicted ${fmt(b.meanPredicted, 3)}, observed ${fmt(b.observedFreq, 3)}, n = ${b.count}`,
       }, svg);
-      circle.addEventListener('mousemove', (evt) => {
-        showTooltip(evt, `<strong>${series.label}</strong><br>Bin ${(b.binLower).toFixed(1)}-${(b.binUpper).toFixed(1)}<br>Predicted: <strong>${fmt(b.meanPredicted, 3)}</strong><br>Observed: <strong>${fmt(b.observedFreq, 3)}</strong><br>n = ${b.count}`);
-      });
+      const tipHtml = `<strong>${series.label}</strong><br>Bin ${(b.binLower).toFixed(1)}-${(b.binUpper).toFixed(1)}<br>Predicted: <strong>${fmt(b.meanPredicted, 3)}</strong><br>Observed: <strong>${fmt(b.observedFreq, 3)}</strong><br>n = ${b.count}`;
+      circle.addEventListener('mousemove', (evt) => showTooltip(evt, tipHtml));
       circle.addEventListener('mouseleave', hideTooltip);
+      circle.addEventListener('focus', (evt) => {
+        const rect = circle.getBoundingClientRect();
+        showTooltip({ clientX: rect.left + rect.width / 2, clientY: rect.top }, tipHtml);
+      });
+      circle.addEventListener('blur', hideTooltip);
 
-      // Bin count label
+      // Bin count label with collision-free placement (P1-8)
+      const labelY = tryPlaceLabel(cx, cy, r);
       el('text', {
-        x: cx, y: cy - r - 3, 'text-anchor': 'middle',
+        x: cx, y: labelY, 'text-anchor': 'middle',
         'font-size': 8, fill: cssVar('--text-muted'), 'font-weight': 600,
+        'data-role': 'reliability-count-label',
       }, svg).textContent = `n=${b.count}`;
     }
   }
@@ -862,8 +894,12 @@ export function renderHeadToHeadChart(container, opts) {
  *
  * @param {HTMLElement} container
  * @param {{name: string, sport: string, acwr: number|null, zone: string, risk7: number|null, readiness: number}[]} athletes - in triage order
+ * @param {{isUpload?: boolean}} [opts] - P1-4 (v29): isUpload true when the
+ *   active data is an uploaded CSV, so the risk column is never labeled
+ *   "synthetic" for real user outcome labels.
  */
-export function renderRiskMatrix(container, athletes) {
+export function renderRiskMatrix(container, athletes, opts = {}) {
+  const { isUpload = false } = opts;
   if (!athletes.length) {
     container.innerHTML = '';
     return;
@@ -877,6 +913,18 @@ export function renderRiskMatrix(container, athletes) {
   const ticks = [0.8, 1.3, 1.5]
     .map((v) => `<span style="left:${pct(v)}">${v.toFixed(1)}</span>`).join('');
 
+  // P1-4 (v29): label the risk column by data source. Defined BEFORE the rows
+  // map because riskCellLabel is referenced inside it.
+  const riskColLabel = isUpload
+    ? '7-day modeled complaint prob. (from uploaded log)'
+    : '7-day modeled soreness/complaint prob. (synthetic)';
+  const riskCellLabel = isUpload
+    ? '7-day modeled complaint probability (from uploaded log labels)'
+    : '7-day modeled soreness/complaint probability (synthetic)';
+  const riskNote = isUpload
+    ? 'The 7-day column is the modeled complaint probability compounded from the logistic model fit on this uploaded log\'s own outcome labels, assuming day-to-day independence; it is experimental and not used for the ceiling or the priority ranking.'
+    : 'The 7-day column is the modeled soreness/complaint probability (synthetic demo labels), compounded from the logistic model fit on the synthetic demo roster assuming day-to-day independence; it is experimental and not used for the ceiling or the priority ranking.';
+
   const rows = athletes.map((a, i) => `
     <tr>
       <td class="lane-no">${i + 1}</td>
@@ -886,7 +934,7 @@ export function renderRiskMatrix(container, athletes) {
         <div class="lane-track">${bands}${a.acwr === null ? '' : `<b class="lane-marker ${a.zone}" style="left:${pct(a.acwr)}"></b>`}</div>
       </td>
       <td class="lane-zone"><span class="zone-badge ${a.zone}">${ZONE_LABELS[a.zone]}</span></td>
-      <td class="lane-num" data-label="7-day modeled soreness/complaint probability (synthetic)">${formatPct(a.risk7)}</td>
+      <td class="lane-num" data-label="${riskCellLabel}">${formatPct(a.risk7)}</td>
       <td class="lane-num" data-label="Readiness">${fmt(a.readiness, 0)}</td>
     </tr>`).join('');
 
@@ -899,13 +947,13 @@ export function renderRiskMatrix(container, athletes) {
           <th scope="col">ACWR</th>
           <th class="lane-scale" aria-hidden="true"><div>${ticks}</div></th>
           <th scope="col">Zone</th>
-          <th scope="col">7-day modeled soreness/complaint prob. (synthetic)</th>
+          <th scope="col">${riskColLabel}</th>
           <th scope="col">Readiness</th>
         </tr>
       </thead>
       <tbody>${rows}</tbody>
     </table>
-    <p class="table-note">The 7-day column is the modeled soreness/complaint probability (synthetic), compounded from the synthetic-fit logistic model assuming day-to-day independence; it is experimental and not used for the ceiling or the priority ranking.</p>`;
+    <p class="table-note">${riskNote}</p>`;
 }
 
 /**

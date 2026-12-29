@@ -47,10 +47,15 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
   const observedOutcomes = injuries.reduce((n, v) => n + (v === 0 || v === 1 ? 1 : 0), 0);
   const reportedEvents = injuries.reduce((n, v) => n + (v === 1 ? 1 : 0), 0);
 
+  // P1-4 (v29): distinguish in-sample (training) rows from held-out (test)
+  // rows in the export. The temporal split boundary is floor(n * 0.6)
+  // calendar days, matching calendarHeldOutSplit.
+  const splitBoundary = Math.floor(dates.length * 0.6);
   const rows = dates.map((date, i) => ({
     date,
     load: loads[i],
-    injury: injuries[i],
+    injury: injuries[i] === null || injuries[i] === undefined ? 'missing' : injuries[i],
+    split: i < splitBoundary ? 'in-sample (train)' : 'held-out (test)',
     ewma_acwr: ewmaArr[i] !== null ? ewmaArr[i].toFixed(4) : '',
     coupled_acwr: coupled[i] !== null ? coupled[i].toFixed(4) : '',
     uncoupled_acwr: uncoupled[i] !== null ? uncoupled[i].toFixed(4) : '',

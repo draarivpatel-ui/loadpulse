@@ -346,17 +346,39 @@ export function suggestTaper(historicalLoads, opts = {}) {
     : currentFitness;
   const fitnessPreserved = finalFitness >= currentFitness * 0.85; // within 15%
 
+  // P1-7 (v29): generate the coaching sentence from the ACTUAL projected
+  // endpoint (finalACWR), not the starting value alone. The old text promised
+  // "return to the sweet spot" whenever the athlete started in danger, even
+  // when the plan landed at 0.79848 (below the 0.8 floor) with fitness
+  // preservation false. Describe where the plan actually lands and flag
+  // rounding near thresholds.
+  const landsInBand = finalACWR !== null && finalACWR >= targetMin && finalACWR <= targetMax;
+  const nearThreshold = finalACWR !== null && Number.isFinite(finalACWR)
+    && (Math.abs(finalACWR - targetMin) < 0.01 || Math.abs(finalACWR - targetMax) < 0.01);
+  const endpointText = finalACWR === null || !Number.isFinite(finalACWR)
+    ? 'the projected Day 7 ACWR is undefined (zero chronic denominator)'
+    : `the projected Day 7 ACWR is ${finalACWR.toFixed(5)}${nearThreshold ? ' (near a band edge; rounding at display precision can cross it)' : ''}`;
+
   let message;
   if (currentACWR === null) {
     message = 'Insufficient data to compute current ACWR.';
   } else if (currentACWR > DANGER_ZONE) {
-    message = `Athlete is in the DANGER zone (ACWR ${currentACWR.toFixed(2)}). Follow the 7-day taper to return to the sweet spot.`;
+    message = landsInBand
+      ? `Athlete starts in the DANGER zone (ACWR ${currentACWR.toFixed(2)}). This plan lands in the sweet spot: ${endpointText}.`
+      : `Athlete starts in the DANGER zone (ACWR ${currentACWR.toFixed(2)}). This plan does NOT reach the sweet spot: ${endpointText}.`;
   } else if (currentACWR > targetMax) {
-    message = `Athlete is above the sweet spot (ACWR ${currentACWR.toFixed(2)}). Moderate reduction recommended.`;
+    message = landsInBand
+      ? `Athlete starts above the sweet spot (ACWR ${currentACWR.toFixed(2)}). This plan lands in the sweet spot: ${endpointText}.`
+      : `Athlete starts above the sweet spot (ACWR ${currentACWR.toFixed(2)}). This plan does NOT reach the sweet spot: ${endpointText}.`;
   } else if (currentACWR < targetMin) {
-    message = `Athlete is under-trained (ACWR ${currentACWR.toFixed(2)}). Consider gradual load increase.`;
+    message = landsInBand
+      ? `Athlete starts under-trained (ACWR ${currentACWR.toFixed(2)}). This plan lands in the sweet spot: ${endpointText}.`
+      : `Athlete starts under-trained (ACWR ${currentACWR.toFixed(2)}). This plan does NOT reach the sweet spot: ${endpointText}.`;
   } else {
-    message = `Athlete is in the sweet spot (ACWR ${currentACWR.toFixed(2)}). Maintain current loading pattern.`;
+    message = `Athlete starts in the sweet spot (ACWR ${currentACWR.toFixed(2)}). ${endpointText}.`;
+  }
+  if (!fitnessPreserved && currentACWR !== null) {
+    message += ' Fitness preservation target (>= 85% of current) is NOT met by this plan.';
   }
 
   const closeCallDetail = evaluateCloseCall(currentACWR, { targetMin, targetMax });

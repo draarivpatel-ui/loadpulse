@@ -36,7 +36,7 @@ LoadPulse is a static web app that runs entirely in the browser with zero backen
 - **EWMA ACWR** (Williams et al. 2017): acute lambda = 2/(7+1) = 0.25, chronic lambda = 2/(28+1) approximately 0.069. Responds faster to load spikes than rolling averages.
 - **Coupled rolling 7:28 ACWR**: chronic window includes the acute window, biasing the ratio toward 1.0.
 - **Uncoupled rolling 7:28 ACWR**: chronic window is the 28 days before the acute window, fully separate.
-- **Coupling bias chart**: zero-centered difference chart (coupled minus uncoupled) with a clear y=0 reference line. Negative values show exactly how much the coupled ratio understates danger during load spikes.
+- **Coupling bias chart**: zero-centered difference chart (coupled minus uncoupled) with a clear y=0 reference line. Negative values show the difference between two window definitions: the coupled ratio includes the acute days inside the chronic denominator, while the uncoupled ratio keeps the windows fully separate.
 
 ### 2. Banister Impulse-Response Model
 
@@ -175,7 +175,7 @@ The v26 rubric audit identified one remaining admitted statistical caveat: the f
 
 A coach can now ask "what if?" and watch the answer. Seven day sliders and four presets (Current Plan, Safe Taper (-25% peak), Post-Illness Ramp-Back, Aggressive Overload) run through the same EWMA ACWR and rule-based ceiling engine as the rest of the app, one day at a time.
 
-- **Baseline against adjusted, live.** One chart draws both ACWR trajectories over the 0.8 to 1.3 safe zone and, below it, daily load bars against that day's exact ceiling. The ceiling for each day depends on the days planned before it, so dragging Day 3 changes what Day 4 allows.
+- **Baseline against adjusted, live.** One chart draws both ACWR trajectories over the 0.8 to 1.3 planning band and, below it, daily load bars against that day's exact ceiling. The ceiling for each day depends on the days planned before it, so dragging Day 3 changes what Day 4 allows.
 - **Auto-Optimize to Safe Ceiling.** One click caps every day at its ceiling, moves the removed load to lighter days that can take it, and drops the load no day can take within those limits. After a spike it also limits each day to a 35% step up, the same smoothing as Auto-Suggest Taper; sliders and presets are not held to that ramp. On the basketball guard's Current Plan, days over the ceiling go from 7 to 0, peak ACWR goes from 1.39 to 1.30, Day 7 lands on 0.84, and 38% of the weekly load is kept.
 - **Honest about what it means.** The runner cohort readout is an observed association from doi:10.34894/UWU9PV, not an injury probability and not a causal effect. It matches the EWMA peak to the published bands by cutoff only, shows the athlete-clustered 95% CIs for both plans, and says that the intervals overlap. The panel also reports Foster monotony, because a flatter week is a more repetitive one.
 - **Verified.** `tests/composer.test.js` checks the optimizer on every demo preset plus 150 seeded random seasons: zero ceiling violations, exact volume balance, never more load than the input, and no day able to take one more AU within the limits.

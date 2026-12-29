@@ -81,7 +81,11 @@ export function buildPrintSheetModel(input) {
     // v25 (P1-4): Wilson intervals treat overlapping event-days as
     // independent; they are descriptive context, not proof of equivalence.
     // v27: cluster bootstrap intervals account for within-athlete correlation.
-    'Empirical context: on 74 real competitive runners (Lovdal et al. 2021, CC0), injury rates barely move across ACWR bands. Two 95% CI types are shown: Wilson intervals treat overlapping event-days as independent; athlete-clustered bootstrap intervals resample whole athletes and are wider due to within-athlete correlation. Both are descriptive context, not proof that the bands are equivalent.',
+    // P1-5 (v29): distinguish the 74-runner source from the 73-runner band
+    // denominator (one runner is excluded for a zero prior-week mean), and
+    // distinguish the weekly-distance-ratio exposure from the EWMA ACWR
+    // exposure used everywhere else in the app.
+    'Empirical context: the source dataset has 74 real competitive runners (Lovdal et al. 2021, CC0); the ACWR-band rates below use the 73 runners with a non-zero prior-two-week mean (39,374 event-days). The band exposure is an uncoupled weekly distance ratio (last week km / mean of prior 2 weeks km), not the EWMA ACWR shown above, so bands are matched by numeric cutoff only. Two 95% CI types are shown: Wilson intervals treat overlapping event-days as independent; athlete-clustered bootstrap intervals resample whole athletes and are wider due to within-athlete correlation. Both are descriptive context, not proof that the bands are equivalent.',
   ];
 
   return {
@@ -107,9 +111,9 @@ export function buildPrintSheetModel(input) {
       message: typeof ceiling.message === 'string' ? ceiling.message : '',
     },
     runners: {
-      heading: `Empirical Context: ${runners.totalAthletes ?? 74} Competitive Runners (Lovdal et al. 2021, CC0)`,
+      heading: `Empirical Context: 73 of 74 Competitive Runners, band denominator (Lovdal et al. 2021, CC0)`,
       // v25 (P1-4): each row is an event day.
-      summaryLine: `${(runners.totalRows ?? 0).toLocaleString('en-US')} event-days, ${runners.totalInjuries ?? 0} injuries`,
+      summaryLine: `${(runners.totalRows ?? 0).toLocaleString('en-US')} source event-days, ${runners.totalInjuries ?? 0} injuries; band rates use the ratio-eligible subset`,
       bands: bandRows,
     },
     rtp: input.rtp && Array.isArray(input.rtp.rows) && input.rtp.rows.length > 0

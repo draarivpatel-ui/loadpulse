@@ -19,7 +19,7 @@ const DEMO_STEPS = [
            <p>&bull; <strong>EWMA</strong> (Williams et al. 2017): exponentially weighted, responds fastest to spikes.<br>
               &bull; <strong>Coupled 7:28</strong>: rolling average where the chronic window <em>includes</em> the acute days.<br>
               &bull; <strong>Uncoupled 7:28</strong>: rolling average where the windows are fully separate.</p>
-           <p>The coupling bias chart (zero-centered) shows how the coupled ratio <strong>understates danger</strong> (negative bias) because the acute spike inflates its own denominator.</p>`,
+           <p>The coupling bias chart (zero-centered) shows the difference between two window definitions: the coupled ratio puts the acute days inside the chronic denominator (pulling the ratio toward 1.0), while the uncoupled ratio keeps the windows fully separate. A negative bias means the coupled number is lower than the uncoupled number on the same day - a difference between window definitions, not a measure of understated or overstated danger.</p>`,
     action: { label: 'Open ACWR Analysis', tab: 'acwr' },
   },
   {

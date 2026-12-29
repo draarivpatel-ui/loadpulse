@@ -181,6 +181,34 @@ strong, b { font-weight: 700; }
   white-space: normal;
   text-align: center;
 }
+/* P1-8 (v29): overview quick links for phone users, plus demo badge and
+   missing-label styles. */
+.quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: -14px 0 24px;
+}
+.quick-links .btn {
+  min-height: 44px;
+}
+.demo-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--caution);
+  border: 1px solid var(--caution);
+  vertical-align: middle;
+}
+.missing-label {
+  color: var(--text-muted);
+  font-style: italic;
+}
 #risk-matrix {
   overflow-x: auto;
 }

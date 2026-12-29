@@ -26,6 +26,7 @@ export class ComposerPanel {
   constructor() {
     this.dataset = null;
     this.frame = 0;
+    this.pendingLoads = null;
     this.sliders = [...document.querySelectorAll('.composer-slider')];
     this.presetButtons = [...document.querySelectorAll('.composer-preset')];
 
@@ -57,10 +58,15 @@ export class ComposerPanel {
       this.dataset = dataset;
       this.limits = planLimits(dataset.loads);
       this.weekdays = planWeekdays(dataset.dates?.at(-1));
-      this.loads = buildPreset('current', dataset.loads, this.limits);
-      this.preset = 'current';
+      // P0-3 (v29): when a shared #plan= hash was applied before the composer
+      // first rendered, use the shared loads instead of the default preset.
+      this.loads = Array.isArray(this.pendingLoads) && this.pendingLoads.length === 7
+        ? this.pendingLoads.slice()
+        : buildPreset('current', dataset.loads, this.limits);
+      this.pendingLoads = null;
+      this.preset = null;
       this.optimized = null;
-      this.setBaseline(this.loads, COMPOSER_PRESETS.current.label);
+      this.setBaseline(buildPreset('current', dataset.loads, this.limits), COMPOSER_PRESETS.current.label);
       this.max = composerMax(dataset.loads, this.limits);
       this.sliders.forEach((slider, i) => {
         slider.max = this.max;
@@ -69,6 +75,11 @@ export class ComposerPanel {
     }
     this.paint(this.loads);
     this.announce();
+  }
+
+  /** Queue loads to use on the next render (for shared #plan= restoration). */
+  setPendingLoads(loads) {
+    this.pendingLoads = Array.isArray(loads) ? loads.slice() : null;
   }
 
   dayName(i) {
@@ -172,17 +183,19 @@ export class ComposerPanel {
       `above ACWR 1.5: ${change(String(base.highRiskDays), String(plan.highRiskDays))}`);
 
     set('kept', base.total > 0 ? `${Math.round((plan.total / base.total) * 100)}%` : 'N/A',
-      `${change(au(base.total), au(plan.total))} AU. Day 7 monotony ${change(base.monotony.toFixed(1), plan.monotony.toFixed(1))}${plan.monotony > 2 ? ', above 2 is repetitive' : ''}.`);
+      `${change(au(base.total), au(plan.total))} AU. Day 7 monotony ${change(base.monotony.toFixed(1), plan.monotony.toFixed(1))}${plan.monotony > 2 ? ', above 2 is repetitive' : ''}. Monotony is capped at 10 (Foster 1998 mean/SD ratio).`);
 
     // Neutral on purpose: the bands are descriptive and do not separate.
+    // P1-5 (v29): marginal CI overlap cannot test a paired difference. Report
+    // overlap descriptively without inferring "no clear difference".
     if (base.band && plan.band) {
       const pct = (v) => `${(v * 100).toFixed(2)}%`;
       const reading = (b) => `${pct(b.rate)} [${pct(b.clusterCi95Low)}, ${pct(b.clusterCi95High)}]`;
       const same = base.band === plan.band;
       set('cohort', change(base.band.label, plan.band.label),
         `${same ? reading(plan.band) : `${reading(base.band)}${ARROW}${reading(plan.band)}`} of event-days had an injury.${
-          same ? '' : bandsOverlap(base.band, plan.band) ? ' The intervals overlap, so these runners show no clear difference.'
-            : ' The intervals do not overlap.'}`);
+          same ? '' : bandsOverlap(base.band, plan.band) ? ' The two marginal 95% intervals overlap; overlap of marginal intervals is descriptive only and does not by itself test whether the two band rates differ.'
+            : ' The two marginal 95% intervals do not overlap.'}`);
     } else {
       set('cohort', 'N/A', 'no ACWR to look up');
     }
@@ -235,5 +248,6 @@ export function composerDisclosure() {
   const m = REAL_RUNNERS_SUMMARY.matchedComparison;
   return `Current Plan repeats the last 7 logged days. Each day's ceiling is the rule-based engine limit given the days before it in the adjusted plan: ACWR at or below 1.30, the personal cap and, after a spike, the pre-spike median. After a spike Auto-Optimize also limits each day to a 35% step up, like Auto-Suggest Taper; sliders and presets are not held to that. `
     + `The runner cohort is an observed association across ${m.runners} real runners and ${m.eventDays.toLocaleString('en-US')} event-days (doi:${REAL_RUNNERS_SUMMARY.source.doi}, CC0), with athlete-clustered bootstrap 95% intervals. `
-    + `It is not this athlete's injury probability and not a causal effect. Its bands use an uncoupled weekly distance ratio, so the EWMA peak is matched by cutoff only.`;
+    + `It is not this athlete's injury probability and not a causal effect. Its bands use an uncoupled weekly distance ratio (last week km / mean of prior 2 weeks km), so the EWMA peak is matched by cutoff only. `
+    + `Whole-AU display: each day is floored individually for display, so the sum of displayed days can differ by up to 6 AU from the floored weekly total shown on the board.`;
 }

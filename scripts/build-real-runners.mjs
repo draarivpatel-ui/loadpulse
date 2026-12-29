@@ -298,27 +298,17 @@ async function main() {
   console.log(`Last-week km AUC (matched rows): ${matchedKmAUC.toFixed(4)} (95% CI: ${matchedKmCI.low.toFixed(4)} to ${matchedKmCI.high.toFixed(4)})`);
   console.log(`Paired difference (ratio - matched km): ${pairedDiff.toFixed(5)} (95% CI: ${pairedCI.low.toFixed(5)} to ${pairedCI.high.toFixed(5)})`);
 
-  // Empirical injury rates across ACWR bands (using uncoupled ratio)
+  // Empirical injury rates across ACWR bands (using uncoupled ratio).
+  // P2-4 (v29): removed the superseded first counting loop that used wrong
+  // half-open boundaries and was immediately reset. Band edges match the
+  // shared acwrBandIndex classifier: r < 0.8, 0.8 <= r <= 1.3,
+  // 1.3 < r <= 1.5, r > 1.5.
   const bands = [
-    { label: '<0.8', min: -Infinity, max: 0.8, count: 0, injuries: 0 },
-    { label: '0.8-1.3', min: 0.8, max: 1.3, count: 0, injuries: 0 },
-    { label: '1.3-1.5', min: 1.3, max: 1.5, count: 0, injuries: 0 },
-    { label: '>1.5', min: 1.5, max: Infinity, count: 0, injuries: 0 },
+    { label: '<0.8', count: 0, injuries: 0 },
+    { label: '0.8-1.3', count: 0, injuries: 0 },
+    { label: '1.3-1.5', count: 0, injuries: 0 },
+    { label: '>1.5', count: 0, injuries: 0 },
   ];
-  for (let i = 0; i < ratioScores.length; i++) {
-    const ratio = ratioScores[i];
-    const inj = ratioLabels[i];
-    for (const band of bands) {
-      if (ratio >= band.min && ratio < band.max) {
-        band.count++;
-        band.injuries += inj;
-        break;
-      }
-    }
-  }
-  // Fix band boundaries: 0.8 goes to 0.8-1.3, 1.3 goes to 1.3-1.5, 1.5 goes to >1.5
-  // Recompute with correct boundaries
-  for (const band of bands) { band.count = 0; band.injuries = 0; }
   for (let i = 0; i < ratioScores.length; i++) {
     const ratio = ratioScores[i];
     const inj = ratioLabels[i];

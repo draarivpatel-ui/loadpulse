@@ -68,6 +68,7 @@
         <div class="board-body">
           <div class="board-headline">
             <span id="verdict-name" class="board-athlete"></span>
+            <span id="verdict-demo-badge" class="demo-badge" hidden>Demo</span>
             <h1 id="verdict-title"><span id="verdict-action"></span></h1>
           </div>
           <div class="board-cta">
@@ -97,6 +98,7 @@
             <dd id="verdict-ceiling-detail"></dd>
           </div>
         </dl>
+        <p class="board-note" id="au-explainer">AU = arbitrary units of training load: session minutes x RPE (0-10). Example: 40 min at RPE 5 = 200 AU. The demo roster is synthetic sample data; upload your own CSV in Data &amp; Export to use real logs.</p>
         <p id="verdict-warning" class="triage-caveat" hidden></p>
         <p id="verdict-note" class="board-note"></p>
       </section>
@@ -107,6 +109,12 @@
         <button id="compose-btn" class="btn btn-outline" type="button">Compose Next 7 Days</button>
         <span id="share-status" class="share-status" role="status" aria-live="polite"></span>
       </div>
+
+      <nav class="quick-links" id="overview-quick-links" aria-label="Quick links">
+        <button class="btn btn-outline quick-link" type="button" data-quick="upload">Upload CSV</button>
+        <button class="btn btn-outline quick-link" type="button" data-quick="athlete">Switch Athlete</button>
+        <button class="btn btn-outline quick-link" type="button" data-quick="compose">Compose Next 7 Days</button>
+      </nav>
 
       <div class="card">
         <h2>Roster Risk Matrix</h2>
@@ -125,7 +133,7 @@
       <div class="card">
         <h2>Real-World Benchmark (74 Competitive Runners, CC0)</h2>
         <div id="real-runners-panel" class="comparison-table-container"></div>
-        <p class="table-note">Precomputed from the weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, Int. J. Sports Physiol. Perform., 2021, CC0-1.0). Reproduce with <code>node scripts/build-real-runners.mjs</code>. Zero runtime network calls.</p>
+        <p class="table-note">Precomputed from the weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, Int. J. Sports Physiol. Perform., 2021, CC0-1.0). Reproduce with <code>node scripts/build-real-runners.mjs</code>. No external analytics requests; offline after install.</p>
       </div>
 
       <div class="card">
@@ -315,7 +323,7 @@
           <span><i class="key-baseline" aria-hidden="true"></i>Baseline: <span id="composer-legend-baseline">Current Plan</span></span>
           <span><i class="key-adjusted" aria-hidden="true"></i>Adjusted plan</span>
           <span><i class="key-ceiling" aria-hidden="true"></i>Safe daily ceiling</span>
-          <span><i class="key-safe" aria-hidden="true"></i>ACWR safe zone 0.8 to 1.3</span>
+          <span><i class="key-safe" aria-hidden="true"></i>ACWR planning band 0.8 to 1.3</span>
         </div>
         <div id="composer-chart" class="chart-container"></div>
         <div class="composer-days" role="group" aria-label="Planned load for the next 7 days">

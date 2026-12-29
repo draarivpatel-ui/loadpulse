@@ -382,8 +382,14 @@ export function loaoCrossValidate(athleteData, opts = {}) {
       seed: bootstrapSeed + i,
     });
     const baselineBrier = causalReferenceBrier(trainY, labels);
-    const trainPrevalence = trainY.length > 0 ? trainY.reduce((a, b) => a + b, 0) / trainY.length : 0;
-    const calCurve = computeCalibrationCurve(predicted, labels, 10);
+    // P2-1 (v29): mask null outcomes before prevalence and ECE. Raw trainY
+    // and labels can contain nulls; without masking, nulls coerce to 0 in
+    // the prevalence sum and in computeCalibrationCurve's sumActual,
+    // fabricating a lower prevalence and a non-zero ECE on missing days.
+    const [trainYMasked] = dropNullLabels(trainY);
+    const [predMasked, labelsMasked] = dropNullLabels(predicted, labels);
+    const trainPrevalence = trainYMasked.length > 0 ? trainYMasked.reduce((a, b) => a + b, 0) / trainYMasked.length : 0;
+    const calCurve = computeCalibrationCurve(predMasked, labelsMasked, 10);
 
     results.push({
       name: testAthlete.name || `Athlete ${i + 1}`,
@@ -1159,8 +1165,12 @@ export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
       seed: bootstrapSeed + i,
     });
     const baselineBrier = causalReferenceBrier(trainY, labels);
-    const trainPrevalence = trainY.length > 0 ? trainY.reduce((a, b) => a + b, 0) / trainY.length : 0;
-    const calCurve = computeCalibrationCurve(predicted, labels, 10);
+    // P2-1 (v29): mask null outcomes before prevalence and ECE (see
+    // loaoCrossValidate above for the rationale).
+    const [trainYMasked] = dropNullLabels(trainY);
+    const [predMasked, labelsMasked] = dropNullLabels(predicted, labels);
+    const trainPrevalence = trainYMasked.length > 0 ? trainYMasked.reduce((a, b) => a + b, 0) / trainYMasked.length : 0;
+    const calCurve = computeCalibrationCurve(predMasked, labelsMasked, 10);
 
     results.push({
       name: testAthlete.name || `Athlete ${i + 1}`,

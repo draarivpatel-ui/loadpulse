@@ -97,7 +97,9 @@ const MULTI_FIT_OPTS = { learningRate: 0.1, iterations: 3000, l2: 0.01 };
 function $(id) { return document.getElementById(id); }
 
 function fmt(v, d = 2) {
-  if (v === null || v === undefined || Number.isNaN(v)) return 'N/A';
+  // P1-2 (v29): reject non-finite values (Infinity, -Infinity, NaN) so an
+  // overflowed or zero-denominator aggregate never renders as "Infinity".
+  if (v === null || v === undefined || !Number.isFinite(v)) return 'N/A';
   return v.toFixed(d);
 }
 
@@ -605,6 +607,10 @@ function triageModelOpts() {
     trainLabels: state.pooledTrainY,
     l2: MULTI_FIT_OPTS.l2,
     riskSupported: state.riskModelSupported,
+    // P1-4 (v29): tell the triage engine whether the active data is an
+    // uploaded CSV (real user labels) or a synthetic demo preset, so risk
+    // notes never call an upload "synthetic".
+    isUpload: Boolean(state.customDataset),
   };
 }
 
@@ -672,6 +678,10 @@ function renderVerdict(triage) {
   if (acwrEl) acwrEl.dataset.zone = v.zone;
   const uncoupledEl = $('verdict-uncoupled');
   if (uncoupledEl) uncoupledEl.dataset.zone = v.uncoupledZone;
+  // P1-8 (v29): mark demo athletes near the name so judges never mistake
+  // synthetic sample data for a real uploaded log.
+  const demoBadge = $('verdict-demo-badge');
+  if (demoBadge) demoBadge.hidden = Boolean(state.customDataset);
 }
 
 /** Jump from the board to the flagged athlete's planner or risk view. */
@@ -739,7 +749,10 @@ function renderOverview() {
   }));
 
   // Summary stat cards
-  const avgACWR = athletes.reduce((s, a) => s + (a.acwr ?? 0), 0) / athletes.length;
+  // P1-2 (v29): average only finite ACWR values. Substituting 0 for a missing
+  // (null) ACWR fabricates a reading for athletes whose chronic load is zero.
+  const finiteAcwrs = athletes.map((a) => a.acwr).filter((v) => v !== null && v !== undefined && Number.isFinite(v));
+  const avgACWR = finiteAcwrs.length > 0 ? finiteAcwrs.reduce((s, v) => s + v, 0) / finiteAcwrs.length : null;
   const dangerCount = athletes.filter((a) => a.zone === 'danger').length;
   const sweetCount = athletes.filter((a) => a.zone === 'sweet').length;
   // v25 (P1-1): explicit outcome coverage - never count blank labels as
@@ -767,7 +780,7 @@ function renderOverview() {
       totalComplaints > 0 ? 'caution' : ''),
   ].join('');
 
-  renderRiskMatrix($('risk-matrix'), athletes);
+  renderRiskMatrix($('risk-matrix'), athletes, { isUpload: Boolean(state.customDataset) });
   renderComparisonTable();
   renderRealRunnersPanel();
 }
@@ -851,7 +864,28 @@ function renderComparisonTable() {
       <thead>${header}</thead>
       <tbody>${body}</tbody>
     </table>
-    <p class="table-note">T = Temporal Held-Out: fits on a pool of all athletes' post-warm-up days 7-66, then evaluates each athlete's strictly future days 67-111. L = Leave-One-Athlete-Out CV (days 7-111: train 3 athletes, test unseen 4th held out entirely). Reference Brier uses causal training-set prevalence.</p>`;
+    <p class="table-note">${comparisonMethodologyNote()}</p>`;
+}
+
+/**
+ * P1-4 (v29): build the comparison-table methodology note from the ACTUAL
+ * roster and dataset lengths, so an uploaded single-athlete log never shows
+ * stale "four athletes / days 67-111" demo text.
+ */
+function comparisonMethodologyNote() {
+  const n = state.datasets.length;
+  const ds = state.activeDataset || state.datasets[0];
+  const days = ds && Array.isArray(ds.loads) ? ds.loads.length : 0;
+  const trainEnd = Math.max(0, Math.floor(days * 0.6) - 1);
+  const testStart = Math.floor(days * 0.6);
+  const testEnd = days - 1;
+  const isUpload = Boolean(state.customDataset);
+  const sourceLabel = isUpload ? 'this uploaded log' : `the ${n}-athlete demo roster`;
+  const temporal = `T = Temporal Held-Out: fits on post-warm-up days ${WARMUP_DAYS}-${trainEnd} of ${sourceLabel}, then evaluates strictly future days ${testStart}-${testEnd}.`;
+  const loao = n >= 2
+    ? ` L = Leave-One-Athlete-Out CV (post-warm-up days ${WARMUP_DAYS}-${testEnd}: train on ${n - 1} athlete${n - 1 === 1 ? '' : 's'}, test the unseen held-out athlete).`
+    : ' L = Leave-One-Athlete-Out CV is unavailable with a single athlete (zero training athletes).';
+  return `${temporal}${loao} Reference Brier uses causal training-set prevalence.`;
 }
 
 /* ============================================================
@@ -966,7 +1000,7 @@ function renderEmpiricalEvidencePanel() {
   const fmtCI = (lo, hi) => `[${(lo * 100).toFixed(2)}%, ${(hi * 100).toFixed(2)}%]`;
 
   el.innerHTML = `
-    <p class="table-note" style="margin-bottom:16px">Precomputed from 74 real competitive runners (${s.totalRows.toLocaleString('en-US')} event-days, 575 injuries, CC0). Zero runtime network calls. Every number below is computed live from <code>js/data/real-runners-summary.js</code>.</p>
+    <p class="table-note" style="margin-bottom:16px">Precomputed from 74 real competitive runners (${s.totalRows.toLocaleString('en-US')} event-days, 575 injuries, CC0). No external analytics requests; offline after install. Every number below is computed live from <code>js/data/real-runners-summary.js</code>.</p>
 
     <h3 class="stat-section-header">Empirical Injury Rate by ACWR Band (95% CIs)</h3>
     <div id="empirical-injury-chart" class="chart-container"></div>
@@ -1107,14 +1141,18 @@ function renderACWRPanel() {
   const curEwma = ewma[lastIdx];
   const curCoupled = coupled[lastIdx];
   const curUncoupled = uncoupled[lastIdx];
-  const maxEwma = Math.max(...ewma.filter((v) => v !== null));
-  const daysInDanger = ewma.filter((v) => v !== null && v > 1.5).length;
+  // P1-2 (v29): guard empty extrema. With 35 zero loads every EWMA ACWR is
+  // null (zero chronic denominator), so Math.max(...[]) would return
+  // -Infinity and render as "Peak EWMA ACWR -Infinity".
+  const ewmaFinite = ewma.filter((v) => v !== null && Number.isFinite(v));
+  const maxEwma = ewmaFinite.length > 0 ? Math.max(...ewmaFinite) : null;
+  const daysInDanger = ewmaFinite.filter((v) => v > 1.5).length;
 
   $('acwr-stats').innerHTML = [
     statCard('Current EWMA ACWR', fmt(curEwma), zoneBadge(acwrZone(curEwma)), acwrZone(curEwma)),
     statCard('Current Coupled', fmt(curCoupled), zoneBadge(acwrZone(curCoupled)), acwrZone(curCoupled)),
     statCard('Current Uncoupled', fmt(curUncoupled), zoneBadge(acwrZone(curUncoupled)), acwrZone(curUncoupled)),
-    statCard('Peak EWMA ACWR', fmt(maxEwma), 'season maximum', maxEwma > 1.5 ? 'danger' : maxEwma > 1.3 ? 'caution' : 'sweet'),
+    statCard('Peak EWMA ACWR', fmt(maxEwma), maxEwma === null ? 'no finite ACWR: chronic load is zero on every day' : 'season maximum', maxEwma !== null && maxEwma > 1.5 ? 'danger' : maxEwma !== null && maxEwma > 1.3 ? 'caution' : 'sweet'),
     statCard('Days in Danger', String(daysInDanger), 'EWMA ACWR > 1.5', daysInDanger > 0 ? 'danger' : 'sweet'),
     statCard('Coupling Bias (now)', fmt(curCoupled !== null && curUncoupled !== null ? curCoupled - curUncoupled : null, 3), 'coupled minus uncoupled'),
   ].join('');
@@ -1342,14 +1380,17 @@ function renderRiskPanel() {
         </thead>
         <tbody>${rows}</tbody>
       </table>
-      <p class="table-note">Single seed. Temporal Held-Out fits on a pool of all athletes' post-warm-up days 7-66 and evaluates each athlete's strictly future days 67-111. LOAO-CV holds out one athlete entirely (train on 3, test on the unseen 4th, days 7-111). Means are averaged across all ${temporal[0].perAthlete.length} athletes. Deterministic: same inputs always produce these exact numbers.</p>`;
+      <p class="table-note">Single seed. ${comparisonMethodologyNote()} Means are averaged across all ${temporal[0].perAthlete.length} athletes. Deterministic: same inputs always produce these exact numbers.</p>`;
   }
   renderMultiseedAblation();
   renderEmpiricalEvidencePanel();
 
   // Risk by zone
+  // P2-2 (v29): exclude the first WARMUP_DAYS forced warm-up zeros from the
+  // zone histogram. Those days are artificial generator warm-up, not observed
+  // training, so including them dilutes the zone rates.
   const zoneData = { low: { count: 0, injuries: 0 }, sweet: { count: 0, injuries: 0 }, caution: { count: 0, injuries: 0 }, danger: { count: 0, injuries: 0 } };
-  for (let i = 0; i < ewma.length; i++) {
+  for (let i = WARMUP_DAYS; i < ewma.length; i++) {
     const v = ewma[i];
     if (v === null) continue;
     // v24: mask days with missing outcome labels out of the zone rates.
@@ -1815,7 +1856,7 @@ function updateOptimizerProjection() {
               <th>Day</th>
               <th>Highest Load Within Limits</th>
               <th>${modelLabel}</th>
-              <th>Upper 95% CI</th>
+              <th>Upper 95% CI (approximate model-based bound, conditional on the model)</th>
               <th>Projected ACWR</th>
             </tr>
           </thead>
@@ -2130,8 +2171,10 @@ function renderDataPanel() {
   if (!ds) return;
 
   const preview = $('data-preview');
+  // P2-3 (v29): render missing outcome labels as "missing", never the literal
+  // string "null" from JavaScript string interpolation.
   const rows = ds.dates.slice(0, 20).map((date, i) =>
-    `<tr><td>${escapeHtml(date)}</td><td>${ds.loads[i]}</td><td>${ds.injuries[i]}</td></tr>`
+    `<tr><td>${escapeHtml(date)}</td><td>${ds.loads[i]}</td><td>${ds.injuries[i] === null || ds.injuries[i] === undefined ? '<span class="missing-label">missing</span>' : ds.injuries[i]}</td></tr>`
   ).join('');
   preview.innerHTML = `
     <table>
@@ -2369,12 +2412,18 @@ function applySharedPlan() {
     state.plan.loads = shared.p.l.slice();
     state.plan.coachEdited = true;
     state.plan.suggestion = null;
-    // P0-3: also restore the Composer's plan so both planning surfaces show
-    // the same shared week after the link is opened.
-    if (state.composer && state.composer.dataset === ds) {
-      state.composer.loads = shared.p.l.slice();
-      state.composer.preset = null;
-      state.composer.optimized = null;
+    // P0-3 (v29): restore the Composer's plan so both planning surfaces show
+    // the same shared week after the link is opened. On a fresh page the
+    // composer has not rendered yet, so queue the loads via setPendingLoads
+    // for the composer to pick up on its first render.
+    if (state.composer) {
+      if (state.composer.dataset === ds) {
+        state.composer.loads = shared.p.l.slice();
+        state.composer.preset = null;
+        state.composer.optimized = null;
+      } else {
+        state.composer.setPendingLoads(shared.p.l);
+      }
     }
   }
   if (shared.c) {
@@ -2747,6 +2796,26 @@ function init() {
   // Coach actions: share link + print sideline sheet (v17+)
   $('share-link-btn').addEventListener('click', handleCopyShareLink);
   $('print-sheet-btn').addEventListener('click', handlePrintSheet);
+
+  // P1-8 (v29): overview quick links so phone users at 390x844 do not hunt
+  // through 8 tabs for Upload CSV, Switch Athlete, or Compose Next 7 Days.
+  document.querySelectorAll('.quick-link').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const action = btn.getAttribute('data-quick');
+      if (action === 'upload') {
+        switchTab('data');
+        $('upload-btn')?.focus({ preventScroll: true });
+      } else if (action === 'athlete') {
+        const sel = $('acwr-athlete');
+        if (sel) {
+          switchTab('acwr');
+          sel.focus({ preventScroll: true });
+        }
+      } else if (action === 'compose') {
+        openComposer();
+      }
+    });
+  });
 
   // CSV upload
   $('upload-btn').addEventListener('click', () => $('csv-file').click());
