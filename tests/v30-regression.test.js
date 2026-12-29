@@ -523,3 +523,71 @@ describe('v30: no personal info in new source files', () => {
     });
   }
 });
+
+/* ============================================================
+   P1 fix: .coach-summary-actions must not cause horizontal overflow
+   at narrow viewports (390px, 320px). Root cause was flex-shrink: 0
+   preventing the actions container from shrinking below content width.
+   ============================================================ */
+
+describe('v30 P1 fix: coach-summary-actions overflow guard', () => {
+  // Extract the .coach-summary-actions rule block from the CSS.
+  const actionsMatch = CSS.match(/\.coach-summary-actions\s*\{([^}]*)\}/);
+  const actionsBlock = actionsMatch ? actionsMatch[1] : '';
+
+  const actionsBtnMatch = CSS.match(/\.coach-summary-actions\s+\.btn\s*\{([^}]*)\}/);
+  const actionsBtnBlock = actionsBtnMatch ? actionsBtnMatch[1] : '';
+
+  test('.coach-summary-actions rule exists', () => {
+    assert.ok(actionsMatch, '.coach-summary-actions rule must exist in CSS');
+  });
+
+  test('.coach-summary-actions does NOT have flex-shrink: 0', () => {
+    assert.ok(
+      !/flex-shrink\s*:\s*0\b/.test(actionsBlock),
+      '.coach-summary-actions must not have flex-shrink: 0 (causes horizontal overflow at 390px)'
+    );
+  });
+
+  test('.coach-summary-actions has min-width: 0', () => {
+    assert.ok(
+      /min-width\s*:\s*0\b/.test(actionsBlock),
+      '.coach-summary-actions must have min-width: 0 to allow shrinking below content width'
+    );
+  });
+
+  test('.coach-summary-actions has max-width: 100%', () => {
+    assert.ok(
+      /max-width\s*:\s*100%/.test(actionsBlock),
+      '.coach-summary-actions must have max-width: 100% to cap at container width'
+    );
+  });
+
+  test('.coach-summary-actions has flex-wrap: wrap', () => {
+    assert.ok(
+      /flex-wrap\s*:\s*wrap/.test(actionsBlock),
+      '.coach-summary-actions must have flex-wrap: wrap so buttons wrap on narrow screens'
+    );
+  });
+
+  test('.coach-summary-actions .btn has max-width: 100%', () => {
+    assert.ok(
+      /max-width\s*:\s*100%/.test(actionsBtnBlock),
+      '.coach-summary-actions .btn must have max-width: 100% so buttons never exceed container'
+    );
+  });
+
+  test('.coach-summary-actions .btn keeps min-height: 44px touch target', () => {
+    assert.ok(
+      /min-height\s*:\s*44px/.test(actionsBtnBlock),
+      '.coach-summary-actions .btn must keep min-height: 44px for touch accessibility'
+    );
+  });
+
+  test('.coach-summary-actions .btn allows text wrapping', () => {
+    assert.ok(
+      /white-space\s*:\s*normal/.test(actionsBtnBlock),
+      '.coach-summary-actions .btn must have white-space: normal so long labels wrap'
+    );
+  });
+});
