@@ -28,7 +28,7 @@ import { PlanSession } from './engine/plan-session.js';
 import { computeHeadToHead } from './engine/compare.js';
 import { computeTriage, formatVerdict, formatCeiling, ZONE_LABELS } from './engine/triage.js';
 import { buildCoachSummary } from './engine/coach-summary.js';
-import { buildEvidencePack } from './engine/evidence-pack.js';
+import { buildEvidencePack, weeklyAlertCounts } from './engine/evidence-pack.js';
 import {
   computeRosterTriage, buildRosterTriageCsv, formatViolationLabel, violationClass,
 } from './engine/roster-triage.js';
@@ -51,7 +51,7 @@ import { renderRTPChart } from './charts/rtp-chart.js';
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
 import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
-import { buildShareHash, parseShareHash, SHARE_VERSION, PLAN_DAYS as SHARE_PLAN_DAYS } from './ui/share-link.js';
+import { buildShareHash, parseShareHash, SHARE_VERSION } from './ui/share-link.js';
 import { buildPrintSheetModel } from './ui/print-sheet.js';
 import { ComposerPanel, composerDisclosure } from './ui/composer-panel.js';
 import { REAL_RUNNERS_SUMMARY } from './data/real-runners-summary.js';
@@ -736,6 +736,8 @@ function renderCoachSummary(triage) {
 
   el.hidden = false;
   el.dataset.kind = summary.decisionKind;
+  $('coach-summary-optimize').textContent = state.plan.hasEdits(lead.id)
+    ? 'Resume Edited Taper' : summary.jumps.optimize.label;
 
   const statusEl = $('coach-summary-status');
   const decisionEl = $('coach-summary-decision');
@@ -948,7 +950,31 @@ function renderRealRunnersPanel() {
   const fmtAUC = (auc, lo, hi) => `${auc.toFixed(3)} (95% CI: ${lo.toFixed(3)} to ${hi.toFixed(3)})`;
   const fmtPct = (r) => `${(r * 100).toFixed(2)}%`;
 
+  const alerts = weeklyAlertCounts(s);
+  const number = (n) => n.toLocaleString('en-US');
+  const bar = (label, share, count, total) => `
+    <div class="alert-rate">
+      <span>${label}</span>
+      <strong>${number(count)} of ${number(total)} (${(100 * share).toFixed(1)}%)</strong>
+      <span class="alert-track" aria-hidden="true"><span style="width:${100 * share}%"></span></span>
+    </div>`;
+
   el.innerHTML = `
+    <section class="alert-study" aria-label="Weekly distance alerts">
+      <p><strong>Flagging only weekly distance ratios above 1.30 would miss ${alerts[0].missedEvents} of ${m.events} injury events.</strong>
+        Use workload changes to start a conversation. A quiet day on the dashboard cannot rule out injury.</p>
+      <div class="alert-comparison">
+        ${alerts.map((a) => `
+          <div>
+            <strong>Weekly ratio above ${a.above.toFixed(2)}</strong>
+            ${bar('Event-days flagged', a.flagRate, a.flaggedDays, m.eventDays)}
+            ${bar('Injuries flagged', a.eventCoverage, a.flaggedEvents, m.events)}
+            <p>${number(a.flaggedWithoutEvent)} flagged days had no recorded injury. ${a.missedEvents} injuries went unflagged.</p>
+          </div>`).join('')}
+      </div>
+      <p>These ${m.runners} runners had enough history to compare last week's distance with the average of the two previous weeks.
+        Training windows overlap within runners. This comparison does not test the planner's daily EWMA limit or show that reducing load prevents injuries.</p>
+    </section>
     <div class="stat-grid" style="margin-bottom:16px">
       ${statCard('Runners', String(s.totalAthletes), 'competitive runners', 'sweet')}
       ${statCard('Event-Days', s.totalRows.toLocaleString('en-US'), 'event-day observations', '')}
@@ -1516,7 +1542,7 @@ function renderOptimizerPanel() {
 
   renderOptimizerPlan();
   updateOptimizerProjection();
-  state.composer.render(ds);
+  state.composer.render(ds, state.plan.loads);
   renderTaperSimulator();
   renderRTPPlanner();
 }
@@ -1792,6 +1818,7 @@ function renderOptimizerPlan() {
     input.addEventListener('input', (e) => {
       const day = parseInt(e.target.getAttribute('data-day'), 10);
       state.plan.edit(day, parseFloat(e.target.value));
+      state.composer.render(ds, state.plan.loads);
       updateOptimizerProjection();
     });
     // v24: on commit (blur/Enter), synchronize the visible value with the
@@ -1924,6 +1951,7 @@ function autoSuggestTaper() {
   const { loads } = analysis;
 
   const result = state.plan.optimize(ds.id, loads, riskLimits());
+  state.composer.render(ds, state.plan.loads);
   renderOptimizerPlan();
   updateOptimizerProjection();
   // On narrow screens the suggest button sits well below the recovery advice.
@@ -1949,6 +1977,7 @@ function resetOptimizer() {
   const ds = state.activeDataset;
   if (!ds) return;
   state.plan.reset(ds.id, ds.loads);
+  state.composer.render(ds, state.plan.loads);
   renderOptimizerPlan();
   updateOptimizerProjection();
 }
@@ -2412,28 +2441,7 @@ function currentSharePayload() {
   // v25 (P1-2): a temporary CSV upload can never be shared - the recipient's
   // browser cannot resolve the uploaded athlete.
   if (!ds || ds.id === 'custom-upload') return null;
-  const payload = { v: SHARE_VERSION, a: ds.id, p: null, c: null };
-  // P0-3: prefer the Composer's active adjusted 7-day plan when it exists for
-  // this dataset, so Auto-Optimize [206,278,368,...] is what the link encodes,
-  // never a stale What-If baseline like [878,...]. Fall back to the What-If
-  // PlanSession when the composer has not been rendered for this dataset.
-  const composerLoads = state.composer
-    && state.composer.dataset === ds
-    && Array.isArray(state.composer.loads)
-    && state.composer.loads.length === SHARE_PLAN_DAYS
-    ? state.composer.loads
-    : null;
-  if (composerLoads) {
-    payload.p = {
-      l: composerLoads.map((x) => Math.round(x * 10) / 10),
-      t: 0,
-    };
-  } else if (state.plan.athleteId === ds.id && state.plan.loads.length === SHARE_PLAN_DAYS) {
-    payload.p = {
-      l: state.plan.loads.map((x) => Math.round(x * 10) / 10),
-      t: state.plan.suggestion ? 1 : 0,
-    };
-  }
+  const payload = { v: SHARE_VERSION, a: ds.id, p: state.plan.snapshot(ds.id), c: null };
   if (state.compareAthleteA && state.compareAthleteB) {
     payload.c = [state.compareAthleteA, state.compareAthleteB];
   }
@@ -2455,25 +2463,7 @@ function applySharedPlan() {
   const ds = state.datasets.find((d) => d.id === shared.a);
   if (!ds) return;
   setActiveDataset(ds.id);
-  if (shared.p) {
-    state.plan.athleteId = ds.id;
-    state.plan.loads = shared.p.l.slice();
-    state.plan.coachEdited = true;
-    state.plan.suggestion = null;
-    // P0-3 (v29): restore the Composer's plan so both planning surfaces show
-    // the same shared week after the link is opened. On a fresh page the
-    // composer has not rendered yet, so queue the loads via setPendingLoads
-    // for the composer to pick up on its first render.
-    if (state.composer) {
-      if (state.composer.dataset === ds) {
-        state.composer.loads = shared.p.l.slice();
-        state.composer.preset = null;
-        state.composer.optimized = null;
-      } else {
-        state.composer.setPendingLoads(shared.p.l);
-      }
-    }
-  }
+  if (shared.p) state.plan.replaceWeek(ds.id, shared.p.l);
   if (shared.c) {
     state.compareAthleteA = shared.c[0];
     state.compareAthleteB = shared.c[1];
@@ -2862,7 +2852,12 @@ function init() {
   $('opt-reset').addEventListener('click', resetOptimizer);
 
   // v28: Next-7-Day Load Composer
-  state.composer = new ComposerPanel();
+  state.composer = new ComposerPanel((dataset, loads) => {
+    if (dataset !== state.activeDataset) return;
+    state.plan.replaceWeek(dataset.id, loads);
+    renderOptimizerPlan();
+    updateOptimizerProjection();
+  });
   $('composer-disclosure').textContent = composerDisclosure();
   $('compose-btn').addEventListener('click', openComposer);
 

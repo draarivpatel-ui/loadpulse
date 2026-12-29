@@ -388,20 +388,20 @@ describe('v30: buildCoachSummary', () => {
    ============================================================ */
 
 describe('v30: version parity', () => {
-  test('version.js exports v30 constants', () => {
-    assert.equal(VERSION, '30.0.0');
-    assert.equal(VERSION_LABEL, 'v30');
-    assert.equal(CACHE_NAME, 'loadpulse-v30');
+  test('version.js exports v31 constants', () => {
+    assert.equal(VERSION, '31.0.0');
+    assert.equal(VERSION_LABEL, 'v31');
+    assert.equal(CACHE_NAME, 'loadpulse-v31');
   });
 
-  test('sw.js uses loadpulse-v30 cache', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v30'"));
+  test('sw.js uses loadpulse-v31 cache', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v31'"));
     assert.ok(!SW_JS.includes('loadpulse-v29'));
   });
 
-  test('package.json version is 30.0.0', () => {
+  test('package.json version is 31.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '30.0.0');
+    assert.equal(pkg.version, '31.0.0');
   });
 
   test('sw.js precaches the new v30 modules', () => {

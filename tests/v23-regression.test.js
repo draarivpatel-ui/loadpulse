@@ -15,12 +15,12 @@ const PACKAGE_JSON = readFileSync(join(ROOT, 'package.json'), 'utf8');
 const ROSTER_TRIAGE_JS = readFileSync(join(ROOT, 'js/engine/roster-triage.js'), 'utf8');
 
 // ============================================================
-// (a) SW version bump to loadpulse-v30
+// (a) SW version bump to loadpulse-v31
 // ============================================================
 
-describe('v23 regression: SW cache version loadpulse-v30', () => {
-  test('sw.js CACHE_NAME is loadpulse-v30', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v30'"), 'sw.js must use loadpulse-v30');
+describe('v23 regression: SW cache version loadpulse-v31', () => {
+  test('sw.js CACHE_NAME is loadpulse-v31', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v31'"), 'sw.js must use loadpulse-v31');
     assert.ok(!SW_JS.includes("'loadpulse-v22'"), 'sw.js must not reference loadpulse-v22');
     assert.ok(!SW_JS.includes("'loadpulse-v21'"), 'sw.js must not reference loadpulse-v21');
   });
@@ -46,14 +46,14 @@ describe('v23 regression: SW cache version loadpulse-v30', () => {
   });
 
   test('version.js exports v26 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '30.0.0'"), 'version.js must export 30.0.0');
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v30'"), 'version.js must export v30');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v30'"), 'version.js must export loadpulse-v30');
+    assert.ok(VERSION_JS.includes("VERSION = '31.0.0'"), 'version.js must export 31.0.0');
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v31'"), 'version.js must export v31');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v31'"), 'version.js must export loadpulse-v31');
   });
 
-  test('package.json version is 30.0.0', () => {
+  test('package.json version is 31.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '30.0.0');
+    assert.equal(pkg.version, '31.0.0');
   });
 });
 
@@ -359,9 +359,12 @@ describe('v23 regression: zero diff in LICENSE', () => {
     }
   });
 
-  test('git status shows only v29-allowed modifications (no LICENSE changes)', () => {
+  test('git status shows only v31-allowed modifications (no LICENSE changes)', () => {
     const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
     const allowedModified = new Set([
+      // v31 shares one committed week and reports weekly alert counts.
+      'js/engine/plan-session.js',
+      'js/engine/evidence-pack.js',
       'js/engine/optimizer.js',
       'js/engine/triage.js',
       'js/engine/roster-triage.js',
@@ -395,7 +398,7 @@ describe('v23 regression: zero diff in LICENSE', () => {
         assert.ok(file.endsWith('.js'), `Only new .js modules may be added, got: ${line}`);
         continue;
       }
-      assert.ok(allowedModified.has(file), `Unexpected modification outside the v29 allow-list, got: ${line}`);
+      assert.ok(allowedModified.has(file), `Unexpected modification outside the v31 allow-list, got: ${line}`);
     }
   });
 });

@@ -1,10 +1,9 @@
 /**
  * Next-7-Day Load Composer panel (v28)
  *
- * Owns the composer's own plan, separate from the What-If plan that share
- * links and the print sheet read. Presets are compared with the Current Plan;
- * Auto-Optimize is compared with whatever plan was on screen when it was
- * pressed, so the chart always shows before and after.
+ * Numeric inputs and sliders edit the same week. Presets are compared
+ * with the Current Plan. Auto-Optimize compares with the plan on screen
+ * before the edit. Animation frames never commit intermediate values.
  */
 
 import {
@@ -19,14 +18,15 @@ const ARROW = ' \u2192 ';
 
 const $ = (id) => document.getElementById(id);
 const au = (v) => Math.floor(v + 1e-9).toLocaleString('en-US');
+const loadText = (v) => v.toLocaleString('en-US', { maximumFractionDigits: 1 });
 const ratio = (v) => (v === null ? 'N/A' : v.toFixed(2));
 const change = (a, b) => (a === b ? b : `${a}${ARROW}${b}`);
 
 export class ComposerPanel {
-  constructor() {
+  constructor(onEdit) {
+    this.onEdit = onEdit;
     this.dataset = null;
     this.frame = 0;
-    this.pendingLoads = null;
     this.sliders = [...document.querySelectorAll('.composer-slider')];
     this.presetButtons = [...document.querySelectorAll('.composer-preset')];
 
@@ -36,6 +36,7 @@ export class ComposerPanel {
         this.loads = this.loads.map((l, j) => (j === i ? Number(slider.value) : l));
         this.preset = null;
         this.optimized = null;
+        this.onEdit(this.dataset, this.loads);
         this.paint(this.loads);
       });
       // Announce once per committed change, not on every pixel of a drag.
@@ -51,35 +52,30 @@ export class ComposerPanel {
     }, { passive: true });
   }
 
-  /** Draw for a dataset. A different dataset object starts a fresh plan. */
-  render(dataset) {
+  /** Refresh from the committed week without echoing an edit back to the planner. */
+  render(dataset, loads) {
     this.stopAnimation();
-    if (this.dataset !== dataset) {
+    const changedAthlete = this.dataset !== dataset;
+    if (changedAthlete) {
       this.dataset = dataset;
       this.limits = planLimits(dataset.loads);
       this.weekdays = planWeekdays(dataset.dates?.at(-1));
-      // P0-3 (v29): when a shared #plan= hash was applied before the composer
-      // first rendered, use the shared loads instead of the default preset.
-      this.loads = Array.isArray(this.pendingLoads) && this.pendingLoads.length === 7
-        ? this.pendingLoads.slice()
-        : buildPreset('current', dataset.loads, this.limits);
-      this.pendingLoads = null;
-      this.preset = null;
-      this.optimized = null;
-      this.setBaseline(buildPreset('current', dataset.loads, this.limits), COMPOSER_PRESETS.current.label);
-      this.max = composerMax(dataset.loads, this.limits);
+      this.baseMax = composerMax(dataset.loads, this.limits);
       this.sliders.forEach((slider, i) => {
-        slider.max = this.max;
+        slider.step = '0.1';
         $(`composer-label-${i}`).textContent = this.dayName(i);
       });
     }
+    if (changedAthlete || loads.some((load, i) => load !== this.loads[i])) {
+      this.loads = loads.slice();
+      this.preset = null;
+      this.optimized = null;
+      this.setBaseline(buildPreset('current', dataset.loads, this.limits), COMPOSER_PRESETS.current.label);
+    }
+    this.max = Math.max(this.baseMax, ...loads);
+    this.sliders.forEach((slider) => { slider.max = this.max; });
     this.paint(this.loads);
     this.announce();
-  }
-
-  /** Queue loads to use on the next render (for shared #plan= restoration). */
-  setPendingLoads(loads) {
-    this.pendingLoads = Array.isArray(loads) ? loads.slice() : null;
   }
 
   dayName(i) {
@@ -119,6 +115,7 @@ export class ComposerPanel {
     this.stopAnimation();
     const from = this.shown;
     this.loads = next;
+    this.onEdit(this.dataset, next);
     this.announce();
     const still = document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (still || from.every((l, i) => l === next[i])) {
@@ -147,8 +144,8 @@ export class ComposerPanel {
       const cap = d.reachable ? `${au(d.ceiling)} AU` : 'full rest';
       slider.value = d.load;
       slider.setAttribute('aria-valuetext',
-        `${au(d.load)} AU, ceiling ${cap}, projected ACWR ${ratio(d.acwr)}${d.over ? ', over the safe ceiling' : ''}`);
-      $(`composer-load-${i}`).textContent = au(d.load);
+        `${loadText(d.load)} AU, ceiling ${cap}, projected ACWR ${ratio(d.acwr)}${d.over ? ', over the safe ceiling' : ''}`);
+      $(`composer-load-${i}`).textContent = loadText(d.load);
       $(`composer-cap-${i}`).textContent = d.reachable ? `max ${au(d.ceiling)}` : 'rest';
       cell.classList.toggle('over', d.over);
       cell.style.setProperty('--cap', Math.min(1, d.ceiling / this.max));

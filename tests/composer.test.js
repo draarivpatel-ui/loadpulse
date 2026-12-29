@@ -519,9 +519,10 @@ describe('composer: markup and wiring', () => {
     assert.ok(PANEL.includes("matchMedia('(prefers-reduced-motion: reduce)')"));
   });
 
-  test('the composer keeps its own plan and leaves the What-If plan alone', () => {
-    assert.ok(!PANEL.includes('PlanSession'));
-    assert.ok(MAIN.includes('state.composer.render(ds);'));
+  test('the composer renders the committed week and reports edits through the planner callback', () => {
+    assert.ok(PANEL.includes('this.onEdit(this.dataset, next)'));
+    assert.ok(MAIN.includes('state.plan.replaceWeek(dataset.id, loads)'));
+    assert.ok(MAIN.includes('state.composer.render(ds, state.plan.loads);'));
     assert.ok(PANEL.includes('this.dataset !== dataset'), 'a second upload must not inherit the first plan');
   });
 

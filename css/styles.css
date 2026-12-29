@@ -1169,6 +1169,27 @@ strong, b { font-weight: 700; }
   margin-top: 0;
 }
 
+#real-runners-panel { scroll-margin-top: 116px; }
+.alert-study { margin-bottom: 20px; font-size: 0.9375rem; line-height: 1.45; }
+.alert-study p { margin: 0; }
+.alert-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  margin: 14px 0;
+}
+.alert-comparison > div {
+  background: var(--bg-elevated);
+  border-top: 2px solid var(--text);
+  padding: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.alert-rate { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; margin: 10px 0; }
+.alert-rate, .alert-comparison p { font-size: 0.875rem; }
+.alert-track { flex-basis: 100%; height: 8px; background: var(--bg-subtle); }
+.alert-track > span { display: block; height: 100%; background: var(--low); }
+.alert-rate + .alert-rate .alert-track > span { background: var(--caution); }
+
 /* ---------- Comparison table ---------- */
 .comparison-table-container {
   overflow-x: auto;

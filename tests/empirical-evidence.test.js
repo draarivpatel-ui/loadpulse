@@ -323,7 +323,7 @@ describe('zero diff: LICENSE unchanged', () => {
     }
   });
 
-  test('git status shows only v29-allowed modifications (LICENSE unmodified)', () => {
+  test('git status shows only v31-allowed modifications (LICENSE unmodified)', () => {
     const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
     // v24 intentionally modifies these engine files for the Astra judge fixes;
     // v25 (P1-4) additionally rebuilds the benchmark summary and its builder
@@ -333,6 +333,9 @@ describe('zero diff: LICENSE unchanged', () => {
     // v29 (P0/P1/P2 Astra audit fixes) additionally modifies ablation.js,
     // csv.js, ewma.js, the multiseed summary and its runner script.
     const allowedModified = new Set([
+      // v31 shares one committed week and reports weekly alert counts.
+      'js/engine/plan-session.js',
+      'js/engine/evidence-pack.js',
       'js/engine/optimizer.js',
       'js/engine/triage.js',
       'js/engine/roster-triage.js',
@@ -365,7 +368,7 @@ describe('zero diff: LICENSE unchanged', () => {
       }
       assert.ok(
         allowedModified.has(file),
-        `Unexpected modification outside the v29 allow-list, got: ${line}`
+        `Unexpected modification outside the v31 allow-list, got: ${line}`
       );
     }
   });

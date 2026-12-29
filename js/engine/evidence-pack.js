@@ -129,6 +129,35 @@ export function sha256(input) {
    ============================================================ */
 
 /**
+ * Replay two strict weekly distance cutoffs on the matched sample. The
+ * published bands include the upper endpoint. They cannot resolve other
+ * thresholds, daily EWMA values or individual runner outcomes.
+ */
+export function weeklyAlertCounts(summary = REAL_RUNNERS_SUMMARY) {
+  const { acwrBands: bands, matchedComparison: matched } = summary;
+  const labels = ['<0.8', '0.8-1.3', '1.3-1.5', '>1.5'];
+  if (bands.length !== labels.length || labels.some((label, i) => bands[i]?.label !== label)
+    || bands.some(({ count, injuries }) => !Number.isSafeInteger(count) || count < 0
+      || !Number.isSafeInteger(injuries) || injuries < 0 || injuries > count)
+    || bands.reduce((n, b) => n + b.count, 0) !== matched.eventDays
+    || bands.reduce((n, b) => n + b.injuries, 0) !== matched.events) {
+    throw new Error('Weekly bands do not match the eligible event-days');
+  }
+  return [1.3, 1.5].map((above, i) => {
+    const flagged = bands.slice(i + 2);
+    const flaggedDays = flagged.reduce((n, b) => n + b.count, 0);
+    const flaggedEvents = flagged.reduce((n, b) => n + b.injuries, 0);
+    return {
+      above, flaggedDays, flaggedEvents,
+      flaggedWithoutEvent: flaggedDays - flaggedEvents,
+      missedEvents: matched.events - flaggedEvents,
+      flagRate: matched.eventDays ? flaggedDays / matched.eventDays : null,
+      eventCoverage: matched.events ? flaggedEvents / matched.events : null,
+    };
+  });
+}
+
+/**
  * Build the reproducible evidence pack payload (without checksums).
  *
  * @param {object} opts
@@ -166,6 +195,10 @@ export function buildEvidencePayload(opts = {}) {
         pairedDifference: matched.pairedDifference,
         pairedCi95: [matched.pairedCi95Low, matched.pairedCi95High],
         interpretation: 'Paired 95% athlete-bootstrap interval crosses zero: both scores discriminate weakly and which ranks higher is uncertain.',
+      },
+      weeklyDistanceAlerts: {
+        definition: 'Last week km divided by mean km in the two prior weeks, strictly above each cutoff on matched event-days. Descriptive only. The planner uses daily EWMA.',
+        counts: weeklyAlertCounts(),
       },
       acwrBands: bands.map((b) => ({
         label: b.label,

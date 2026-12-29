@@ -10,6 +10,7 @@
  * Pure deterministic JS. Zero external dependencies.
  */
 
+import { buildPreset } from '../load-composer.js';
 import { suggestTaper } from './optimizer.js';
 
 export const PLAN_DAYS = 7;
@@ -34,7 +35,28 @@ export class PlanSession {
 
   /** Seed the repeat-last-week baseline if this athlete has no plan yet. */
   ensure(athleteId, history) {
-    if (this.athleteId !== athleteId || this.loads.length !== PLAN_DAYS) this.reset(athleteId, history);
+    if (this.athleteId === athleteId && this.loads.length === PLAN_DAYS) return;
+    this.clear();
+    this.athleteId = athleteId;
+    this.loads = buildPreset('current', history);
+  }
+
+  /** Commit a complete week from the composer or a validated share link. */
+  replaceWeek(athleteId, loads) {
+    if (!Array.isArray(loads) || loads.length !== PLAN_DAYS
+      || !Array.from(loads).every((n) => Number.isFinite(n) && n >= 0)) {
+      throw new RangeError('Expected seven non-negative daily loads');
+    }
+    this.athleteId = athleteId;
+    this.loads = loads.slice();
+    this.coachEdited = true;
+    this.suggestion = null;
+  }
+
+  /** Share the committed loads, never a chart animation or another athlete's week. */
+  snapshot(athleteId) {
+    if (this.athleteId !== athleteId || this.loads.length !== PLAN_DAYS) return null;
+    return { l: this.loads.slice(), t: this.suggestion ? 1 : 0 };
   }
 
   /** Replace the plan with the recent daily average. */
@@ -47,7 +69,7 @@ export class PlanSession {
     this.suggestion = null;
   }
 
-  /** Record a manual change to one day. The only thing that sets coachEdited. */
+  /** Record a manual change to one day. */
   edit(day, load) {
     this.loads[day] = Number.isFinite(load) && load > 0 ? load : 0;
     this.coachEdited = true;
