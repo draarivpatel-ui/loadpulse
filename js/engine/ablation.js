@@ -102,6 +102,12 @@ function predictVariant(model, testX) {
 /**
  * Compute the full deterministic 4-variant ablation study across all datasets.
  *
+ * P0-2: undefined single-class AUCs (null from rocAUC) are filtered out with a
+ * SHARED eligibility mask across variants (an athlete-fold is AUC-eligible only
+ * when ALL 4 variants produce a finite AUC for it), never added as 0. Brier
+ * folds keep their own independent finite check. Returns null for an empty
+ * mean and reports eligible denominators (nEligible / nTotal).
+ *
  * @param {object[]} datasets - array of {name, loads, injuries}
  * @returns {{temporal: object[], loao: object[]}} per-variant results
  */
@@ -117,8 +123,9 @@ export function computeAblationStudy(datasets) {
     };
   });
 
-  const temporal = [];
-  const loao = [];
+  // Pass 1: compute per-athlete results for ALL variants without means.
+  const temporalRaw = [];
+  const loaoRaw = [];
 
   for (const variant of ABLATION_VARIANTS) {
     const vid = variant.id;
@@ -149,14 +156,7 @@ export function computeAblationStudy(datasets) {
         nSamples: testY.length,
       });
     }
-    temporal.push({
-      variant: vid,
-      label: variant.label,
-      features: variant.features,
-      perAthlete: temporalPerAthlete,
-      meanAuc: temporalPerAthlete.reduce((s, r) => s + r.auc, 0) / temporalPerAthlete.length,
-      meanBrier: temporalPerAthlete.reduce((s, r) => s + r.brier, 0) / temporalPerAthlete.length,
-    });
+    temporalRaw.push({ variant: vid, label: variant.label, features: variant.features, perAthlete: temporalPerAthlete });
 
     // ---- LOAO-CV: train 3 athletes days 7-111, test unseen 4th days 7-111 ----
     const loaoPerAthlete = [];
@@ -189,15 +189,44 @@ export function computeAblationStudy(datasets) {
         nSamples: testY.length,
       });
     }
-    loao.push({
-      variant: vid,
-      label: variant.label,
-      features: variant.features,
-      perAthlete: loaoPerAthlete,
-      meanAuc: loaoPerAthlete.reduce((s, r) => s + r.auc, 0) / loaoPerAthlete.length,
-      meanBrier: loaoPerAthlete.reduce((s, r) => s + r.brier, 0) / loaoPerAthlete.length,
-    });
+    loaoRaw.push({ variant: vid, label: variant.label, features: variant.features, perAthlete: loaoPerAthlete });
   }
 
-  return { temporal, loao };
+  // Pass 2: build the shared AUC eligibility mask and compute means.
+  // P0-2: an athlete-fold is AUC-eligible only when ALL variants produce a
+  // finite AUC for it, so no variant is compared on a different subset.
+  // Brier keeps its own independent finite check (valid Brier folds are kept).
+  const summarize = (raw) => {
+    const nAthletes = raw[0]?.perAthlete.length ?? 0;
+    const aucEligible = Array.from({ length: nAthletes }, (_, i) =>
+      raw.every((r) => {
+        const a = r.perAthlete[i]?.auc;
+        return typeof a === 'number' && Number.isFinite(a);
+      })
+    );
+    return raw.map((r) => {
+      const aucs = r.perAthlete
+        .filter((_, i) => aucEligible[i])
+        .map((a) => a.auc)
+        .filter((v) => typeof v === 'number' && Number.isFinite(v));
+      const briers = r.perAthlete
+        .map((a) => a.brier)
+        .filter((v) => typeof v === 'number' && Number.isFinite(v));
+      return {
+        variant: r.variant,
+        label: r.label,
+        features: r.features,
+        perAthlete: r.perAthlete,
+        nEligible: aucs.length,
+        nTotal: r.perAthlete.length,
+        meanAuc: aucs.length > 0 ? aucs.reduce((s, v) => s + v, 0) / aucs.length : null,
+        meanBrier: briers.length > 0 ? briers.reduce((s, v) => s + v, 0) / briers.length : null,
+      };
+    });
+  };
+
+  return {
+    temporal: summarize(temporalRaw),
+    loao: summarize(loaoRaw),
+  };
 }

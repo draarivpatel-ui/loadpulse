@@ -340,12 +340,32 @@ describe('composer: Auto-Optimize to Safe Ceiling', () => {
    ============================================================ */
 
 describe('composer: runner cohort lookup stays honest', () => {
-  test('band edges are half-open, exactly like the benchmark build script', () => {
+  test('band edges use exact closed-open boundaries, exactly like the benchmark build script', () => {
     const at = (v) => cohortBand(v).label;
+    // P1-5: exact boundaries are r < 0.8, 0.8 <= r <= 1.3, 1.3 < r <= 1.5, r > 1.5.
+    // 1.3 belongs to 0.8-1.3 (closed upper edge); 1.5 belongs to 1.3-1.5.
     assert.deepEqual([0, 0.79, 0.8, 1.29, 1.3, 1.49, 1.5, 3].map(at),
-      ['<0.8', '<0.8', '0.8-1.3', '0.8-1.3', '1.3-1.5', '1.3-1.5', '>1.5', '>1.5']);
+      ['<0.8', '<0.8', '0.8-1.3', '0.8-1.3', '0.8-1.3', '1.3-1.5', '1.3-1.5', '>1.5']);
     assert.equal(cohortBand(null), null);
     assert.equal(cohortBand(NaN), null);
+    assert.equal(cohortBand(Infinity), null);
+  });
+
+  test('band edges: adjacent floats around each boundary classify correctly', () => {
+    const at = (v) => cohortBand(v).label;
+    const eps = 1e-12;
+    // Around 0.8
+    assert.equal(at(0.8 - eps), '<0.8');
+    assert.equal(at(0.8), '0.8-1.3');
+    assert.equal(at(0.8 + eps), '0.8-1.3');
+    // Around 1.3
+    assert.equal(at(1.3 - eps), '0.8-1.3');
+    assert.equal(at(1.3), '0.8-1.3');
+    assert.equal(at(1.3 + eps), '1.3-1.5');
+    // Around 1.5
+    assert.equal(at(1.5 - eps), '1.3-1.5');
+    assert.equal(at(1.5), '1.3-1.5');
+    assert.equal(at(1.5 + eps), '>1.5');
   });
 
   test('the lookup returns the published rows, not copies or estimates', () => {

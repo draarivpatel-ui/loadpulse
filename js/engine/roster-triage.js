@@ -115,7 +115,9 @@ export function computeRosterTriageRow(athlete, model = {}) {
     });
     dayOneLimit = result.ceilings[0] ?? null;
     personalCap = result.personalCap;
-    ceilingNext = dayOneLimit?.ceilingLoad ?? null;
+    // P0-1: use safeCeiling (null when no load meets the rules) so the roster
+    // table and CSV never present a failed candidate as a safe ceiling.
+    ceilingNext = dayOneLimit?.safeCeiling ?? null;
   }
 
   const violation = ceilingViolationFlag(recentAvg, dayOneLimit);
@@ -199,7 +201,7 @@ export function buildRosterTriageCsv(board) {
     acwr: isNum(r.acwr) ? r.acwr.toFixed(4) : 'N/A',
     zone: r.zoneLabel,
     uncoupled_acwr: isNum(r.uncoupled) ? r.uncoupled.toFixed(4) : 'N/A',
-    safe_ceiling_au: r.ceilingNext !== null ? Math.floor(r.ceilingNext) : 'N/A',
+    safe_ceiling_au: r.ceilingNext !== null ? Math.floor(r.ceilingNext) : (r.withinTarget === false ? 'none' : 'N/A'),
     recent_7d_avg_au: r.recentAvg !== null ? Math.floor(r.recentAvg) : 'N/A',
     violation: r.violation,
     risk_7d: isNum(r.risk7) ? (r.risk7 * 100).toFixed(1) + '%' : 'N/A',

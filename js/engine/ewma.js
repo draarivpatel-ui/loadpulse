@@ -108,16 +108,35 @@ export function uncoupledACWR(loads) {
 }
 
 /**
+ * Shared ACWR band classifier. Single source of truth for band boundaries,
+ * used by acwrZone(), the composer cohort lookup, and the benchmark build
+ * script. Exact closed-open boundaries (P1-5):
+ *   r < 0.8        -> 0 (low / undertrained)
+ *   0.8 <= r <= 1.3 -> 1 (sweet / planning band)
+ *   1.3 < r <= 1.5  -> 2 (caution)
+ *   r > 1.5         -> 3 (danger)
+ * Returns -1 for non-finite input.
+ * @param {number} r
+ * @returns {number} band index 0-3, or -1
+ */
+export function acwrBandIndex(r) {
+  if (typeof r !== 'number' || !Number.isFinite(r)) return -1;
+  if (r < 0.8) return 0;
+  if (r <= 1.3) return 1;
+  if (r <= 1.5) return 2;
+  return 3;
+}
+
+/**
  * Classify an ACWR value into a risk zone.
  * @param {number|null} acwr
  * @returns {'low'|'sweet'|'caution'|'danger'|'unknown'}
  */
 export function acwrZone(acwr) {
   if (acwr === null || acwr === undefined || Number.isNaN(acwr)) return 'unknown';
-  if (acwr < 0.8) return 'low';
-  if (acwr <= 1.3) return 'sweet';
-  if (acwr <= 1.5) return 'caution';
-  return 'danger';
+  const idx = acwrBandIndex(acwr);
+  if (idx < 0) return 'unknown';
+  return ['low', 'sweet', 'caution', 'danger'][idx];
 }
 
 /**

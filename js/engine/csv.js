@@ -153,6 +153,23 @@ export function parseCSV(text) {
   }
 
   const headers = records[0].map((h) => h.trim());
+
+  // P1-1: reject duplicate headers (ambiguous column mapping).
+  const seenHeaders = new Set();
+  const duplicateHeaders = [];
+  for (const h of headers) {
+    const key = h.toLowerCase();
+    if (seenHeaders.has(key)) duplicateHeaders.push(h);
+    seenHeaders.add(key);
+  }
+  if (duplicateHeaders.length > 0) {
+    return {
+      headers,
+      rows: [],
+      errors: [`Duplicate column header(s): ${[...new Set(duplicateHeaders)].join(', ')}. Each column name must be unique.`],
+    };
+  }
+
   const rows = [];
 
   // Pre-resolve column keys once
@@ -162,6 +179,13 @@ export function parseCSV(text) {
 
   for (let r = 1; r < records.length; r++) {
     const fields = records[r];
+    // P1-1: reject rows with more fields than headers (surplus columns).
+    // Common cause: unquoted thousands separators like "1,200" split into two
+    // fields. Quote such values: "1,200".
+    if (fields.length > headers.length) {
+      errors.push(`Row ${r + 1}: ${fields.length} fields but only ${headers.length} columns. If a value contains a comma (e.g. thousands separator like 1,200), wrap it in double quotes: "1,200".`);
+      continue;
+    }
     const row = {};
     let hasError = false;
     for (let j = 0; j < headers.length; j++) {
@@ -235,10 +259,18 @@ export function parseInjuryLabel(raw) {
  *   - Missing injury labels are stored as null (not coerced to 0).
  *   - Null labels are excluded from model fitting by the caller.
  *
+ * P1-1 (v29): mixed dated/undated logs are REJECTED (no silent fallback to
+ * row order). The date span is bounded BEFORE allocation. Observed days
+ * (rows actually present) are reported separately from elapsed days (calendar
+ * span including imputed rest zeros). Gap filling sets needsImputationConfirmation
+ * so the caller must obtain explicit user confirmation before treating missing
+ * dates as rest.
+ *
  * @param {object[]} rows - parsed rows from parseCSV
  * @returns {{loads: number[], injuries: (number|null)[], dates: string[], unknownLabels: string[],
  *   filledGapDays: number, mergedSameDayCount: number, reordered: boolean,
- *   invalidDateCount: number, notice: string}}
+ *   invalidDateCount: number, notice: string, observedDays: number, elapsedDays: number,
+ *   needsImputationConfirmation: boolean, error: string|null}}
  */
 export function rowsToLoadSeries(rows) {
   // First pass: extract raw entries with dates
@@ -275,7 +307,26 @@ export function rowsToLoadSeries(rows) {
       injury = parsed;
     }
 
-    entries.push({ date, rawDate, load: loadValue, injury });
+    entries.push({ date, rawDate, load: loadValue, injury, hasDateColumn: Boolean(dateKey) });
+  }
+
+  // P1-1: reject mixed dated/undated logs. When a date column exists, EVERY
+  // row must have a valid ISO date. A blank date mixed into dated rows must
+  // not silently fall back to row order (which can manufacture a training
+  // history from ambiguous data).
+  const hasAnyDateColumn = entries.some((e) => e.hasDateColumn);
+  if (hasAnyDateColumn) {
+    const undatedCount = entries.filter((e) => e.date === null).length;
+    if (undatedCount > 0 && undatedCount < entries.length) {
+      return {
+        loads: [], injuries: [], dates: [], unknownLabels,
+        filledGapDays: 0, mergedSameDayCount: 0, reordered: false,
+        invalidDateCount, notice: '',
+        observedDays: 0, elapsedDays: 0,
+        needsImputationConfirmation: false,
+        error: `${undatedCount} of ${entries.length} rows have a blank or invalid date while others have valid ISO dates. Mixing dated and undated rows is ambiguous: either provide a valid YYYY-MM-DD date for every row, or remove the date column entirely for an explicitly undated daily series.`,
+      };
+    }
   }
 
   // P1-3: Only do full calendar date processing when EVERY entry has a valid
@@ -284,7 +335,8 @@ export function rowsToLoadSeries(rows) {
   const allISO = entries.length > 0 && entries.every((e) => e.date !== null);
 
   if (!allISO) {
-    // Legacy path: original order, original date strings, no gap filling
+    // Legacy path: original order, original date strings, no gap filling.
+    // Only reached when NO row has a date column, or ALL rows lack valid dates.
     const loads = entries.map((e) => e.load);
     const injuries = entries.map((e) => e.injury);
     const dates = entries.map((e) => e.rawDate);
@@ -295,6 +347,8 @@ export function rowsToLoadSeries(rows) {
       loads, injuries, dates, unknownLabels,
       filledGapDays: 0, mergedSameDayCount: 0, reordered: false,
       invalidDateCount, notice,
+      observedDays: entries.length, elapsedDays: entries.length,
+      needsImputationConfirmation: false, error: null,
     };
   }
 
@@ -312,7 +366,19 @@ export function rowsToLoadSeries(rows) {
   for (const e of dated) {
     const existing = byDate.get(e.date);
     if (existing) {
-      existing.load += e.load;
+      // P1-2: guard against overflow when summing same-day loads.
+      const summed = existing.load + e.load;
+      if (!Number.isFinite(summed)) {
+        return {
+          loads: [], injuries: [], dates: [], unknownLabels,
+          filledGapDays: 0, mergedSameDayCount: 0, reordered: false,
+          invalidDateCount, notice: '',
+          observedDays: 0, elapsedDays: 0,
+          needsImputationConfirmation: false,
+          error: `Same-day load sum overflows to Infinity on ${e.date}. Individual loads are too large; check for data-entry errors.`,
+        };
+      }
+      existing.load = summed;
       if (e.injury === 1) existing.injury = 1;
       else if (existing.injury === null && e.injury !== null) existing.injury = e.injury;
       mergedSameDayCount++;
@@ -322,6 +388,7 @@ export function rowsToLoadSeries(rows) {
   }
 
   const sortedDates = [...byDate.keys()].sort();
+  const observedDays = sortedDates.length;
 
   // Fill calendar gaps with 0-load rest days
   const loads = [];
@@ -334,6 +401,20 @@ export function rowsToLoadSeries(rows) {
     const end = new Date(sortedDates[sortedDates.length - 1] + 'T00:00:00Z');
     const dayMs = 86400000;
     const totalDays = Math.round((end - start) / dayMs) + 1;
+
+    // P1-1: bound the date span BEFORE allocation. A file spanning decades
+    // would otherwise allocate millions of array slots for imputed rest days.
+    const MAX_SPAN_DAYS = 3660; // ~10 years
+    if (totalDays > MAX_SPAN_DAYS) {
+      return {
+        loads: [], injuries: [], dates: [], unknownLabels,
+        filledGapDays: 0, mergedSameDayCount: 0, reordered: false,
+        invalidDateCount, notice: '',
+        observedDays, elapsedDays: totalDays,
+        needsImputationConfirmation: false,
+        error: `Date span of ${totalDays} days (from ${sortedDates[0]} to ${sortedDates[sortedDates.length - 1]}) exceeds the maximum of ${MAX_SPAN_DAYS} days. Check for date-entry errors (e.g. wrong year).`,
+      };
+    }
 
     for (let d = 0; d < totalDays; d++) {
       const cur = new Date(start.getTime() + d * dayMs);
@@ -352,6 +433,8 @@ export function rowsToLoadSeries(rows) {
     }
   }
 
+  const elapsedDays = loads.length;
+
   // Build notice string
   const notices = [];
   if (reordered) notices.push('rows reordered into date order');
@@ -362,6 +445,11 @@ export function rowsToLoadSeries(rows) {
   return {
     loads, injuries, dates, unknownLabels,
     filledGapDays, mergedSameDayCount, reordered, invalidDateCount, notice,
+    observedDays, elapsedDays,
+    // P1-1: when calendar gaps were filled with rest zeros, the caller must
+    // obtain explicit user confirmation before treating missing dates as rest.
+    needsImputationConfirmation: filledGapDays > 0,
+    error: null,
   };
 }
 

@@ -273,7 +273,7 @@ function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0
   const curve = rocCurve(pMasked, yMasked);
   const bins = calibrationBins(pMasked, yMasked, 10);
   const calCurve = computeCalibrationCurve(pMasked, yMasked, 10);
-  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(pMasked, yMasked, t),
@@ -291,7 +291,7 @@ function evaluateHeldOut(ds, ewma, coef, pooledTrainY, thresholds = [0.1, 0.2, 0
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+    beatsBaseline: ci.brier.point !== null && baselineBrier !== null ? ci.brier.point < baselineBrier : null,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -329,7 +329,7 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, threshol
   const curve = rocCurve(pMasked, yMasked);
   const bins = calibrationBins(pMasked, yMasked, 10);
   const calCurve = computeCalibrationCurve(pMasked, yMasked, 10);
-  const bss = ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = thresholds.map((t) => ({
     threshold: t,
     ...precisionRecallAtThreshold(pMasked, yMasked, t),
@@ -347,7 +347,7 @@ function evaluateMultiHeldOut(ds, featureMatrix, weights, pooledTrainY, threshol
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+    beatsBaseline: ci.brier.point !== null && baselineBrier !== null ? ci.brier.point < baselineBrier : null,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -2160,7 +2160,15 @@ function handleCSVUpload(file) {
         return;
       }
       const seriesResult = rowsToLoadSeries(rows);
-      const { loads, injuries, dates, unknownLabels, notice, filledGapDays, mergedSameDayCount, reordered } = seriesResult;
+      // P1-1 (v29): rowsToLoadSeries can now return a hard error (mixed
+      // dated/undated rows, unbounded date span, same-day sum overflow).
+      // Surface it instead of silently falling back.
+      if (seriesResult.error) {
+        statusEl.className = 'upload-status error';
+        statusEl.textContent = seriesResult.error;
+        return;
+      }
+      const { loads, injuries, dates, unknownLabels, notice, filledGapDays, mergedSameDayCount, reordered, observedDays, elapsedDays, needsImputationConfirmation } = seriesResult;
       // P1-3: loads.length is now calendar days (after gap filling), so the
       // 28-day minimum counts calendar days, not just logged rows.
       if (loads.length < 28) {
@@ -2170,6 +2178,19 @@ function handleCSVUpload(file) {
         statusEl.className = 'upload-status error';
         statusEl.textContent = diagnostics.summary;
         return;
+      }
+      // P1-1 (v29): when calendar gaps were filled with rest zeros, require
+      // explicit user confirmation. A missing session log is not evidence of
+      // rest; the coach must confirm the imputed zeros are correct.
+      if (needsImputationConfirmation) {
+        const confirmed = window.confirm(
+          `${filledGapDays} calendar ${filledGapDays === 1 ? 'day is' : 'days are'} missing from this log between the first and last dated rows. LoadPulse filled ${filledGapDays === 1 ? 'it' : 'them'} with 0 AU (rest). A missing session log is not evidence of rest. Confirm these ${filledGapDays === 1 ? 'is' : 'are'} genuinely rest ${filledGapDays === 1 ? 'day' : 'days'} before continuing.`
+        );
+        if (!confirmed) {
+          statusEl.className = 'upload-status error';
+          statusEl.textContent = `Upload cancelled: ${filledGapDays} missing calendar ${filledGapDays === 1 ? 'day' : 'days'} would be imputed as rest (0 AU). Fill in the missing dates in your CSV, or remove the date column for an explicitly undated daily series.`;
+          return;
+        }
       }
       // P1-4: Keep null injury labels as null (never coerce to 0). The engine
       // excludes them from fitting and evaluation via dropNullLabels().
@@ -2230,7 +2251,12 @@ function handleCSVUpload(file) {
       const unknownWarning = unknownLabels.length > 0 ? ` Unknown injury labels: ${[...new Set(unknownLabels)].slice(0, 3).join(', ')}.` : '';
       const dateNotice = notice ? ` ${notice}` : '';
       statusEl.className = 'upload-status success';
-      statusEl.textContent = `Loaded ${loads.length} calendar days of data.${dateNotice}${skipped}${nullWarning}${unknownWarning}`.trim();
+      // P1-1 (v29): distinguish observed days (rows actually present) from
+      // elapsed days (calendar span including imputed rest zeros).
+      const daySummary = observedDays === elapsedDays
+        ? `Loaded ${elapsedDays} calendar days of data.`
+        : `Loaded ${observedDays} observed days across ${elapsedDays} elapsed calendar days (${filledGapDays} imputed as rest).`;
+      statusEl.textContent = `${daySummary}${dateNotice}${skipped}${nullWarning}${unknownWarning}`.trim();
       warning.textContent = skipped || nullCount > 0 || unknownLabels.length > 0 || notice ? `Custom Upload. ${statusEl.textContent}` : '';
       warning.hidden = !(skipped || nullCount > 0 || unknownLabels.length > 0 || notice);
       switchTab('overview');
@@ -2296,7 +2322,22 @@ function currentSharePayload() {
   // browser cannot resolve the uploaded athlete.
   if (!ds || ds.id === 'custom-upload') return null;
   const payload = { v: SHARE_VERSION, a: ds.id, p: null, c: null };
-  if (state.plan.athleteId === ds.id && state.plan.loads.length === SHARE_PLAN_DAYS) {
+  // P0-3: prefer the Composer's active adjusted 7-day plan when it exists for
+  // this dataset, so Auto-Optimize [206,278,368,...] is what the link encodes,
+  // never a stale What-If baseline like [878,...]. Fall back to the What-If
+  // PlanSession when the composer has not been rendered for this dataset.
+  const composerLoads = state.composer
+    && state.composer.dataset === ds
+    && Array.isArray(state.composer.loads)
+    && state.composer.loads.length === SHARE_PLAN_DAYS
+    ? state.composer.loads
+    : null;
+  if (composerLoads) {
+    payload.p = {
+      l: composerLoads.map((x) => Math.round(x * 10) / 10),
+      t: 0,
+    };
+  } else if (state.plan.athleteId === ds.id && state.plan.loads.length === SHARE_PLAN_DAYS) {
     payload.p = {
       l: state.plan.loads.map((x) => Math.round(x * 10) / 10),
       t: state.plan.suggestion ? 1 : 0,
@@ -2328,6 +2369,13 @@ function applySharedPlan() {
     state.plan.loads = shared.p.l.slice();
     state.plan.coachEdited = true;
     state.plan.suggestion = null;
+    // P0-3: also restore the Composer's plan so both planning surfaces show
+    // the same shared week after the link is opened.
+    if (state.composer && state.composer.dataset === ds) {
+      state.composer.loads = shared.p.l.slice();
+      state.composer.preset = null;
+      state.composer.optimized = null;
+    }
   }
   if (shared.c) {
     state.compareAthleteA = shared.c[0];

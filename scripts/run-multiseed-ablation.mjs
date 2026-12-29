@@ -46,6 +46,9 @@ function generateRoster(seed) {
 
 /**
  * Run the ablation study on one roster and extract per-variant mean AUCs.
+ * P0-2: meanAuc can be null when no athlete-fold is AUC-eligible for a
+ * variant (shared mask across variants). Null means are filtered out at
+ * the aggregation step, never added as 0.
  */
 function runOneSeed(seed) {
   const roster = generateRoster(seed);
@@ -53,9 +56,13 @@ function runOneSeed(seed) {
   const out = {};
   for (const t of result.temporal) {
     out[`v${t.variant}_temporal`] = t.meanAuc;
+    out[`v${t.variant}_temporal_nEligible`] = t.nEligible;
+    out[`v${t.variant}_temporal_nTotal`] = t.nTotal;
   }
   for (const l of result.loao) {
     out[`v${l.variant}_loao`] = l.meanAuc;
+    out[`v${l.variant}_loao_nEligible`] = l.nEligible;
+    out[`v${l.variant}_loao_nTotal`] = l.nTotal;
   }
   return out;
 }
@@ -70,63 +77,97 @@ for (let seed = 1; seed <= NUM_SEEDS; seed++) {
   if (seed % 10 === 0) console.log(`  Completed seed ${seed}/${NUM_SEEDS}`);
 }
 
-// Compute stability statistics per variant
+// Compute stability statistics per variant.
+// P0-2: filter null (undefined single-class) AUC means out of every
+// aggregate. Each seed with a finite mean gets equal weight. Eligible
+// denominators are reported alongside every statistic.
 const variants = ABLATION_VARIANTS.map((v) => v.id);
 const stats = {};
+
+/** Mean, SD and count over finite values only; null when none are finite. */
+function finiteStats(values) {
+  const finite = values.filter((v) => typeof v === 'number' && Number.isFinite(v));
+  if (finite.length === 0) return { mean: null, sd: null, n: 0 };
+  const mean = finite.reduce((a, b) => a + b, 0) / finite.length;
+  const sd = Math.sqrt(finite.reduce((s, v) => s + (v - mean) ** 2, 0) / finite.length);
+  return { mean, sd, n: finite.length };
+}
 
 for (const vid of variants) {
   const temporalAucs = allResults.map((r) => r[`v${vid}_temporal`]);
   const loaoAucs = allResults.map((r) => r[`v${vid}_loao`]);
 
-  const meanTemporal = temporalAucs.reduce((a, b) => a + b, 0) / temporalAucs.length;
-  const meanLoao = loaoAucs.reduce((a, b) => a + b, 0) / loaoAucs.length;
+  const tStats = finiteStats(temporalAucs);
+  const lStats = finiteStats(loaoAucs);
 
-  const sdTemporal = Math.sqrt(
-    temporalAucs.reduce((s, v) => s + (v - meanTemporal) ** 2, 0) / temporalAucs.length
-  );
-  const sdLoao = Math.sqrt(
-    loaoAucs.reduce((s, v) => s + (v - meanLoao) ** 2, 0) / loaoAucs.length
-  );
+  // Eligible athlete-fold denominators (summed across seeds with finite means)
+  const temporalNEligible = allResults.reduce((s, r) => s + (r[`v${vid}_temporal_nEligible`] ?? 0), 0);
+  const temporalNTotal = allResults.reduce((s, r) => s + (r[`v${vid}_temporal_nTotal`] ?? 0), 0);
+  const loaoNEligible = allResults.reduce((s, r) => s + (r[`v${vid}_loao_nEligible`] ?? 0), 0);
+  const loaoNTotal = allResults.reduce((s, r) => s + (r[`v${vid}_loao_nTotal`] ?? 0), 0);
 
-  // % of seeds where this variant beats variant 1 (ACWR-only baseline)
+  // % of seeds where this variant beats variant 1 (ACWR-only baseline).
+  // P0-2: only compare seeds where BOTH variants have finite means.
   const v1Temporal = allResults.map((r) => r['v1_temporal']);
   const v1Loao = allResults.map((r) => r['v1_loao']);
 
   let temporalWins = 0;
+  let temporalComparable = 0;
   let loaoWins = 0;
+  let loaoComparable = 0;
   for (let i = 0; i < allResults.length; i++) {
-    if (temporalAucs[i] > v1Temporal[i]) temporalWins++;
-    if (loaoAucs[i] > v1Loao[i]) loaoWins++;
+    const tA = temporalAucs[i];
+    const tB = v1Temporal[i];
+    if (Number.isFinite(tA) && Number.isFinite(tB)) {
+      temporalComparable++;
+      if (tA > tB) temporalWins++;
+    }
+    const lA = loaoAucs[i];
+    const lB = v1Loao[i];
+    if (Number.isFinite(lA) && Number.isFinite(lB)) {
+      loaoComparable++;
+      if (lA > lB) loaoWins++;
+    }
   }
 
-  // Mean delta AUC vs variant 1
-  const deltaTemporal = temporalAucs.map((v, i) => v - v1Temporal[i]);
-  const deltaLoao = loaoAucs.map((v, i) => v - v1Loao[i]);
-  const meanDeltaTemporal = deltaTemporal.reduce((a, b) => a + b, 0) / deltaTemporal.length;
-  const meanDeltaLoao = deltaLoao.reduce((a, b) => a + b, 0) / deltaLoao.length;
-  const sdDeltaTemporal = Math.sqrt(
-    deltaTemporal.reduce((s, v) => s + (v - meanDeltaTemporal) ** 2, 0) / deltaTemporal.length
-  );
-  const sdDeltaLoao = Math.sqrt(
-    deltaLoao.reduce((s, v) => s + (v - meanDeltaLoao) ** 2, 0) / deltaLoao.length
-  );
+  // Mean delta AUC vs variant 1, over seeds where both are finite.
+  const deltaTemporal = allResults
+    .map((r, i) => (Number.isFinite(temporalAucs[i]) && Number.isFinite(v1Temporal[i]) ? temporalAucs[i] - v1Temporal[i] : null))
+    .filter((v) => v !== null);
+  const deltaLoao = allResults
+    .map((r, i) => (Number.isFinite(loaoAucs[i]) && Number.isFinite(v1Loao[i]) ? loaoAucs[i] - v1Loao[i] : null))
+    .filter((v) => v !== null);
+  const dTStats = finiteStats(deltaTemporal);
+  const dLStats = finiteStats(deltaLoao);
+
+  const round4 = (v) => (v === null ? null : Math.round(v * 10000) / 10000);
 
   stats[`variant${vid}`] = {
     label: ABLATION_VARIANTS.find((v) => v.id === vid).label,
     features: ABLATION_VARIANTS.find((v) => v.id === vid).features,
     temporal: {
-      meanAuc: Math.round(meanTemporal * 10000) / 10000,
-      sdAuc: Math.round(sdTemporal * 10000) / 10000,
-      meanDeltaAuc: Math.round(meanDeltaTemporal * 10000) / 10000,
-      sdDeltaAuc: Math.round(sdDeltaTemporal * 10000) / 10000,
-      pctSeedsImproved: Math.round((temporalWins / allResults.length) * 1000) / 10,
+      meanAuc: round4(tStats.mean),
+      sdAuc: round4(tStats.sd),
+      nSeedsEligible: tStats.n,
+      nSeedsTotal: NUM_SEEDS,
+      nAthleteFoldsEligible: temporalNEligible,
+      nAthleteFoldsTotal: temporalNTotal,
+      meanDeltaAuc: round4(dTStats.mean),
+      sdDeltaAuc: round4(dTStats.sd),
+      pctSeedsImproved: temporalComparable > 0 ? Math.round((temporalWins / temporalComparable) * 1000) / 10 : null,
+      nSeedsComparable: temporalComparable,
     },
     loao: {
-      meanAuc: Math.round(meanLoao * 10000) / 10000,
-      sdAuc: Math.round(sdLoao * 10000) / 10000,
-      meanDeltaAuc: Math.round(meanDeltaLoao * 10000) / 10000,
-      sdDeltaAuc: Math.round(sdDeltaLoao * 10000) / 10000,
-      pctSeedsImproved: Math.round((loaoWins / allResults.length) * 1000) / 10,
+      meanAuc: round4(lStats.mean),
+      sdAuc: round4(lStats.sd),
+      nSeedsEligible: lStats.n,
+      nSeedsTotal: NUM_SEEDS,
+      nAthleteFoldsEligible: loaoNEligible,
+      nAthleteFoldsTotal: loaoNTotal,
+      meanDeltaAuc: round4(dLStats.mean),
+      sdDeltaAuc: round4(dLStats.sd),
+      pctSeedsImproved: loaoComparable > 0 ? Math.round((loaoWins / loaoComparable) * 1000) / 10 : null,
+      nSeedsComparable: loaoComparable,
     },
   };
 }
@@ -137,7 +178,7 @@ const summary = {
   warmupDays: WARMUP_DAYS,
   rosterSize: SPORT_PROFILES.length,
   seasonDays: 112,
-  description: 'Multi-seed stability of 4-variant feature ablation across repeated simulated seasons. All variants use identical fit options.',
+  description: 'Multi-seed stability of 4-variant feature ablation across repeated simulated seasons. All variants use identical fit options. P0-2: undefined single-class AUCs are filtered with a shared eligibility mask across variants (never added as 0); eligible denominators are reported per variant.',
   variants: stats,
 };
 

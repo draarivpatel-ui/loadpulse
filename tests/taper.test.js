@@ -642,9 +642,9 @@ describe('taper: safe-DOM SVG construction', () => {
 // Service worker v19 parity
 // ============================================================
 
-describe('taper: loadpulse-v28 SW parity', () => {
-  test('sw.js cache name is loadpulse-v28', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v28'"));
+describe('taper: loadpulse-v29 SW parity', () => {
+  test('sw.js cache name is loadpulse-v29', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v29'"));
     assert.ok(!SW_JS.includes("'loadpulse-v20'"));
   });
 
@@ -657,14 +657,14 @@ describe('taper: loadpulse-v28 SW parity', () => {
   });
 
   test('version.js exports v26 constants', () => {
-    assert.ok(VERSION_JS.includes("'28.0.0'"));
-    assert.ok(VERSION_JS.includes("'v28'"));
-    assert.ok(VERSION_JS.includes("'loadpulse-v28'"));
+    assert.ok(VERSION_JS.includes("'29.0.0'"));
+    assert.ok(VERSION_JS.includes("'v29'"));
+    assert.ok(VERSION_JS.includes("'loadpulse-v29'"));
   });
 
-  test('package.json version is 28.0.0', () => {
+  test('package.json version is 29.0.0', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-    assert.equal(pkg.version, '28.0.0');
+    assert.equal(pkg.version, '29.0.0');
   });
 });
 

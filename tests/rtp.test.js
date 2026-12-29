@@ -50,12 +50,13 @@ const ZERO_LOADS = new Array(28).fill(0);
 // v26 policy (P1): js/data/wilson.js is intentionally modified for the
 // event-days JSDoc comment fix, so it is no longer pinned here. LICENSE
 // stays strictly intact.
+// v29 policy (P0/P1/P2 Astra audit fixes): js/engine/ablation.js (P0-2
+// shared AUC eligibility mask), js/engine/csv.js (P1-1 validation) and
+// js/engine/ewma.js (P1-5 shared band classifier) are intentionally
+// modified, so they are no longer pinned here.
 const ENGINE_BASE_SHA256 = {
-  'js/engine/ablation.js': '58c81254f5944b30d12e11b096d9cb8c136a838876d802f6c63d6d1309d45c14',
   'js/engine/banister.js': 'fa7f48fe0f68dc2f60bf76d78e140d7122f199b7ec67cb6e49591a7502862f98',
-  'js/engine/csv.js': 'd6cab6a421e73d9664088a119823c913ef93501382d6d041871b7915a7401da9',
   'js/engine/datasets.js': 'e43d2096ed9ed746aea2eaae1640497b80d2f54426a73ad6f23d67adf282b6b3',
-  'js/engine/ewma.js': '8e036f9e1de241dc392ae2316d8eacfa7031072365f22d23e7192df9c6badeb2',
   'js/engine/plan-session.js': 'aa8d3016cc03c56accf31262128d47909f4c0828000802499263628526316024',
   'LICENSE': '7c232d96fe3f7589c3b4830806743f1da9194ee0ea10ba34d8bab022e7052939',
 };
@@ -624,8 +625,8 @@ describe('rtp: integration with real preset datasets', () => {
 // ============================================================
 
 describe('rtp: static hygiene and wiring', () => {
-  test('sw.js bumps the cache to loadpulse-v28 with the prefix scoped', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v28'"));
+  test('sw.js bumps the cache to loadpulse-v29 with the prefix scoped', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v29'"));
     assert.ok(SW_JS.includes("const CACHE_PREFIX = 'loadpulse-'"));
     assert.ok(!SW_JS.includes('loadpulse-v20'));
   });
@@ -643,10 +644,10 @@ describe('rtp: static hygiene and wiring', () => {
   });
 
   test('version.js and package.json are bumped to v28', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '28.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v28'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v28'"));
-    assert.ok(PACKAGE_JSON.includes('"version": "28.0.0"'));
+    assert.ok(VERSION_JS.includes("VERSION = '29.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v29'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v29'"));
+    assert.ok(PACKAGE_JSON.includes('"version": "29.0.0"'));
   });
 
   test('index.html contains the RTP planner card with 7d/14d/21d buttons', () => {
@@ -740,7 +741,7 @@ describe('rtp: static hygiene and wiring', () => {
     assert.ok(!cssRegion.includes('\u2014') && !cssRegion.includes('\u2013'), 'RTP CSS region contains a dash');
   });
 
-  test('zero diff in pinned engine files and LICENSE (SHA-256; v26 intentionally modifies wilson.js for the event-days JSDoc fix)', () => {
+  test('zero diff in pinned engine files and LICENSE (SHA-256; v29 intentionally modifies ablation.js, csv.js, ewma.js)', () => {
     for (const [relPath, expected] of Object.entries(ENGINE_BASE_SHA256)) {
       const actual = sha256File(relPath);
       assert.equal(actual, expected, `${relPath} was modified (expected 0 diff)`);

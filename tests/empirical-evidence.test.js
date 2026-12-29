@@ -323,23 +323,30 @@ describe('zero diff: LICENSE unchanged', () => {
     }
   });
 
-  test('git status shows only v27-allowed modifications (LICENSE unmodified)', () => {
+  test('git status shows only v29-allowed modifications (LICENSE unmodified)', () => {
     const status = execSync('git status --porcelain js/engine/ js/data/ scripts/ LICENSE', { cwd: ROOT, encoding: 'utf8' });
     // v24 intentionally modifies these engine files for the Astra judge fixes;
     // v25 (P1-4) additionally rebuilds the benchmark summary and its builder
     // for the matched-row paired comparison;
     // v26 (P1) intentionally modifies wilson.js for the event-days JSDoc fix;
     // v27 adds cluster-bootstrap.js and rebuilds the summary with cluster CIs.
+    // v29 (P0/P1/P2 Astra audit fixes) additionally modifies ablation.js,
+    // csv.js, ewma.js, the multiseed summary and its runner script.
     const allowedModified = new Set([
       'js/engine/optimizer.js',
       'js/engine/triage.js',
       'js/engine/roster-triage.js',
       'js/engine/injury-risk.js',
       'js/engine/compare.js',
+      'js/engine/ablation.js',
+      'js/engine/csv.js',
+      'js/engine/ewma.js',
       'js/data/real-runners-summary.js',
       'js/data/wilson.js',
       'js/data/cluster-bootstrap.js',
+      'js/data/multiseed-ablation.js',
       'scripts/build-real-runners.mjs',
+      'scripts/run-multiseed-ablation.mjs',
     ]);
     // LICENSE must stay strictly intact.
     const mustBeClean = new Set([
@@ -358,7 +365,7 @@ describe('zero diff: LICENSE unchanged', () => {
       }
       assert.ok(
         allowedModified.has(file),
-        `Unexpected modification outside the v27 allow-list, got: ${line}`
+        `Unexpected modification outside the v29 allow-list, got: ${line}`
       );
     }
   });

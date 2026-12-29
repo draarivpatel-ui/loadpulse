@@ -17,7 +17,7 @@
  * Pure deterministic JS. Zero external dependencies.
  */
 
-import { ewma, ewmaACWR, LAMBDA_CHRONIC } from './engine/ewma.js';
+import { ewma, ewmaACWR, LAMBDA_CHRONIC, acwrBandIndex } from './engine/ewma.js';
 import {
   projectACWR, computeSafeDailyLoadCeiling, computePersonalCap, computePreSpikeMedian,
   computePrevious7DayTotal, SWEET_SPOT_MAX, PRE_SPIKE_ACWR_THRESHOLD, CEILING_SEARCH_MULTIPLIER,
@@ -94,6 +94,8 @@ export function planLimits(history) {
 /**
  * Live ceiling for the day after `prior`, from the engine.
  * `load` is 0 and `reachable` false when no load meets the rules that day.
+ * P0-1: uses safeCeiling (null when infeasible) so a failed candidate is
+ * never presented as a safe load.
  */
 function ceilingAfter(history, prior, limits) {
   const [c] = computeSafeDailyLoadCeiling([...history, ...prior], {
@@ -103,16 +105,18 @@ function ceilingAfter(history, prior, limits) {
     ruleCaps: limits.ruleCaps,
     maxCap: limits.maxCap,
   }).ceilings;
-  return { load: c.withinTarget ? c.ceilingLoad : 0, reachable: c.withinTarget };
+  return { load: c.safeCeiling ?? 0, reachable: c.withinTarget };
 }
 
-/** Band of the 74-runner benchmark for a ratio. Half-open edges, as in the build script. */
+/**
+ * Band of the 74-runner benchmark for a ratio. Uses the shared acwrBandIndex
+ * classifier (P1-5): exact boundaries r < 0.8, 0.8 <= r <= 1.3,
+ * 1.3 < r <= 1.5, r > 1.5, identical to the benchmark build script.
+ */
 export function cohortBand(ratio) {
-  if (!Number.isFinite(ratio)) return null;
-  const [low, mid, high, top] = REAL_RUNNERS_SUMMARY.acwrBands;
-  if (ratio < 0.8) return low;
-  if (ratio < 1.3) return mid;
-  return ratio < 1.5 ? high : top;
+  const idx = acwrBandIndex(ratio);
+  if (idx < 0) return null;
+  return REAL_RUNNERS_SUMMARY.acwrBands[idx];
 }
 
 /** True when two bands' cluster-bootstrap 95% intervals share any value. */
@@ -205,7 +209,16 @@ function weekFeasible(history, plan, limits) {
  *   removed = AU taken off days, redistributed = AU added back to days
  */
 export function optimizeToCeiling(history, plan, limits = planLimits(history)) {
-  if (evaluatePlan(history, plan, limits).withinLimits) {
+  // P1-6: enforce the 35% daily ramp BEFORE the early no-op return. A plan
+  // that violates the post-spike ramp (but not the daily ceilings or the
+  // weekly total) must still be fixed, e.g. [0,360,0,0,0,0,0] where day 2
+  // exceeds max(0, 0.30*base)*1.35. The restart floor convention: a day at
+  // or under the 30% floor restarts the next ramp from the floor, so the cap
+  // is max(prevLoad, base*0.3) * 1.35, disclosed in the panel.
+  const rampViolation = limits.ruleCaps.isPostSpike && plan.some((load, i) =>
+    i > 0 && load > 0 && load > rampCap(plan[i - 1], limits) + EPS
+  );
+  if (!rampViolation && evaluatePlan(history, plan, limits).withinLimits) {
     return { loads: [...plan], changed: false, removed: 0, redistributed: 0 };
   }
 

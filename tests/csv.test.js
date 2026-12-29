@@ -119,11 +119,13 @@ describe('parseCSV()', () => {
     assert.equal(rows[0].notes, '');
   });
 
-  test('handles extra fields beyond headers', () => {
+  test('rejects extra fields beyond headers with a quoting hint (P1-1)', () => {
     const text = 'date,load\n2026-01-01,500,extra1,extra2';
-    const { rows } = parseCSV(text);
-    assert.equal(rows[0].date, '2026-01-01');
-    assert.equal(rows[0].load, 500);
+    const { rows, errors } = parseCSV(text);
+    assert.equal(rows.length, 0);
+    assert.ok(errors.length > 0);
+    assert.match(errors[0], /fields but only \d+ columns/);
+    assert.match(errors[0], /double quotes/);
   });
 
   test('handles decimal loads', () => {
@@ -672,7 +674,9 @@ describe('escapeHtml()', () => {
 
   test('CSV with XSS payload in date column: raw data stays clean, escapeHtml neutralizes at sink', () => {
     // Raw data arrays must stay unmodified so CSV exports and analytics stay clean.
-    const text = 'date,load,injury\n<img src=x onerror=alert(1)>,500,0\n2026-01-02,600,1';
+    // P1-1: both rows use non-ISO date strings so the file stays on the legacy
+    // undated path (mixing dated and undated rows is now rejected upstream).
+    const text = 'date,load,injury\n<img src=x onerror=alert(1)>,500,0\nnot-a-date,600,1';
     const { rows } = parseCSV(text);
     const { dates } = rowsToLoadSeries(rows);
     // Raw date string is preserved as-is (not mutated at the source)

@@ -62,11 +62,20 @@ test('computeTriage: danger athlete leads and the roster is ranked by score', ()
 test('computeTriage: uses rule-based ceiling with personal cap', () => {
   const t = computeTriage([athlete('c', spiked)], MODEL);
   assert.ok(t.lead.personalCap !== undefined);
-  assert.ok(t.lead.ceilingNext !== null);
-  // Rule-based ceiling respects personal cap
-  const cap = computePersonalCap(spiked);
-  if (Number.isFinite(cap)) {
-    assert.ok(t.lead.ceilingNext <= cap + 0.1, `ceiling ${t.lead.ceilingNext} should be <= personal cap ${cap}`);
+  // P0-1: the spiked case is infeasible (even rest keeps ACWR above 1.30),
+  // so safeCeiling is null and the fallback is stored separately. A numeric
+  // ceiling must never be presented as safe for an infeasible day.
+  const dayOne = computeSafeDailyLoadCeiling(spiked, { days: 1, ruleBasedOnly: true, riskSupported: false }).ceilings[0];
+  if (dayOne.withinTarget) {
+    assert.ok(t.lead.ceilingNext !== null);
+    const cap = computePersonalCap(spiked);
+    if (Number.isFinite(cap)) {
+      assert.ok(t.lead.ceilingNext <= cap + 0.1, `ceiling ${t.lead.ceilingNext} should be <= personal cap ${cap}`);
+    }
+  } else {
+    assert.equal(t.lead.ceilingNext, null);
+    assert.ok(dayOne.fallbackAction === 'full_rest' || dayOne.fallbackAction === 'recovery');
+    assert.ok(Number.isFinite(dayOne.residualACWR));
   }
 });
 
@@ -101,7 +110,7 @@ test('formatVerdict: returns weekVsNormal fields and ceiling label', () => {
   const v = formatVerdict(computeTriage([athlete('x', varied(49))], MODEL));
   assert.ok(v.weekVsNormalLabel !== undefined);
   assert.ok(v.weekVsNormalDetail !== undefined);
-  assert.ok(v.ceilingLabel.includes('Highest load within limits') || v.ceilingLabel.includes('Minimum load'));
+  assert.ok(v.ceilingLabel.includes('Highest load within limits') || v.ceilingLabel.includes('No load within limits'));
   assert.ok(v.ceilingDetail.length > 0);
 });
 

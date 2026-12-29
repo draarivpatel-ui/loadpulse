@@ -281,15 +281,15 @@ describe('precisionRecallAtThreshold()', () => {
     assert.equal(r.fn, 1);
   });
 
-  test('no positives predicted: precision is 0', () => {
+  test('no positives predicted: precision is null (N/A), never 0.000 on 0/0 (P1-3)', () => {
     const r = precisionRecallAtThreshold([0.1, 0.2], [1, 1], 0.5);
-    assert.equal(r.precision, 0);
+    assert.equal(r.precision, null);
     assert.equal(r.recall, 0);
   });
 
-  test('no actual positives: recall is 0', () => {
+  test('no actual positives: recall is null (N/A), never 0.000 on 0/0 (P1-3)', () => {
     const r = precisionRecallAtThreshold([0.9, 0.8], [0, 0], 0.5);
-    assert.equal(r.recall, 0);
+    assert.equal(r.recall, null);
     assert.equal(r.precision, 0);
   });
 
@@ -1376,8 +1376,8 @@ describe('brierSkillScore()', () => {
     assert.ok(Math.abs(bss - (1 - 0.10 / 0.15)) < 1e-15);
   });
 
-  test('returns 0 when climatology brier is zero', () => {
-    assert.equal(brierSkillScore(0.1, 0), 0);
+  test('returns null when climatology brier is zero (undefined denominator, P1-3)', () => {
+    assert.equal(brierSkillScore(0.1, 0), null);
   });
 
   test('known value: brier=0.05, climatology=0.20 -> BSS = 0.75', () => {

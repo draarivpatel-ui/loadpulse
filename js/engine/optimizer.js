@@ -590,8 +590,16 @@ export function describeShortfall(c, { targetRisk = TARGET_RISK, maxSafeACWR = S
   const limitText = riskApplied
     ? `no load meets \u2264 ${(targetRisk * 100).toFixed(0)}% risk and ACWR \u2264 ${maxSafeACWR.toFixed(2)}. `
     : `no load meets ACWR \u2264 ${maxSafeACWR.toFixed(2)} within the hard caps. `;
+  // P0-1: reference the actual fallback action and its residual ACWR. When
+  // full rest is the fallback, say so directly instead of naming a "minimum
+  // tested" load that ignores the tested zero.
+  if (c.fallbackAction === 'full_rest') {
+    return limitText
+      + `Even full rest yields ${reading(c.restRisk, c.restACWR)}; the residual excess above the bound is unavoidable.`;
+  }
+  const shownLoad = c.fallbackLoad ?? c.ceilingLoad;
   return limitText
-    + `The minimum tested ${formatCeiling(c.ceilingLoad)} AU still yields ${reading(c.predictedRisk, c.projectedACWR)}; `
+    + `The lowest tested load ${formatCeiling(shownLoad)} AU yields ${reading(c.predictedRisk, c.projectedACWR)}; `
     + `full rest yields ${reading(c.restRisk, c.restACWR)}.`;
 }
 
@@ -1128,43 +1136,75 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
           chosenLoad = minSafeLoad;
         }
       } else {
-        // Case C: extreme red-zone where even minSafeLoad exceeds maxSafeACWR.
-        // Pick the load minimizing projected ACWR (monotonic taper out of danger).
-        let minAcwrIdx = 0;
-        for (let i = 1; i < gridEvals.length; i++) {
+        // Case C: extreme red-zone where no tested load meets the ACWR bound.
+        // P0-1: evaluate full rest explicitly alongside the grid and pick the
+        // load minimizing the projected ACWR (monotonic taper out of danger).
+        // Rest is always a candidate, even below the floor.
+        const restEvalC = evaluateCandidate(0);
+        let bestLoadC = 0;
+        let bestAcwrC = restEvalC.acwr ?? Infinity;
+        for (let i = 0; i < gridEvals.length; i++) {
           const aCur = gridEvals[i].acwr ?? Infinity;
-          const aBest = gridEvals[minAcwrIdx].acwr ?? Infinity;
-          if (aCur < aBest) minAcwrIdx = i;
+          if (aCur < bestAcwrC) { bestAcwrC = aCur; bestLoadC = gridLoads[i]; }
         }
-        chosenLoad = Math.max(minSafeLoad, Math.min(maxSearchLoad, Math.floor(gridLoads[minAcwrIdx] * 10) / 10));
+        chosenLoad = Math.max(0, Math.min(maxSearchLoad, Math.floor(bestLoadC * 10) / 10));
       }
     }
 
     const finalEv = evaluateCandidate(chosenLoad);
     const restEv = evaluateCandidate(0);
-    const excess = (e) => Math.max(0, e.risk / targetRisk - 1) + Math.max(0, (e.acwr ?? 0) / maxSafeACWR - 1);
+
+    // P0-1: rule-only purity. In ruleBasedOnly / unsupported-risk mode, NEVER
+    // read model probabilities for the decision. The fallback is chosen
+    // deterministically from the transparent rule violation (ACWR excess)
+    // alone. Model risk is displayed separately and never constrains.
+    const ruleExcess = (e) => Math.max(0, (e.acwr ?? 0) / maxSafeACWR - 1);
+    const excess = ruleBasedOnly
+      ? ruleExcess
+      : (e) => Math.max(0, e.risk / targetRisk - 1) + ruleExcess(e);
+
+    // P0-1: unified infeasible result. When no load meets the rules, the safe
+    // ceiling is null (never a number presented as safe in tables/exports).
+    // The fallback action and projected residual ACWR are stored separately,
+    // distinguishing unavoidable residual excess from a coach exceeding a
+    // feasible cap.
+    const feasible = finalEv.feasible;
+    const restStrictlyBetter = excess(restEv) < excess(finalEv) - 1e-12;
+    const fallbackLoad = feasible ? null : (restStrictlyBetter ? 0 : chosenLoad);
+    const fallbackEv = feasible ? null : (restStrictlyBetter ? restEv : finalEv);
+    // P0-1: the fallback action is full rest whenever the fallback load is 0,
+    // whether rest won the comparison or the min-ACWR candidate was already 0.
+    const fallbackAction = feasible ? null : (fallbackLoad === 0 ? 'full_rest' : 'recovery');
 
     // v25 (P1-1): with no usable model fit, every modeled-risk field is null
     // (never an invented percentage from unfitted zero weights).
     ceilings.push({
       day: d + 1,
       ceilingLoad: chosenLoad,
+      safeCeiling: feasible ? chosenLoad : null,
       predictedRisk: riskSupported ? finalEv.risk : null,
       predictedRiskUpper95: riskSupported ? finalEv.upper95 : null,
       projectedACWR: finalEv.acwr,
-      withinTarget: finalEv.feasible,
-      gaps: finalEv.feasible ? findGaps(chosenLoad, (load) => evaluateCandidate(load).feasible) : [],
+      withinTarget: feasible,
+      gaps: feasible ? findGaps(chosenLoad, (load) => evaluateCandidate(load).feasible) : [],
       restRisk: riskSupported ? restEv.risk : null,
       restACWR: restEv.acwr,
-      recoveryLoad: finalEv.feasible || excess(finalEv) <= excess(restEv) ? chosenLoad : 0,
+      recoveryLoad: feasible ? chosenLoad : fallbackLoad,
+      fallbackAction,
+      fallbackLoad,
+      residualACWR: feasible ? null : fallbackEv.acwr,
     });
 
-    // Advance causal state for next day
-    curAcute = finalEv.nextAcute;
-    curChronic = finalEv.nextChronic;
-    curCumSum += chosenLoad;
-    curFatigue = finalEv.nextFatigue;
-    recentWindow.push(chosenLoad);
+    // P0-1: advance the projection on the ACTUAL fallback load, not the failed
+    // candidate. When the advice is full rest, the next day's projection must
+    // assume rest was taken.
+    const advanceLoad = feasible ? chosenLoad : fallbackLoad;
+    const advanceEv = feasible ? finalEv : fallbackEv;
+    curAcute = advanceEv.nextAcute;
+    curChronic = advanceEv.nextChronic;
+    curCumSum += advanceLoad;
+    curFatigue = advanceEv.nextFatigue;
+    recentWindow.push(advanceLoad);
     if (recentWindow.length > 6) recentWindow.shift();
   }
 

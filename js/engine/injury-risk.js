@@ -248,15 +248,13 @@ export function bootstrapCI(predictions, labels, opts = {}) {
   }
 
   // P1-4: When 0 events, AUC and BSS are undefined. Return null, never 0.5.
+  // P1-3 (v29): Brier CI is computed from nonempty resamples INDEPENDENTLY of
+  // AUC. When no events occur, the Brier point estimate is still defined (it
+  // measures squared error against all-zero labels), so the CI proceeds through
+  // the normal bootstrap path below rather than collapsing to [point, point].
   if (nEvents === 0) {
-    return {
-      auc: { point: null, low: null, high: null },
-      brier: { point: pointBrier, low: pointBrier, high: pointBrier },
-      nEvents: 0,
-      nSamples: m,
-      lowConfidence: true,
-      method: `${blockLength}-day block bootstrap`,
-    };
+    // Fall through to the bootstrap below: Brier is defined even with 0 events.
+    // AUC stays null (single-class), but Brier resamples normally.
   }
 
   const rng = mulberry32(seed);
@@ -320,8 +318,13 @@ export function bootstrapCI(predictions, labels, opts = {}) {
     brierHigh = brierSamples[brierHiIdx];
   }
 
-  // Low-confidence flag: fewer than 10 positive events OR AUC CI width > 0.25
-  const lowConfidence = nEvents < 10 || (aucHigh !== null && aucLow !== null && (aucHigh - aucLow) > 0.25);
+  // P1-3 (v29): low-confidence flag gates on BOTH classes. Fewer than 10
+  // positives OR fewer than 10 negatives (including the 12/12 all-positive
+  // case) means a class is too sparse for reliable inference. Also flags when
+  // the AUC CI is wide.
+  const nNonEvents = m - nEvents;
+  const lowConfidence = nEvents < 10 || nNonEvents < 10
+    || (aucHigh !== null && aucLow !== null && (aucHigh - aucLow) > 0.25);
 
   return {
     auc: { point: pointAuc, low: aucLow, high: aucHigh },
@@ -393,10 +396,10 @@ export function loaoCrossValidate(athleteData, opts = {}) {
       brierCI: ci.brier,
       baselineBrier,
       trainPrevalence,
-      bss: ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier),
+      bss: brierSkillScore(ci.brier.point, baselineBrier),
       ece: calCurve.ece,
       calibrationCurve: calCurve.bins,
-      beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+      beatsBaseline: ci.brier.point !== null && baselineBrier !== null ? ci.brier.point < baselineBrier : null,
       nEvents: ci.nEvents,
       nSamples: ci.nSamples,
       lowConfidence: ci.lowConfidence,
@@ -571,10 +574,15 @@ export function rocAUC(scores, labels) {
 /**
  * Compute precision, recall, and F1 at a given threshold.
  *
+ * P1-3 (v29): undefined fractional metrics return null (displayed as N/A),
+ * never 0.000 on a 0/0 denominator. Precision is null when no positive
+ * predictions were made (tp+fp=0); recall is null when there are no actual
+ * positives (tp+fn=0); F1 is null when either input is null.
+ *
  * @param {number[]} scores - predicted probabilities
  * @param {number[]} labels - binary labels
  * @param {number} threshold - classification threshold
- * @returns {{precision: number, recall: number, f1: number, tp: number, fp: number, tn: number, fn: number}}
+ * @returns {{precision: number|null, recall: number|null, f1: number|null, tp: number, fp: number, tn: number, fn: number}}
  */
 export function precisionRecallAtThreshold(scores, labels, threshold) {
   let tp = 0, fp = 0, tn = 0, fn = 0;
@@ -586,9 +594,11 @@ export function precisionRecallAtThreshold(scores, labels, threshold) {
     else if (pred === 0 && actual === 0) tn++;
     else fn++;
   }
-  const precision = tp + fp === 0 ? 0 : tp / (tp + fp);
-  const recall = tp + fn === 0 ? 0 : tp / (tp + fn);
-  const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+  const precision = tp + fp === 0 ? null : tp / (tp + fp);
+  const recall = tp + fn === 0 ? null : tp / (tp + fn);
+  const f1 = precision === null || recall === null || precision + recall === 0
+    ? null
+    : (2 * precision * recall) / (precision + recall);
   return { precision, recall, f1, tp, fp, tn, fn };
 }
 
@@ -685,6 +695,10 @@ export function computeCalibrationCurve(predicted, actual, numBins = 10) {
  * BSS > 0 means the model beats climatology; BSS = 1 is perfect.
  *
  * P1-4: Returns null when either input is null (e.g. 0 events in split).
+ * P1-3 (v29): Returns null (not 0) when the reference Brier is zero or
+ * negative, since BSS is undefined with a zero denominator. BSS is defined
+ * whenever both Brier scores are finite and the reference is positive,
+ * independently of whether AUC is defined.
  *
  * @param {number|null} modelBrier - model Brier score
  * @param {number|null} climatologyBrier - climatology (base-rate) Brier score
@@ -693,7 +707,8 @@ export function computeCalibrationCurve(predicted, actual, numBins = 10) {
 export function brierSkillScore(modelBrier, climatologyBrier) {
   if (modelBrier === null || modelBrier === undefined) return null;
   if (climatologyBrier === null || climatologyBrier === undefined) return null;
-  if (climatologyBrier <= 0) return 0;
+  if (!Number.isFinite(modelBrier) || !Number.isFinite(climatologyBrier)) return null;
+  if (!(climatologyBrier > 0)) return null;
   return 1 - modelBrier / climatologyBrier;
 }
 
@@ -837,7 +852,7 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
   const bins = hasFit && hasTest ? calibrationBins(pMasked, yMasked, 10) : [];
   const calCurve = hasFit && hasTest ? computeCalibrationCurve(pMasked, yMasked, 10) : { bins: [], ece: null };
   // P1-4: When 0 events in the evaluation split, BSS is null (not a fake number)
-  const bss = !hasFit || !hasTest || ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = hasFit && hasTest
     ? thresholds.map((t) => ({
         threshold: t,
@@ -856,7 +871,7 @@ export function evaluateModelHeldOut(acwrValues, injuryLabels, opts = {}) {
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: !hasFit || !hasTest || ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+    beatsBaseline: ci.brier.point !== null && baselineBrier !== null ? ci.brier.point < baselineBrier : null,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -1056,7 +1071,7 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
   const bins = hasFit && hasTest ? calibrationBins(pMasked, yMasked, 10) : [];
   const calCurve = hasFit && hasTest ? computeCalibrationCurve(pMasked, yMasked, 10) : { bins: [], ece: null };
   // P1-4: When 0 events in the evaluation split, BSS is null
-  const bss = !hasFit || !hasTest || ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier);
+  const bss = brierSkillScore(ci.brier.point, baselineBrier);
   const prAtThresholds = hasFit && hasTest
     ? thresholds.map((t) => ({
         threshold: t,
@@ -1075,7 +1090,7 @@ export function evaluateMultiFeatureHeldOut(featureMatrix, injuryLabels, opts = 
     bss,
     ece: calCurve.ece,
     calibrationCurve: calCurve.bins,
-    beatsBaseline: !hasFit || !hasTest || ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+    beatsBaseline: ci.brier.point !== null && baselineBrier !== null ? ci.brier.point < baselineBrier : null,
     auc: ci.auc.point,
     aucCI: ci.auc,
     nEvents: ci.nEvents,
@@ -1158,10 +1173,10 @@ export function loaoCrossValidateMultiFeature(athleteData, opts = {}) {
       brierCI: ci.brier,
       baselineBrier,
       trainPrevalence,
-      bss: ci.nEvents === 0 ? null : brierSkillScore(ci.brier.point, baselineBrier),
+      bss: brierSkillScore(ci.brier.point, baselineBrier),
       ece: calCurve.ece,
       calibrationCurve: calCurve.bins,
-      beatsBaseline: ci.nEvents === 0 ? null : ci.brier.point < baselineBrier,
+      beatsBaseline: ci.brier.point !== null && baselineBrier !== null ? ci.brier.point < baselineBrier : null,
       nEvents: ci.nEvents,
       nSamples: ci.nSamples,
       lowConfidence: ci.lowConfidence,

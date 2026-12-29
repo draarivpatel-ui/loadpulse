@@ -175,7 +175,9 @@ export function computeTriage(athletes, model = {}) {
     lead: {
       ...top,
       recentAvg: recent.reduce((a, b) => a + b, 0) / recent.length,
-      ceilingNext: ceilings[0]?.ceilingLoad ?? null,
+      // P0-1: use safeCeiling (null when no load meets the rules) so an
+      // infeasible day never exports a number presented as safe.
+      ceilingNext: ceilings[0]?.safeCeiling ?? null,
       limit: ceilings[0] ?? null,
       missedDays: ceilings.filter((c) => !c.withinTarget).length,
       ceilingAvg: ceilings.length > 0 ? avgCeiling : null,
@@ -226,8 +228,11 @@ export function formatVerdict(triage) {
   const verb = { low: 'Build, ', sweet: 'Hold, ' }[lead.zone];
 
   let action;
-  if (lead.zone === 'unknown' || lead.ceilingNext === null) action = 'Log more sessions';
-  else if (noSafeLoad) action = lead.limit.recoveryLoad === 0 ? 'Full rest tomorrow' : 'Recovery only tomorrow';
+  if (lead.zone === 'unknown' || (lead.ceilingNext === null && !noSafeLoad)) action = 'Log more sessions';
+  // P0-1: use the shared fallbackAction field so every surface (overview,
+  // Auto-Suggest, composer, roster, print, exports) produces the identical
+  // decision for the same infeasible day.
+  else if (noSafeLoad) action = lead.limit.fallbackAction === 'full_rest' ? 'Full rest tomorrow' : 'Recovery only tomorrow';
   else if (lead.ceilingNext < 1) action = 'Full rest tomorrow';
   else if (gaps) action = `${verb ?? ''}${verb ? 'ceiling' : 'Ceiling'} ${cap} AU tomorrow`;
   else if (verb) action = `${verb}up to ${cap} AU tomorrow`;
@@ -284,8 +289,10 @@ export function formatVerdict(triage) {
       ? `Projected if last week repeats. Cohort baseline: ${formatPct(baseline)}.`
       : 'Modeled risk is experimental and not used for the cap.',
     noSafeLoad,
-    ceilingLabel: noSafeLoad ? 'Minimum load tested' : 'Highest load within limits',
-    ceiling: cap,
+    // P0-1: when no load qualifies, say so plainly instead of labeling a
+    // failed candidate as a "minimum tested" ceiling.
+    ceilingLabel: noSafeLoad ? 'No load within limits' : 'Highest load within limits',
+    ceiling: noSafeLoad ? 'None' : cap,
     ceilingDetail: ceilingDetail(lead, noSafeLoad, modelGated),
     warning,
     note: notes.join(' '),

@@ -306,8 +306,8 @@ describe('doc-parity: README.md matches live engine output', () => {
     }
   });
 
-  test('cache version is loadpulse-v28', () => {
-    assert.ok(README.includes('loadpulse-v28'), 'README must reference loadpulse-v28 cache');
+  test('cache version is loadpulse-v29', () => {
+    assert.ok(README.includes('loadpulse-v29'), 'README must reference loadpulse-v29 cache');
     assert.ok(!README.includes('loadpulse-v21'), 'README must not reference loadpulse-v21 cache');
   });
 
@@ -414,8 +414,8 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     }
   });
 
-  test('cache version is loadpulse-v28', () => {
-    assert.ok(DEVPOST.includes('loadpulse-v28'), 'DEVPOST must reference loadpulse-v28 cache');
+  test('cache version is loadpulse-v29', () => {
+    assert.ok(DEVPOST.includes('loadpulse-v29'), 'DEVPOST must reference loadpulse-v29 cache');
     assert.ok(!DEVPOST.includes('loadpulse-v21'), 'DEVPOST must not reference loadpulse-v21 cache');
   });
 
