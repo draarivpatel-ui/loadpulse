@@ -167,50 +167,72 @@ strong, b { font-weight: 700; }
 }
 
 /* ---------- Coach actions (share link + print sheet) ---------- */
-/* v30: Coach Decision Summary banner at the top of the Overview. */
+/* Session preview and the real-runner finding share one decision board. */
 .coach-summary {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  background: var(--bg-elevated);
+  color: var(--text);
+  border-inline: 1px solid var(--border);
+}
+.coach-summary > div { padding: 16px 24px; min-width: 0; }
+.board .coach-summary :focus-visible { outline-color: var(--text); }
+.session-inputs, .session-inputs label {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 14px 20px;
-  margin-bottom: 20px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-left: 4px solid var(--sweet);
-  border-radius: 6px;
-}
-.coach-summary[data-kind="rest"] { border-left-color: var(--danger); }
-.coach-summary[data-kind="unknown"] { border-left-color: var(--caution); }
-.coach-summary-main { flex: 1 1 320px; min-width: 0; }
-.coach-summary-status {
-  font-size: 0.8125rem;
+  gap: 8px;
   font-weight: 600;
-  color: var(--text-secondary);
-  margin: 0 0 2px;
+  font-size: 0.9375rem;
 }
-.coach-summary-decision {
-  font-family: var(--font-data);
-  font-size: 1.25rem;
-  font-weight: 700;
-  line-height: 1.2;
+.session-inputs :is(input, select) {
   color: var(--text);
-  margin: 0 0 4px;
+  background: var(--bg);
+  min-height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: 2px;
+  font: 600 1rem var(--font);
+  padding: 4px 8px;
 }
-.coach-summary-rule-trace {
-  font-size: 0.8125rem;
+.session-inputs input { width: 5rem; }
+.session-inputs select { width: 4rem; }
+.coach-summary-decision {
+  display: block;
+  font: 700 1.375rem/1.2 var(--font-data);
+  margin: 8px 0 4px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.coach-summary-decision.over-cap { color: var(--caution); }
+.coach-summary-status, .coach-summary-rule-trace {
+  font-size: 0.875rem;
   line-height: 1.4;
   color: var(--text-muted);
   margin: 0;
-  font-variant-numeric: tabular-nums;
 }
+.coach-summary-rule-trace summary {
+  cursor: pointer;
+  color: var(--text);
+  padding: 8px 0;
+  font-weight: 600;
+}
+.coach-summary-rule-trace p { overflow-wrap: anywhere; }
 .coach-summary-actions {
   display: flex;
+  align-content: center;
+  align-items: center;
+  border-left: 1px solid var(--border);
   flex-wrap: wrap;
   gap: 10px;
   min-width: 0;
   max-width: 100%;
+}
+#alert-takeaway { margin: 0; line-height: 1.4; }
+#alert-takeaway strong { display: block; font: 700 1.375rem/1.2 var(--font-data); margin-bottom: 4px; }
+@media (max-width: 800px) {
+  .coach-summary { grid-template-columns: 1fr; }
+  .coach-summary > div { padding: 12px 16px; }
+  .coach-summary-actions { border-left: 0; border-top: 1px solid var(--border); }
 }
 .coach-summary-actions .btn {
   min-height: 44px;
@@ -253,8 +275,8 @@ strong, b { font-weight: 700; }
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--caution);
-  border: 1px solid var(--caution);
+  color: var(--board-caution);
+  border: 1px solid currentColor;
   vertical-align: middle;
 }
 .missing-label {
@@ -408,7 +430,7 @@ strong, b { font-weight: 700; }
 }
 .board-headline { min-width: 0; }
 .board-athlete {
-  display: block;
+  display: inline-block;
   font-family: var(--font-data);
   font-size: clamp(1rem, 2vw, 1.25rem);
   font-weight: 600;
@@ -445,6 +467,7 @@ strong, b { font-weight: 700; }
   line-height: 1.05;
   color: var(--board-text);
 }
+#verdict-week-vs-normal { font-size: clamp(1.75rem, 2.3vw, 2.25rem); }
 .board-value small { font-size: 1.25rem; font-weight: 600; }
 .board-value[data-zone="danger"] { color: var(--board-danger); }
 .board-value[data-zone="caution"] { color: var(--board-caution); }
@@ -1143,8 +1166,8 @@ strong, b { font-weight: 700; }
 }
 .warning-badge.low-confidence {
   background: var(--caution-subtle);
-  color: var(--caution);
-  border: 1px solid var(--caution);
+  color: var(--board-caution);
+  border: 1px solid currentColor;
 }
 .warning-badge.close-call {
   background: var(--danger-subtle);
@@ -1169,7 +1192,7 @@ strong, b { font-weight: 700; }
   margin-top: 0;
 }
 
-#real-runners-panel { scroll-margin-top: 116px; }
+#benchmark-title { scroll-margin-top: 116px; }
 .alert-study { margin-bottom: 20px; font-size: 0.9375rem; line-height: 1.45; }
 .alert-study p { margin: 0; }
 .alert-comparison {
@@ -1189,6 +1212,30 @@ strong, b { font-weight: 700; }
 .alert-track { flex-basis: 100%; height: 8px; background: var(--bg-subtle); }
 .alert-track > span { display: block; height: 100%; background: var(--low); }
 .alert-rate + .alert-rate .alert-track > span { background: var(--caution); }
+
+/* Common symmetric scale for both flagged minus unflagged intervals. */
+.rate-gap { border-top: 1px solid var(--border); padding-top: 12px; margin-top: 12px; }
+.rate-gap strong { font: 700 1.25rem/1.4 var(--font-data); }
+.gap-plot { position: relative; height: 24px; margin: 6px 8px 0; }
+.gap-plot::before, .gap-plot::after, .gap-plot span, .gap-plot i {
+  position: absolute;
+  content: "";
+  background: var(--border);
+}
+.gap-plot::before { inset: 12px 0 auto; height: 1px; }
+.gap-plot::after { inset: 0 auto 0 50%; width: 1px; }
+.gap-plot span { top: 10px; height: 5px; background: var(--low); }
+.gap-plot i {
+  top: 6px;
+  margin-left: -6px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text);
+}
+.gap-axis { display: grid; grid-template-columns: repeat(3, 1fr); font-size: 0.8125rem; margin-bottom: 6px; }
+.gap-axis span:nth-child(2) { text-align: center; }
+.gap-axis span:last-child { text-align: right; }
 
 /* ---------- Comparison table ---------- */
 .comparison-table-container {
@@ -1372,7 +1419,7 @@ strong, b { font-weight: 700; }
   .board h1 { font-size: clamp(2rem, 8vw, 3rem); }
   .board-athlete { font-size: 0.9375rem; }
   .board-cta { width: 100%; padding: 0; }
-  .board-cta .btn { flex: 1; }
+  .board-cta .btn { flex: 1; padding-inline: 8px; white-space: normal; }
   .board-lanes > div { padding: 10px 10px 12px 16px; }
   .board-lanes .board-value { font-size: 2.5rem; }
   .triage-caveat { padding: 12px 16px 0; }

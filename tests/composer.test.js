@@ -548,7 +548,8 @@ describe('composer: markup and wiring', () => {
 
   test('every precached file exists on disk', () => {
     const files = [...SW.slice(SW.indexOf('const ASSETS'), SW.indexOf('];')).matchAll(/^ {2}'([^']+)'/gm)].map((m) => m[1]);
-    assert.equal(files.length, 35);
+    assert.equal(files.length, 36);
+    assert.equal(new Set(files).size, files.length);
     for (const f of files) if (f !== './') assert.ok(read(f).length > 0, f);
   });
 

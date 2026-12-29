@@ -61,35 +61,46 @@
         <button id="back-to-demo-btn" class="btn btn-outline" type="button" style="margin-left:12px">Back to demo roster</button>
       </div>
 
-      <!-- v30: Coach Decision Summary banner -->
-      <section id="coach-decision-summary" class="coach-summary" aria-label="Coach decision summary" aria-live="polite" hidden>
-        <div class="coach-summary-main">
-          <p class="coach-summary-status" id="coach-summary-status"></p>
-          <p class="coach-summary-decision" id="coach-summary-decision"></p>
-          <p class="coach-summary-rule-trace" id="coach-summary-rule-trace"></p>
-        </div>
-        <div class="coach-summary-actions" role="group" aria-label="Decision actions">
-          <button id="coach-summary-optimize" class="btn btn-primary" type="button">Auto-Optimize Taper</button>
-          <button id="coach-summary-benchmark" class="btn btn-outline" type="button">74-Runner Benchmark</button>
-        </div>
-      </section>
-
-      <section id="sideline-verdict" class="board" aria-labelledby="verdict-title" aria-live="polite">
+      <section id="sideline-verdict" class="board" aria-labelledby="verdict-title">
         <div class="board-strip">
           <span id="verdict-zone"></span>
           <span id="verdict-asof"></span>
         </div>
         <div class="board-body">
-          <div class="board-headline">
+          <div class="board-headline" aria-live="polite">
             <span id="verdict-name" class="board-athlete"></span>
             <span id="verdict-demo-badge" class="demo-badge" hidden>Demo</span>
             <h1 id="verdict-title"><span id="verdict-action"></span></h1>
           </div>
           <div class="board-cta">
-            <button id="verdict-taper" class="btn btn-board" type="button">Open Taper Plan</button>
+            <button id="coach-summary-optimize" class="btn btn-board" type="button">Auto-Optimize Taper</button>
             <button id="verdict-risk" class="btn btn-board-outline" type="button">Inspect Risk</button>
           </div>
         </div>
+        <section id="coach-decision-summary" class="coach-summary" aria-label="Coach decision summary" hidden>
+          <div class="coach-summary-main">
+            <div id="session-check" hidden>
+              <div class="session-inputs">
+                <label>Minutes <input id="session-minutes" type="number" inputmode="numeric" min="1" max="1440" step="1" value="45"></label>
+                <span aria-hidden="true">&times;</span>
+                <label>Effort <select id="session-effort">
+                  <option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option>
+                  <option>6</option><option>7</option><option>8</option><option>9</option><option>10</option>
+                </select> / 10</label>
+              </div>
+              <output class="coach-summary-decision" id="coach-summary-decision" for="session-minutes session-effort"></output>
+              <p class="coach-summary-status" id="coach-summary-status">Preview one session as the full day. Your taper stays unchanged.</p>
+            </div>
+            <details class="coach-summary-rule-trace">
+              <summary>How the limit was set</summary>
+              <p id="coach-summary-rule-trace"></p>
+            </details>
+          </div>
+          <div class="coach-summary-actions">
+            <p id="alert-takeaway"></p>
+            <button id="coach-summary-benchmark" class="btn btn-outline" type="button">74-Runner Benchmark</button>
+          </div>
+        </section>
         <dl class="board-lanes">
           <div>
             <dt>EWMA ACWR</dt>
@@ -145,7 +156,7 @@
       </div>
 
       <div class="card">
-        <h2>Real-World Benchmark (74 Competitive Runners, CC0)</h2>
+        <h2 id="benchmark-title">Real-World Benchmark (74 Competitive Runners, CC0)</h2>
         <div id="real-runners-panel" class="comparison-table-container"></div>
         <p class="table-note">Precomputed from the weekly dataset at doi:10.34894/UWU9PV (Lovdal, Azzopardi, den Hartigh, Int. J. Sports Physiol. Perform., 2021, CC0-1.0). Reproduce with <code>node scripts/build-real-runners.mjs</code>. No external analytics requests; offline after install.</p>
       </div>

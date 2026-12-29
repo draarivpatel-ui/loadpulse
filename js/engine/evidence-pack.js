@@ -199,6 +199,8 @@ export function buildEvidencePayload(opts = {}) {
       weeklyDistanceAlerts: {
         definition: 'Last week km divided by mean km in the two prior weeks, strictly above each cutoff on matched event-days. Descriptive only. The planner uses daily EWMA.',
         counts: weeklyAlertCounts(),
+        rateMethod: 'Flagged minus unflagged injury proportions on matched event-days. Paired percentile 95% intervals resample whole runners with replacement, seed 42.',
+        rateContrasts: REAL_RUNNERS_SUMMARY.alertRateContrasts.map((row) => ({ ...row })),
       },
       acwrBands: bands.map((b) => ({
         label: b.label,

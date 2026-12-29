@@ -48,6 +48,7 @@ import {
 } from './charts/charts.js';
 import { renderTaperChart } from './charts/taper-chart.js';
 import { renderRTPChart } from './charts/rtp-chart.js';
+import { sessionCheck } from './ui/session-check.js';
 import { initTheme } from './ui/theme.js';
 import { GuidedDemo } from './ui/demo.js';
 import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
@@ -700,11 +701,7 @@ function openVerdictAthlete(tab) {
   $(`tab-${tab}`).scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
-/**
- * v30: Render the Coach Decision Summary banner at the top of the Overview.
- * Shows status, the rule-based safe ceiling (or rest/recovery fallback), the
- * exact why-this-limit-fired rule trace, and one-click jump buttons.
- */
+/** Keep the session preview on the same athlete and cap as the board. */
 function renderCoachSummary(triage) {
   const el = $('coach-decision-summary');
   if (!el) return;
@@ -739,12 +736,19 @@ function renderCoachSummary(triage) {
   $('coach-summary-optimize').textContent = state.plan.hasEdits(lead.id)
     ? 'Resume Edited Taper' : summary.jumps.optimize.label;
 
-  const statusEl = $('coach-summary-status');
-  const decisionEl = $('coach-summary-decision');
-  const traceEl = $('coach-summary-rule-trace');
-  if (statusEl) statusEl.textContent = `${summary.athleteName}: ${summary.statusLine}`;
-  if (decisionEl) decisionEl.textContent = summary.decisionLine;
-  if (traceEl) traceEl.textContent = `Why: ${summary.ruleTrace.detail}`;
+  $('coach-summary-rule-trace').textContent = lead.zone === 'unknown'
+    ? formatVerdict(triage).action : summary.ruleTrace.detail;
+  const minutes = $('session-minutes');
+  const effort = $('session-effort');
+  const updateSession = () => {
+    const check = sessionCheck(lead, minutes.valueAsNumber, Number(effort.value));
+    $('session-check').hidden = !check;
+    const output = $('coach-summary-decision');
+    output.textContent = check?.message ?? '';
+    output.classList.toggle('over-cap', check?.remaining < 0);
+  };
+  minutes.oninput = effort.oninput = updateSession;
+  updateSession();
 }
 
 /* ============================================================
@@ -951,6 +955,25 @@ function renderRealRunnersPanel() {
   const fmtPct = (r) => `${(r * 100).toFixed(2)}%`;
 
   const alerts = weeklyAlertCounts(s);
+  $('alert-takeaway').innerHTML = `<strong>${alerts[0].missedEvents} of ${m.events} injuries went unflagged</strong>
+    We tested a weekly distance ratio above 1.30 in ${m.runners} of ${s.totalAthletes} runners. Use the cap to plan practice, not to clear an athlete.`;
+  const contrasts = s.alertRateContrasts;
+  const scale = Math.ceil(1000 * Math.max(...contrasts.flatMap((r) =>
+    [Math.abs(r.ci95Low), Math.abs(r.ci95High), Math.abs(r.difference)])));
+  const position = (rate) => 50 + 50 * rate * 1000 / scale;
+  const perThousand = (rate) => (1000 * rate).toFixed(1);
+  const signed = (rate) => (rate > 0 ? '+' : '') + perThousand(rate);
+  const interval = (r) => `
+    <div class="rate-gap">
+      <p>Injuries per 1,000 event-days</p>
+      <strong>${perThousand(r.flaggedRate)} flagged vs ${perThousand(r.unflaggedRate)} unflagged</strong>
+      <div class="gap-plot" aria-hidden="true">
+        <span style="left:${position(r.ci95Low)}%;right:${100 - position(r.ci95High)}%"></span>
+        <i style="left:${position(r.difference)}%"></i>
+      </div>
+      <div class="gap-axis" aria-hidden="true"><span>-${scale}</span><span>0</span><span>+${scale}</span></div>
+      <p>Difference <b>${signed(r.difference)}</b> (95% CI ${signed(r.ci95Low)} to ${signed(r.ci95High)})</p>
+    </div>`;
   const number = (n) => n.toLocaleString('en-US');
   const bar = (label, share, count, total) => `
     <div class="alert-rate">
@@ -961,8 +984,8 @@ function renderRealRunnersPanel() {
 
   el.innerHTML = `
     <section class="alert-study" aria-label="Weekly distance alerts">
-      <p><strong>Flagging only weekly distance ratios above 1.30 would miss ${alerts[0].missedEvents} of ${m.events} injury events.</strong>
-        Use workload changes to start a conversation. A quiet day on the dashboard cannot rule out injury.</p>
+      <p><strong>Raising the cutoff from 1.30 to 1.50 flags ${number(alerts[0].flaggedDays - alerts[1].flaggedDays)} fewer days but misses ${alerts[1].missedEvents - alerts[0].missedEvents} more injuries.</strong>
+        We divided last week's distance by the mean of the two prior weeks on ${number(m.eventDays)} event-days from ${m.runners} runners.</p>
       <div class="alert-comparison">
         ${alerts.map((a) => `
           <div>
@@ -970,10 +993,12 @@ function renderRealRunnersPanel() {
             ${bar('Event-days flagged', a.flagRate, a.flaggedDays, m.eventDays)}
             ${bar('Injuries flagged', a.eventCoverage, a.flaggedEvents, m.events)}
             <p>${number(a.flaggedWithoutEvent)} flagged days had no recorded injury. ${a.missedEvents} injuries went unflagged.</p>
+            ${interval(contrasts.find((r) => r.above === a.above))}
           </div>`).join('')}
       </div>
-      <p>These ${m.runners} runners had enough history to compare last week's distance with the average of the two previous weeks.
-        Training windows overlap within runners. This comparison does not test the planner's daily EWMA limit or show that reducing load prevents injuries.</p>
+      <p><strong>Both intervals include zero.</strong> Neither cutoff clearly separates days by injury rate.
+        Each dot shows the flagged rate minus the unflagged rate. Lines show 95% intervals from ${number(contrasts[0].resamples)} paired bootstrap samples.
+        We resampled whole runners because training windows overlap. This comparison does not test the planner's daily EWMA limit or show that reducing load prevents injuries.</p>
     </section>
     <div class="stat-grid" style="margin-bottom:16px">
       ${statCard('Runners', String(s.totalAthletes), 'competitive runners', 'sweet')}
@@ -2784,12 +2809,10 @@ function init() {
   });
 
   // Sideline board jumps
-  for (const [id, tab] of [['verdict-taper', 'optimizer'], ['verdict-risk', 'risk']]) {
-    $(id).addEventListener('click', () => {
-      demo.cancel();
-      openVerdictAthlete(tab);
-    });
-  }
+  $('verdict-risk').addEventListener('click', () => {
+    demo.cancel();
+    openVerdictAthlete('risk');
+  });
 
   // v30: Coach Decision Summary jump buttons
   const coachOptimizeBtn = $('coach-summary-optimize');
@@ -2803,9 +2826,9 @@ function init() {
   if (coachBenchmarkBtn) {
     coachBenchmarkBtn.addEventListener('click', () => {
       demo.cancel();
-      const panel = $('real-runners-panel');
+      const panel = $('benchmark-title');
       if (panel) {
-        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        panel.scrollIntoView({ block: 'start' });
         panel.setAttribute('tabindex', '-1');
         panel.focus({ preventScroll: true });
       }

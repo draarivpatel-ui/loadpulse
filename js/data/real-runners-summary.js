@@ -85,5 +85,25 @@ export const REAL_RUNNERS_SUMMARY = {
       "clusterCi95Low": 0.011530071673418511,
       "clusterCi95High": 0.021220527045769766
     }
+  ],
+  "alertRateContrasts": [
+    {
+      "above": 1.3,
+      "flaggedRate": 0.015036144578313253,
+      "unflaggedRate": 0.013621159350322425,
+      "difference": 0.0014149852279908282,
+      "resamples": 2000,
+      "ci95Low": -0.0011890861104586845,
+      "ci95High": 0.0043629957946274
+    },
+    {
+      "above": 1.5,
+      "flaggedRate": 0.016025161000449303,
+      "unflaggedRate": 0.013579227452059821,
+      "difference": 0.0024459335483894822,
+      "resamples": 2000,
+      "ci95Low": -0.0011709829892167616,
+      "ci95High": 0.006585959456704798
+    }
   ]
 };

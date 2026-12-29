@@ -57,9 +57,9 @@ const ZERO_LOADS = new Array(28).fill(0);
 const ENGINE_BASE_SHA256 = {
   'js/engine/banister.js': 'fa7f48fe0f68dc2f60bf76d78e140d7122f199b7ec67cb6e49591a7502862f98',
   'js/engine/datasets.js': 'e43d2096ed9ed746aea2eaae1640497b80d2f54426a73ad6f23d67adf282b6b3',
-  // Pin both v31 modules after the shared week and weekly alert changes.
+  // Pin the shared week and the v32 evidence pack with paired rate contrasts.
   'js/engine/plan-session.js': 'd7de5127a2a0f23440facb5caa1d0ffd6eabc4808bec86dacce748461dd9e620',
-  'js/engine/evidence-pack.js': 'b524407f0a568fc0d05bd405b687177ac73a5218b3dd83b71ae706e527a93c58',
+  'js/engine/evidence-pack.js': '4912bb2992544b752cd9c4c045d8aa36fb1c6228554c3723566c43b58f38c4f8',
   'LICENSE': '7c232d96fe3f7589c3b4830806743f1da9194ee0ea10ba34d8bab022e7052939',
 };
 
@@ -627,8 +627,8 @@ describe('rtp: integration with real preset datasets', () => {
 // ============================================================
 
 describe('rtp: static hygiene and wiring', () => {
-  test('sw.js bumps the cache to loadpulse-v31 with the prefix scoped', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v31'"));
+  test('sw.js bumps the cache to loadpulse-v32 with the prefix scoped', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v32'"));
     assert.ok(SW_JS.includes("const CACHE_PREFIX = 'loadpulse-'"));
     assert.ok(!SW_JS.includes('loadpulse-v20'));
   });
@@ -646,10 +646,10 @@ describe('rtp: static hygiene and wiring', () => {
   });
 
   test('version.js and package.json are bumped to v28', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '31.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v31'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v31'"));
-    assert.ok(PACKAGE_JSON.includes('"version": "31.0.0"'));
+    assert.ok(VERSION_JS.includes("VERSION = '32.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v32'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v32'"));
+    assert.ok(PACKAGE_JSON.includes('"version": "32.0.0"'));
   });
 
   test('index.html contains the RTP planner card with 7d/14d/21d buttons', () => {

@@ -18,7 +18,7 @@
 
 import { writeFileSync, unlinkSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const DOI = '10.34894/UWU9PV';
@@ -173,6 +173,56 @@ function pairedBootstrapDiff(scoresA, scoresB, labels, athleteIds, iterations = 
   const lo = diffs[Math.floor(0.025 * diffs.length)] ?? 0;
   const hi = diffs[Math.min(diffs.length - 1, Math.ceil(0.975 * diffs.length) - 1)] ?? 0;
   return { low: lo, high: hi };
+}
+
+// Pool event-days within each arm, drawing the same whole runners for both.
+// Each runner contributes four counts, so no row-level records ship to the app.
+export function alertRateContrast(ratios, labels, ids, above, iterations = 2000, seed = 42) {
+  if (ratios.length !== labels.length || ratios.length !== ids.length || !Number.isFinite(above)
+    || !Number.isSafeInteger(iterations) || iterations < 1) throw new Error('Invalid paired sample');
+  const runners = new Map();
+  for (let i = 0; i < ratios.length; i++) {
+    if (!Number.isFinite(ratios[i]) || ![0, 1].includes(labels[i]) || ids[i] == null) {
+      throw new Error('Invalid runner observation');
+    }
+    if (!runners.has(ids[i])) runners.set(ids[i], [0, 0, 0, 0]);
+    const counts = runners.get(ids[i]);
+    const offset = ratios[i] > above ? 0 : 2;
+    counts[offset]++;
+    counts[offset + 1] += labels[i];
+  }
+
+  const groups = [...runners.values()];
+  const rng = mulberry32(seed);
+  function rates(resample) {
+    let flagged = 0, hits = 0, quiet = 0, missed = 0;
+    for (let i = 0; i < groups.length; i++) {
+      const [a, b, c, d] = groups[resample ? Math.floor(rng() * groups.length) : i];
+      flagged += a;
+      hits += b;
+      quiet += c;
+      missed += d;
+    }
+    if (!flagged || !quiet) return null;
+    const flaggedRate = hits / flagged;
+    const unflaggedRate = missed / quiet;
+    return { flaggedRate, unflaggedRate, difference: flaggedRate - unflaggedRate };
+  }
+
+  const point = rates(false);
+  if (!point) throw new Error('Both flagged and unflagged days are required');
+  const samples = [];
+  for (let i = 0; i < iterations; i++) {
+    const draw = rates(true);
+    if (draw) samples.push(draw.difference);
+  }
+  if (!samples.length) throw new Error('No paired resamples with both groups');
+  samples.sort((a, b) => a - b);
+  return {
+    above, ...point, resamples: samples.length,
+    ci95Low: samples[Math.floor(0.025 * samples.length)],
+    ci95High: samples[Math.ceil(0.975 * samples.length) - 1],
+  };
 }
 
 /* ---------- Download file ---------- */
@@ -403,6 +453,8 @@ async function main() {
       description: 'Ratio AUC minus raw last-week km AUC on the same matched event-days, with a paired 95% athlete-bootstrap interval',
     },
     acwrBands,
+    alertRateContrasts: [1.3, 1.5].map((above) =>
+      alertRateContrast(ratioScores, ratioLabels, ratioAthleteIds, above)),
   };
 
   const moduleContent = `/**
@@ -439,7 +491,7 @@ export const REAL_RUNNERS_SUMMARY = ${JSON.stringify(summary, null, 2)};
   console.log(JSON.stringify(summary, null, 2));
 }
 
-main().catch((err) => {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((err) => {
   console.error('FATAL:', err.message);
   process.exit(1);
 });

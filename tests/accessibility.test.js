@@ -66,15 +66,15 @@ describe('P1-1: single <h1> in index.html', () => {
 
 // ---------- P1-2/3/4 & P2-1: Service Worker ----------
 describe('Service Worker (sw.js) lifecycle', () => {
-  test('cache name is loadpulse-v31', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v31'"), 'sw.js should use loadpulse-v31 cache');
+  test('cache name is loadpulse-v32', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v32'"), 'sw.js should use loadpulse-v32 cache');
     assert.ok(!SW_JS.includes("'loadpulse-v20'"), 'sw.js should not reference loadpulse-v20');
   });
 
-  test('version.js exports v26 constants', () => {
-    assert.ok(VERSION_JS.includes("'31.0.0'"), 'version.js should export 31.0.0');
-    assert.ok(VERSION_JS.includes("'v31'"), 'version.js should export v31 label');
-    assert.ok(VERSION_JS.includes("'loadpulse-v31'"), 'version.js should export loadpulse-v31 cache name');
+  test('version.js exports v32 constants', () => {
+    assert.ok(VERSION_JS.includes("'32.0.0'"), 'version.js should export 32.0.0');
+    assert.ok(VERSION_JS.includes("'v32'"), 'version.js should export v32 label');
+    assert.ok(VERSION_JS.includes("'loadpulse-v32'"), 'version.js should export loadpulse-v32 cache name');
   });
 
   test('skipWaiting is chained inside install waitUntil', () => {

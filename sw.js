@@ -4,7 +4,7 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v31';
+const CACHE_NAME = 'loadpulse-v32';
 const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [
@@ -34,6 +34,7 @@ const ASSETS = [
   'js/charts/rtp-chart.js',
   'js/charts/composer-chart.js',
   'js/ui/theme.js',
+  'js/ui/session-check.js',
   'js/ui/demo.js',
   'js/ui/export.js',
   'js/ui/share-link.js',
