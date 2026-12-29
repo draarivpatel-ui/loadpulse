@@ -27,6 +27,8 @@ import { validatePlan, projectACWR, computeSafeDailyLoadCeiling, describeShortfa
 import { PlanSession } from './engine/plan-session.js';
 import { computeHeadToHead } from './engine/compare.js';
 import { computeTriage, formatVerdict, formatCeiling, ZONE_LABELS } from './engine/triage.js';
+import { buildCoachSummary } from './engine/coach-summary.js';
+import { buildEvidencePack } from './engine/evidence-pack.js';
 import {
   computeRosterTriage, buildRosterTriageCsv, formatViolationLabel, violationClass,
 } from './engine/roster-triage.js';
@@ -698,6 +700,51 @@ function openVerdictAthlete(tab) {
   $(`tab-${tab}`).scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 
+/**
+ * v30: Render the Coach Decision Summary banner at the top of the Overview.
+ * Shows status, the rule-based safe ceiling (or rest/recovery fallback), the
+ * exact why-this-limit-fired rule trace, and one-click jump buttons.
+ */
+function renderCoachSummary(triage) {
+  const el = $('coach-decision-summary');
+  if (!el) return;
+  if (!triage || !triage.lead) {
+    el.hidden = true;
+    return;
+  }
+
+  const lead = triage.lead;
+  const ds = state.datasets.find((d) => d.id === lead.id);
+  if (!ds) {
+    el.hidden = true;
+    return;
+  }
+
+  // Compute the ceiling for the lead athlete to build the rule trace.
+  const ceilingResult = computeSafeDailyLoadCeiling(ds.loads, { days: 7, ...riskLimits() });
+
+  // Determine post-spike status from the lead athlete's starting ACWR.
+  const startingACWR = lead.acwr;
+  const isPostSpike = startingACWR !== null && startingACWR !== undefined
+    && Number.isFinite(startingACWR) && startingACWR > 1.30;
+
+  const summary = buildCoachSummary(triage, ceilingResult, isPostSpike);
+  if (!summary) {
+    el.hidden = true;
+    return;
+  }
+
+  el.hidden = false;
+  el.dataset.kind = summary.decisionKind;
+
+  const statusEl = $('coach-summary-status');
+  const decisionEl = $('coach-summary-decision');
+  const traceEl = $('coach-summary-rule-trace');
+  if (statusEl) statusEl.textContent = `${summary.athleteName}: ${summary.statusLine}`;
+  if (decisionEl) decisionEl.textContent = summary.decisionLine;
+  if (traceEl) traceEl.textContent = `Why: ${summary.ruleTrace.detail}`;
+}
+
 /* ============================================================
    Overview panel
    ============================================================ */
@@ -737,6 +784,7 @@ function renderOverview() {
 
   const triage = getTriage();
   renderVerdict(triage);
+  renderCoachSummary(triage);
 
   // Roster in triage order, so lane 1 is always the athlete on the board
   const athletes = triage.ranked.map(({ id, name, sport, acwr, zone, risk7 }) => ({
@@ -2661,6 +2709,49 @@ function handleExportJSON() {
   exportJSON(report);
 }
 
+/**
+ * v30: Export the Reproducible Evidence Pack (JSON) with FNV-1a and SHA-256
+ * checksums so a judge can audit every headline figure in seconds.
+ */
+function handleExportEvidencePack() {
+  const ds = state.activeDataset;
+  if (!ds) return;
+
+  // Build the rule trace for the active athlete.
+  const triage = getTriage();
+  const ceilingResult = computeSafeDailyLoadCeiling(ds.loads, { days: 7, ...riskLimits() });
+  const analysis = getActiveAnalysis();
+  const lastIdx = ds.loads.length - 1;
+  const startingACWR = analysis.ewma[lastIdx];
+  const isPostSpike = startingACWR !== null && startingACWR !== undefined
+    && Number.isFinite(startingACWR) && startingACWR > 1.30;
+
+  let ruleTrace = null;
+  if (triage && triage.lead) {
+    const summary = buildCoachSummary(
+      computeTriage([triageInputFor(ds)], triageModelOpts()),
+      ceilingResult,
+      isPostSpike
+    );
+    if (summary) ruleTrace = summary.ruleTrace;
+  }
+
+  const pack = buildEvidencePack({
+    activeAthlete: {
+      name: ds.name,
+      sport: ds.sport,
+      ruleTrace,
+    },
+    generatedAt: new Date().toISOString(),
+  });
+
+  downloadFile(
+    JSON.stringify(pack, null, 2),
+    `loadpulse-evidence-pack-${ds.name.toLowerCase().replace(/\s+/g, '-')}.json`,
+    'application/json'
+  );
+}
+
 /* ============================================================
    Initialization
    ============================================================ */
@@ -2707,6 +2798,27 @@ function init() {
     $(id).addEventListener('click', () => {
       demo.cancel();
       openVerdictAthlete(tab);
+    });
+  }
+
+  // v30: Coach Decision Summary jump buttons
+  const coachOptimizeBtn = $('coach-summary-optimize');
+  if (coachOptimizeBtn) {
+    coachOptimizeBtn.addEventListener('click', () => {
+      demo.cancel();
+      openVerdictAthlete('optimizer');
+    });
+  }
+  const coachBenchmarkBtn = $('coach-summary-benchmark');
+  if (coachBenchmarkBtn) {
+    coachBenchmarkBtn.addEventListener('click', () => {
+      demo.cancel();
+      const panel = $('real-runners-panel');
+      if (panel) {
+        panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        panel.setAttribute('tabindex', '-1');
+        panel.focus({ preventScroll: true });
+      }
     });
   }
 
@@ -2842,6 +2954,10 @@ function init() {
   // Export buttons
   $('export-csv').addEventListener('click', handleExportCSV);
   $('export-json').addEventListener('click', handleExportJSON);
+  const exportEvidenceBtn = $('export-evidence-pack');
+  if (exportEvidenceBtn) {
+    exportEvidenceBtn.addEventListener('click', handleExportEvidencePack);
+  }
   const exportBriefBtn = $('export-brief');
   if (exportBriefBtn) {
     exportBriefBtn.addEventListener('click', () => {

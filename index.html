@@ -60,6 +60,20 @@
         <span>Viewing uploaded athlete data.</span>
         <button id="back-to-demo-btn" class="btn btn-outline" type="button" style="margin-left:12px">Back to demo roster</button>
       </div>
+
+      <!-- v30: Coach Decision Summary banner -->
+      <section id="coach-decision-summary" class="coach-summary" aria-label="Coach decision summary" aria-live="polite" hidden>
+        <div class="coach-summary-main">
+          <p class="coach-summary-status" id="coach-summary-status"></p>
+          <p class="coach-summary-decision" id="coach-summary-decision"></p>
+          <p class="coach-summary-rule-trace" id="coach-summary-rule-trace"></p>
+        </div>
+        <div class="coach-summary-actions" role="group" aria-label="Decision actions">
+          <button id="coach-summary-optimize" class="btn btn-primary" type="button">Auto-Optimize Taper</button>
+          <button id="coach-summary-benchmark" class="btn btn-outline" type="button">74-Runner Benchmark</button>
+        </div>
+      </section>
+
       <section id="sideline-verdict" class="board" aria-labelledby="verdict-title" aria-live="polite">
         <div class="board-strip">
           <span id="verdict-zone"></span>
@@ -478,7 +492,9 @@
           <button id="export-csv" class="btn btn-primary" type="button">Export CSV Report</button>
           <button id="export-json" class="btn btn-primary" type="button">Export JSON Report</button>
           <button id="export-brief" class="btn btn-outline" type="button">Export Coach Brief (Markdown)</button>
+          <button id="export-evidence-pack" class="btn btn-outline" type="button">Export Reproducible Evidence Pack (JSON)</button>
         </div>
+        <p class="table-note" id="evidence-pack-note">The Evidence Pack bundles the matched 73-runner / 39,374-event-day AUC comparison, the 50-seed ablation table, the active athlete's rule trace, and FNV-1a + SHA-256 checksums so every figure can be audited in seconds.</p>
       </div>
       <div class="card">
         <h2>Loaded Dataset Preview</h2>

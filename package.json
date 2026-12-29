@@ -1,6 +1,6 @@
 {
   "name": "loadpulse-aqx",
-  "version": "29.0.0",
+  "version": "30.0.0",
   "description": "LoadPulse: Athlete Workload, EWMA ACWR & Banister Fitness-Fatigue Injury-Risk Workbench for AQX Sports Analytics Data Bowl 5.0",
   "type": "module",
   "scripts": {

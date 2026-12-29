@@ -167,6 +167,56 @@ strong, b { font-weight: 700; }
 }
 
 /* ---------- Coach actions (share link + print sheet) ---------- */
+/* v30: Coach Decision Summary banner at the top of the Overview. */
+.coach-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 20px;
+  margin-bottom: 20px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--sweet);
+  border-radius: 6px;
+}
+.coach-summary[data-kind="rest"] { border-left-color: var(--danger); }
+.coach-summary[data-kind="unknown"] { border-left-color: var(--caution); }
+.coach-summary-main { flex: 1 1 320px; min-width: 0; }
+.coach-summary-status {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 0 0 2px;
+}
+.coach-summary-decision {
+  font-family: var(--font-data);
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text);
+  margin: 0 0 4px;
+}
+.coach-summary-rule-trace {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.coach-summary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.coach-summary-actions .btn {
+  min-height: 44px;
+  white-space: normal;
+  text-align: center;
+}
+
 .coach-actions {
   display: flex;
   flex-wrap: wrap;
