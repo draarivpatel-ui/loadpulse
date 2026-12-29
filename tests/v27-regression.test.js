@@ -309,9 +309,9 @@ describe('v27: build script computes cluster bootstrap CIs', () => {
    SW v27 + version bump
    ============================================================ */
 
-describe('v27: service worker cache bumped to loadpulse-v27', () => {
-  test('sw.js cache name is loadpulse-v27 with scoped cleanup intact', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v27'"));
+describe('v27: service worker cache bumped to loadpulse-v28', () => {
+  test('sw.js cache name is loadpulse-v28 with scoped cleanup intact', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v28'"));
     assert.ok(SW_JS.includes('n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME'));
   });
 
@@ -319,15 +319,15 @@ describe('v27: service worker cache bumped to loadpulse-v27', () => {
     assert.ok(SW_JS.includes("'js/data/cluster-bootstrap.js'"), 'sw.js must precache cluster-bootstrap.js');
   });
 
-  test('version.js exports v27 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '27.0.0'"));
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v27'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v27'"));
+  test('version.js exports v28 constants', () => {
+    assert.ok(VERSION_JS.includes("VERSION = '28.0.0'"));
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v28'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v28'"));
   });
 
-  test('package.json version is 27.0.0', () => {
+  test('package.json version is 28.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '27.0.0');
+    assert.equal(pkg.version, '28.0.0');
   });
 });
 

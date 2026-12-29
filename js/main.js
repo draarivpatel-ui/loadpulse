@@ -51,6 +51,7 @@ import { GuidedDemo } from './ui/demo.js';
 import { buildReport, exportCSV, exportJSON, exportCoachBrief, downloadFile } from './ui/export.js';
 import { buildShareHash, parseShareHash, SHARE_VERSION, PLAN_DAYS as SHARE_PLAN_DAYS } from './ui/share-link.js';
 import { buildPrintSheetModel } from './ui/print-sheet.js';
+import { ComposerPanel, composerDisclosure } from './ui/composer-panel.js';
 import { REAL_RUNNERS_SUMMARY } from './data/real-runners-summary.js';
 import { MULTISEED_ABLATION } from './data/multiseed-ablation.js';
 import { wilsonCI } from './data/wilson.js';
@@ -66,6 +67,7 @@ const state = {
   customDataset: null,
   analyses: {},
   plan: new PlanSession(),
+  composer: null,
   currentTab: 'overview',
   pooledCoef: null,
   pooledTrainY: null,
@@ -699,6 +701,8 @@ function updateCoachActionLabels() {
   const ds = state.activeDataset;
   const printBtn = $('print-sheet-btn');
   if (printBtn) printBtn.textContent = ds ? `Print Sideline Sheet: ${ds.name}` : 'Print Sideline Sheet';
+  const composeBtn = $('compose-btn');
+  if (composeBtn) composeBtn.textContent = ds ? `Compose Next 7 Days: ${ds.name}` : 'Compose Next 7 Days';
   const shareBtn = $('share-link-btn');
   if (shareBtn && !shareBtn.classList.contains('copied')) {
     shareBtn.textContent = ds && ds.id === 'custom-upload'
@@ -1423,6 +1427,7 @@ function renderOptimizerPanel() {
 
   renderOptimizerPlan();
   updateOptimizerProjection();
+  state.composer.render(ds);
   renderTaperSimulator();
   renderRTPPlanner();
 }
@@ -1857,6 +1862,14 @@ function resetOptimizer() {
   state.plan.reset(ds.id, ds.loads);
   renderOptimizerPlan();
   updateOptimizerProjection();
+}
+
+/** Jump from the overview to the composer for the selected athlete. */
+function openComposer() {
+  switchTab('optimizer');
+  const title = $('composer-title');
+  title.focus({ preventScroll: true });
+  title.scrollIntoView({ block: 'start' });
 }
 
 /* ============================================================
@@ -2638,6 +2651,11 @@ function init() {
   // Optimizer buttons
   $('opt-suggest').addEventListener('click', autoSuggestTaper);
   $('opt-reset').addEventListener('click', resetOptimizer);
+
+  // v28: Next-7-Day Load Composer
+  state.composer = new ComposerPanel();
+  $('composer-disclosure').textContent = composerDisclosure();
+  $('compose-btn').addEventListener('click', openComposer);
 
   // v18: Taper simulator controls
   const taperHorizonSel = $('taper-horizon');

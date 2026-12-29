@@ -15,12 +15,12 @@ const PACKAGE_JSON = readFileSync(join(ROOT, 'package.json'), 'utf8');
 const ROSTER_TRIAGE_JS = readFileSync(join(ROOT, 'js/engine/roster-triage.js'), 'utf8');
 
 // ============================================================
-// (a) SW version bump to loadpulse-v27
+// (a) SW version bump to loadpulse-v28
 // ============================================================
 
-describe('v23 regression: SW cache version loadpulse-v27', () => {
-  test('sw.js CACHE_NAME is loadpulse-v27', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v27'"), 'sw.js must use loadpulse-v27');
+describe('v23 regression: SW cache version loadpulse-v28', () => {
+  test('sw.js CACHE_NAME is loadpulse-v28', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v28'"), 'sw.js must use loadpulse-v28');
     assert.ok(!SW_JS.includes("'loadpulse-v22'"), 'sw.js must not reference loadpulse-v22');
     assert.ok(!SW_JS.includes("'loadpulse-v21'"), 'sw.js must not reference loadpulse-v21');
   });
@@ -46,14 +46,14 @@ describe('v23 regression: SW cache version loadpulse-v27', () => {
   });
 
   test('version.js exports v26 constants', () => {
-    assert.ok(VERSION_JS.includes("VERSION = '27.0.0'"), 'version.js must export 27.0.0');
-    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v27'"), 'version.js must export v23');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v27'"), 'version.js must export loadpulse-v27');
+    assert.ok(VERSION_JS.includes("VERSION = '28.0.0'"), 'version.js must export 28.0.0');
+    assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v28'"), 'version.js must export v23');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v28'"), 'version.js must export loadpulse-v28');
   });
 
-  test('package.json version is 27.0.0', () => {
+  test('package.json version is 28.0.0', () => {
     const pkg = JSON.parse(PACKAGE_JSON);
-    assert.equal(pkg.version, '27.0.0');
+    assert.equal(pkg.version, '28.0.0');
   });
 });
 

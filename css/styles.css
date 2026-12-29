@@ -662,6 +662,158 @@ strong, b { font-weight: 700; }
   font-weight: 600;
 }
 
+/* ---------- v28: Next-7-Day Load Composer ---------- */
+#composer-title { scroll-margin-top: 112px; margin-bottom: 0; }
+#composer-title:focus { outline: none; }
+.composer-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.composer-preset[aria-pressed="true"] { background: var(--accent-subtle); border-color: var(--text); box-shadow: inset 0 -3px 0 var(--text); }
+#composer-optimize { margin-left: auto; }
+#composer-status { margin-bottom: 10px; padding: 8px 16px; }
+
+.composer-deltas {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 2fr;
+  gap: 12px 0;
+  margin-bottom: 10px;
+}
+.composer-deltas > div { border-left: 1px solid var(--border-strong); padding: 0 14px; min-width: 0; }
+.composer-deltas dt { font-size: 0.875rem; font-weight: 600; color: var(--text-secondary); }
+.composer-delta-value {
+  font-family: var(--font-data);
+  font-size: 1.875rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.composer-delta-value.danger { color: var(--danger); }
+.composer-delta-value.sweet { color: var(--sweet); }
+.composer-delta-detail { font-size: 0.8125rem; line-height: 1.4; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+
+.composer-legend { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 8px; }
+.composer-legend i { display: inline-block; width: 18px; margin-right: 6px; vertical-align: middle; }
+.composer-legend .key-baseline { border-top: 2px dashed var(--text-muted); }
+.composer-legend .key-adjusted { border-top: 3px solid var(--text); }
+.composer-legend .key-ceiling { border-top: 3px solid var(--sweet); }
+.composer-legend .key-safe { height: 10px; background: var(--sweet-subtle); }
+
+.composer-safe { fill: var(--sweet-subtle); }
+.composer-rule-safe { stroke: var(--sweet); stroke-width: 1; }
+.composer-rule-danger { stroke: var(--danger); stroke-width: 1; stroke-dasharray: 4 4; }
+.composer-floor { stroke: var(--chart-axis); stroke-width: 1; }
+.composer-axis { font-size: 12px; fill: var(--text-muted); }
+.composer-lane { font-size: 12px; font-weight: 700; fill: var(--text-secondary); }
+.composer-value { font-size: 12px; font-weight: 700; fill: var(--text); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.composer-over { font-size: 11px; font-weight: 700; fill: var(--danger); }
+.composer-line-baseline { fill: none; stroke: var(--text-muted); stroke-width: 2; stroke-dasharray: 5 4; }
+.composer-line-adjusted { fill: none; stroke: var(--text); stroke-width: 3; stroke-linejoin: round; }
+.composer-dot { stroke: var(--bg); stroke-width: 1.5; fill: var(--text-muted); }
+.composer-dot.low { fill: var(--low); }
+.composer-dot.sweet { fill: var(--sweet); }
+.composer-dot.caution { fill: var(--caution); }
+.composer-dot.danger { fill: var(--danger); }
+.composer-bar-baseline { fill: none; stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 2; }
+.composer-bar.within { fill: var(--sweet); }
+.composer-bar.over { fill: var(--danger); }
+.composer-ceiling { stroke: var(--sweet); stroke-width: 3; }
+
+/* Sliders sit under their own chart column: 44px gutter, then 8 columns
+   (today plus 7 planned days), same geometry as composer-chart.js. */
+.composer-days {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  padding-left: 44px;
+  margin: 4px 0 12px;
+}
+.composer-day { --thumb: 24px; display: flex; flex-direction: column; align-items: center; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.composer-day:first-child { grid-column-start: 2; }
+.composer-day label { font-weight: 700; color: var(--text-secondary); }
+.composer-load strong { font-size: 1.0625rem; }
+.composer-day.over .composer-load, .composer-day.over .composer-cap { color: var(--danger); }
+.composer-cap { color: var(--text-muted); }
+.composer-track { position: relative; width: 44px; height: 96px; }
+/* Safe ceiling notch on every track */
+.composer-track::after {
+  content: "";
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 3px;
+  bottom: calc(var(--thumb) / 2 + var(--cap, 0) * (100% - var(--thumb)) - 1.5px);
+  background: var(--sweet);
+  pointer-events: none;
+}
+.composer-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 44px;
+  height: 100%;
+  margin: 0;
+  background: transparent;
+  cursor: grab;
+}
+.composer-slider::-webkit-slider-runnable-track { width: 6px; height: 100%; margin: 0 auto; background: var(--border); }
+.composer-slider::-moz-range-track { width: 6px; background: var(--border); }
+.composer-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: var(--thumb);
+  height: var(--thumb);
+  margin-left: calc((6px - var(--thumb)) / 2);
+  border-radius: 2px;
+  border: 2px solid var(--bg);
+  background: var(--text);
+}
+.composer-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border-radius: 2px;
+  border: 2px solid var(--bg);
+  background: var(--text);
+}
+.composer-day.over .composer-slider::-webkit-slider-thumb { background: var(--danger); }
+.composer-day.over .composer-slider::-moz-range-thumb { background: var(--danger); }
+
+@media (max-width: 1000px) {
+  .composer-deltas { grid-template-columns: 1fr 1fr 1fr; }
+  .composer-deltas > div:nth-child(4) { grid-column: 1 / -1; }
+  #composer-optimize { margin-left: 0; }
+}
+
+/* Phones: one row per day with a horizontal slider, so dragging a day never
+   fights with scrolling the page. */
+@media (max-width: 640px) {
+  /* Chart and sliders come before the readings, so a tap on Auto-Optimize
+     shows the line flatten without scrolling. */
+  #composer-card { display: flex; flex-direction: column; }
+  .composer-deltas { order: 1; margin-top: 12px; }
+  #composer-disclosure { order: 2; }
+  .composer-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .composer-actions .btn { white-space: normal; padding: 8px 10px; }
+  #composer-optimize { grid-column: 1 / -1; }
+  .composer-deltas { gap: 12px 0; }
+  .composer-deltas > div { padding: 0 6px 0 8px; }
+  .composer-delta-value { font-size: 1.375rem; }
+  .composer-days { display: block; padding-left: 0; }
+  .composer-day { display: grid; grid-template-columns: 84px minmax(0, 1fr) 68px 64px; column-gap: 8px; align-items: center; }
+  .composer-day label { grid-area: 1 / 1; }
+  .composer-track { grid-area: 1 / 2; width: 100%; height: 44px; }
+  .composer-load { grid-area: 1 / 3; text-align: right; white-space: nowrap; }
+  .composer-cap { grid-area: 1 / 4; text-align: right; white-space: nowrap; }
+  .composer-track::after {
+    left: calc(var(--thumb) / 2 + var(--cap, 0) * (100% - var(--thumb)) - 1.5px);
+    right: auto;
+    bottom: 8px;
+    width: 3px;
+    height: 28px;
+  }
+  .composer-slider { writing-mode: horizontal-tb; direction: ltr; width: 100%; height: 44px; }
+  .composer-slider::-webkit-slider-runnable-track { width: 100%; height: 6px; margin: 0; }
+  .composer-slider::-moz-range-track { width: 100%; height: 6px; }
+  .composer-slider::-webkit-slider-thumb { margin-left: 0; margin-top: calc((6px - var(--thumb)) / 2); }
+}
+
 /* ---------- v19: 28-Day Return-to-Play Ramp-Up Planner ---------- */
 .rtp-layoff-group {
   display: flex;
