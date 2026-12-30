@@ -1927,18 +1927,23 @@ function updateOptimizerProjection() {
         <span>Day 1 plan <strong>${planned(1)} AU</strong></span>
         <span>Day 7 ${state.plan.suggestion ? 'target' : 'plan'} (after six days) <strong>${planned(7)} AU</strong></span>`;
       const rows = ceilingResult.ceilings.map((c) => {
-        const riskExceeds = c.predictedRiskUpper95 !== null && c.predictedRiskUpper95 !== undefined && c.predictedRiskUpper95 > ceilingResult.targetRisk;
+        // v33 (P1): saturated scores (logit outside the training logit range)
+        // render as N/A with neutral styling. An extrapolation artifact is not
+        // a meaningful probability and must not wear danger styling next to a
+        // rule-based "within limits" verdict.
+        const riskExceeds = !c.riskExtrapolated && c.predictedRiskUpper95 !== null && c.predictedRiskUpper95 !== undefined && c.predictedRiskUpper95 > ceilingResult.targetRisk;
         const riskStyle = riskExceeds ? ' style="color:var(--danger);font-weight:600"' : '';
-        const riskCell = (v) => (v === null || v === undefined ? 'N/A' : `${(v * 100).toFixed(1)}%`);
+        const riskCell = (v, extrapolated) => (extrapolated || v === null || v === undefined ? 'N/A' : `${(v * 100).toFixed(1)}%`);
         return `
         <tr>
           <td>Day ${c.day}</td>
           <td>${c.withinTarget ? `<strong>${formatCeiling(c.ceilingLoad)} AU</strong>` : `<strong>None</strong> (minimum tested ${formatCeiling(c.ceilingLoad)} AU)`}</td>
-          <td${riskStyle}>${riskCell(c.predictedRisk)}</td>
-          <td${riskStyle}>${riskCell(c.predictedRiskUpper95)}</td>
+          <td${riskStyle}>${riskCell(c.predictedRisk, c.riskExtrapolated)}</td>
+          <td${riskStyle}>${riskCell(c.predictedRiskUpper95, c.riskExtrapolated)}</td>
           <td>${fmt(c.projectedACWR)} ${zoneBadge(acwrZone(c.projectedACWR))}</td>
         </tr>`;
       }).join('');
+      const anyExtrapolated = ceilingResult.ceilings.some((c) => c.riskExtrapolated);
 
       const modelLabel = !ceilingResult.riskSupported
         ? 'Model risk (N/A: no usable outcome labels)'
@@ -1961,7 +1966,8 @@ function updateOptimizerProjection() {
             </tr>
           </thead>
           <tbody>${rows}</tbody>
-        </table>`;
+        </table>
+        ${anyExtrapolated ? '<p class="ceiling-note">N/A risk cells fall outside the range of scores the model produced on its training data (saturated extrapolation). A logistic score there is not a meaningful probability, so no percentage is shown. The rule-based ceiling and projected ACWR are unaffected.</p>' : ''}`;
       ceilingEl.hidden = false;
     } else {
       ceilingEl.hidden = true;

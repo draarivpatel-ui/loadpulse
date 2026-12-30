@@ -125,6 +125,10 @@ export function buildReport(dataset, analysis, pooledCoef = null, pooledMultiWei
         ceiling_load_au: c.ceilingLoad,
         predicted_risk: c.predictedRisk,
         predicted_risk_upper_95ci: c.predictedRiskUpper95,
+        // v33: true when the score's logit falls outside the training logit
+        // range; the raw value is kept for audit but is a saturated
+        // extrapolation artifact, not a meaningful probability.
+        risk_extrapolated: !!c.riskExtrapolated,
         projected_acwr: c.projectedACWR,
         within_target: c.withinTarget,
         excluded_lower_loads: describeGaps(c),

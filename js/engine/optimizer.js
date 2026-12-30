@@ -607,7 +607,9 @@ function nearestLoadWithinLimit(load, limit) {
 /** Plain-language reason a day has no acceptable load. Shared by board, planner and exports. */
 export function describeShortfall(c, { targetRisk = TARGET_RISK, maxSafeACWR = SWEET_SPOT_MAX, riskApplied = true } = {}) {
   // v25: null risk/ACWR (no usable model fit) renders as N/A, never 0.0%.
-  const reading = (risk, acwr) => `${Number.isFinite(risk) ? `${fmtOver(risk * 100, targetRisk * 100, 1)}% risk` : 'risk N/A'}, ACWR ${acwr === null || acwr === undefined ? 'N/A' : fmtOver(acwr, maxSafeACWR, 2)}`;
+  // v33: saturated scores (logit outside the training logit range) also
+  // render as N/A; an extrapolated percentage is not a measurement.
+  const reading = (risk, acwr, extrapolated) => `${Number.isFinite(risk) && !extrapolated ? `${fmtOver(risk * 100, targetRisk * 100, 1)}% risk` : 'risk N/A'}, ACWR ${acwr === null || acwr === undefined ? 'N/A' : fmtOver(acwr, maxSafeACWR, 2)}`;
   // v25 (P1-3): only promise the risk limit when it is actually applied.
   const limitText = riskApplied
     ? `no load meets \u2264 ${(targetRisk * 100).toFixed(0)}% risk and ACWR \u2264 ${maxSafeACWR.toFixed(2)}. `
@@ -617,12 +619,12 @@ export function describeShortfall(c, { targetRisk = TARGET_RISK, maxSafeACWR = S
   // tested" load that ignores the tested zero.
   if (c.fallbackAction === 'full_rest') {
     return limitText
-      + `Even full rest yields ${reading(c.restRisk, c.restACWR)}; the residual excess above the bound is unavoidable.`;
+      + `Even full rest yields ${reading(c.restRisk, c.restACWR, c.restRiskExtrapolated)}; the residual excess above the bound is unavoidable.`;
   }
   const shownLoad = c.fallbackLoad ?? c.ceilingLoad;
   return limitText
-    + `The lowest tested load ${formatCeiling(shownLoad)} AU yields ${reading(c.predictedRisk, c.projectedACWR)}; `
-    + `full rest yields ${reading(c.restRisk, c.restACWR)}.`;
+    + `The lowest tested load ${formatCeiling(shownLoad)} AU yields ${reading(c.predictedRisk, c.projectedACWR, c.riskExtrapolated)}; `
+    + `full rest yields ${reading(c.restRisk, c.restACWR, c.restRiskExtrapolated)}.`;
 }
 
 /** Whole-AU ranges below the ceiling that break the limits, e.g. "550 to 1,197 AU"; '' if none. */
@@ -964,6 +966,33 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
   }
   const covMatrix = computeLogisticCovariance(designMatrix, weightVec, l2);
 
+  // v33 (P1): saturation gate for modeled-risk display. A logistic score is
+  // only meaningful inside the range of logits the model produced on its own
+  // training rows; past that range the sigmoid saturates toward 0 or 1 and
+  // the percentage is an extrapolation artifact, not a measurement (a planned
+  // near-uniform week, for example, drives the Foster monotony feature far
+  // past anything seen in training). Flag candidates whose point or upper-CI
+  // logit falls outside the training logit range, widened by 10% of its width
+  // on each side for confidence-bound overshoot, so displays can render N/A
+  // instead of a fabricated-looking precision (same principle as the v25
+  // gating of unsupported fits to null). The raw score is still emitted next
+  // to the flag for audit; only rendering is gated.
+  let trainEtaLo = Infinity;
+  let trainEtaHi = -Infinity;
+  for (const row of designMatrix) {
+    let eta = 0;
+    for (let j = 0; j < weightVec.length; j++) eta += weightVec[j] * row[j];
+    if (!Number.isFinite(eta)) continue;
+    if (eta < trainEtaLo) trainEtaLo = eta;
+    if (eta > trainEtaHi) trainEtaHi = eta;
+  }
+  const etaMargin = Number.isFinite(trainEtaLo) && Number.isFinite(trainEtaHi)
+    ? (trainEtaHi - trainEtaLo) * 0.1
+    : 0;
+  const outsideTrainEta = (eta) => !Number.isFinite(trainEtaLo) || !Number.isFinite(trainEtaHi)
+    ? false
+    : !Number.isFinite(eta) || eta < trainEtaLo - etaMargin - 1e-9 || eta > trainEtaHi + etaMargin + 1e-9;
+
   // Quantized search bounds: floor >= loadFloor, cap <= absMax.
   // When the bounds cross (e.g. the personal cap sits below the load floor),
   // never raise the search maximum above the hard caps: search the full
@@ -1008,7 +1037,11 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
         features = acwrFeatures(effectiveAcwr);
       }
 
-      const { pointRisk, upper95 } = predictWithUpper95(features, weightVec, covMatrix);
+      const { pointRisk, upper95, se } = predictWithUpper95(features, weightVec, covMatrix);
+      // v33: saturation gate on the point and upper-CI logits.
+      let pointEta = 0;
+      for (let j = 0; j < weightVec.length; j++) pointEta += weightVec[j] * features[j];
+      const extrapolated = outsideTrainEta(pointEta) || outsideTrainEta(pointEta + Z_975 * se);
       const safeACWR = acwr === null || acwr <= maxSafeACWR;
       // v24: enforce BOTH hard caps inside the predicate, so no candidate
       // above the personal cap (or the pre-spike median when post-spike)
@@ -1032,6 +1065,7 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
         safeACWR,
         withinHardCaps,
         feasible,
+        extrapolated,
         nextAcute,
         nextChronic,
         nextFatigue,
@@ -1200,16 +1234,22 @@ export function computeSafeDailyLoadCeiling(historicalLoads, opts = {}) {
 
     // v25 (P1-1): with no usable model fit, every modeled-risk field is null
     // (never an invented percentage from unfitted zero weights).
+    // v33 (P1): riskExtrapolated flags scores whose logit falls outside the
+    // training logit range (saturated extrapolation); the raw value stays
+    // emitted for audit, but displays must render N/A instead of a saturated
+    // percentage.
     ceilings.push({
       day: d + 1,
       ceilingLoad: chosenLoad,
       safeCeiling: feasible ? chosenLoad : null,
       predictedRisk: riskSupported ? finalEv.risk : null,
       predictedRiskUpper95: riskSupported ? finalEv.upper95 : null,
+      riskExtrapolated: riskSupported ? finalEv.extrapolated : false,
       projectedACWR: finalEv.acwr,
       withinTarget: feasible,
       gaps: feasible ? findGaps(chosenLoad, (load) => evaluateCandidate(load).feasible) : [],
       restRisk: riskSupported ? restEv.risk : null,
+      restRiskExtrapolated: riskSupported ? restEv.extrapolated : false,
       restACWR: restEv.acwr,
       recoveryLoad: feasible ? chosenLoad : fallbackLoad,
       fallbackAction,
