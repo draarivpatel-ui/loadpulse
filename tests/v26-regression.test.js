@@ -306,16 +306,16 @@ describe('v26 Lead 2: calendar-first split parity between standalone and live ap
    SW v26 + version bump
    ============================================================ */
 
-describe('v26 P2: service worker cache bumped to loadpulse-v35', () => {
-  test('sw.js cache name is loadpulse-v35 with scoped cleanup intact', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v35'"));
+describe('v26 P2: service worker cache bumped to loadpulse-v36', () => {
+  test('sw.js cache name is loadpulse-v36 with scoped cleanup intact', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v36'"));
     assert.ok(SW_JS.includes('n.startsWith(CACHE_PREFIX) && n !== CACHE_NAME'));
   });
 
   test('version.js exports v33 constants', () => {
     assert.ok(VERSION_JS.includes("VERSION = '33.0.0'"));
     assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v33'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v35'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v36'"));
   });
 });
 

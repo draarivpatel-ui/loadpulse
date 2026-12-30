@@ -627,8 +627,8 @@ describe('rtp: integration with real preset datasets', () => {
 // ============================================================
 
 describe('rtp: static hygiene and wiring', () => {
-  test('sw.js bumps the cache to loadpulse-v35 with the prefix scoped', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v35'"));
+  test('sw.js bumps the cache to loadpulse-v36 with the prefix scoped', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v36'"));
     assert.ok(SW_JS.includes("const CACHE_PREFIX = 'loadpulse-'"));
     assert.ok(!SW_JS.includes('loadpulse-v20'));
   });
@@ -648,7 +648,7 @@ describe('rtp: static hygiene and wiring', () => {
   test('version.js and package.json are bumped to v28', () => {
     assert.ok(VERSION_JS.includes("VERSION = '33.0.0'"));
     assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v33'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v35'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v36'"));
     assert.ok(PACKAGE_JSON.includes('"version": "33.0.0"'));
   });
 

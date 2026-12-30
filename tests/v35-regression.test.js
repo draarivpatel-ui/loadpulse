@@ -14,7 +14,7 @@ const STYLES_CSS = readFileSync(join(ROOT, 'css/styles.css'), 'utf8');
 
 const DISCLOSURE = 'AI coding tools wrote most of the code and tests.';
 
-describe('v35 regression: visible AI disclosure footer and cache bump', () => {
+describe('v35 regression: visible AI disclosure footer (cache now at v36)', () => {
   test('index.html footer contains the exact AI disclosure sentence', () => {
     const footer = INDEX_HTML.match(/<footer class="site-footer">[\s\S]*?<\/footer>/);
     assert.ok(footer, 'site-footer element missing from index.html');
@@ -27,17 +27,17 @@ describe('v35 regression: visible AI disclosure footer and cache bump', () => {
     assert.ok(!DISCLOSURE.includes('\u2013'), 'disclosure must not contain en dash');
   });
 
-  test('sw.js CACHE_NAME is loadpulse-v35', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v35'"),
-      'sw.js must use loadpulse-v35');
-    assert.ok(!SW_JS.includes("'loadpulse-v34'"),
-      'sw.js must not reference the previous loadpulse-v34 cache');
+  test('sw.js CACHE_NAME is loadpulse-v36 (bumped from v35 in v36 hardening)', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v36'"),
+      'sw.js must use loadpulse-v36');
+    assert.ok(!SW_JS.includes("'loadpulse-v35'"),
+      'sw.js must not reference the previous loadpulse-v35 cache');
   });
 
-  test('version.js exports the loadpulse-v35 cache name', () => {
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v35'"),
-      'version.js must export loadpulse-v35');
-    assert.equal(CACHE_NAME, 'loadpulse-v35');
+  test('version.js exports the loadpulse-v36 cache name', () => {
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v36'"),
+      'version.js must export loadpulse-v36');
+    assert.equal(CACHE_NAME, 'loadpulse-v36');
   });
 
   test('@media print still hides the site footer so the coach sheet stays 1 page', () => {

@@ -538,7 +538,10 @@ export function toCSV(rows, headers) {
     // /^-?\d+(\.\d+)?$/ so negative readiness values like -533.50 stay numeric
     // while strings like =cmd, +1+1, -1+1, @SUM are still neutralized.
     // P2-2: LF (0x0A) included in the leading-whitespace character class.
-    if (typeof v === 'string' && /^\s*[=+\-@\t\r\n]/.test(s)) {
+    // P2-5 (v36): Full-width Unicode variants U+FF1D (=), U+FF0B (+), U+FF0D (-),
+    // U+FF20 (@) are also formula triggers in Excel/Numbers/Sheets and must be
+    // neutralized the same way as their ASCII counterparts.
+    if (typeof v === 'string' && /^\s*[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/.test(s)) {
       if (!/^-?\d+(\.\d+)?$/.test(s.trim())) {
         s = "'" + s;
       }

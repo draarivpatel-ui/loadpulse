@@ -13,9 +13,27 @@ export const LAMBDA_ACUTE = 2 / (7 + 1); // 0.25
 export const LAMBDA_CHRONIC = 2 / (28 + 1); // ~0.0689655
 
 /**
+ * Sanitize a load value: non-finite inputs (NaN, Infinity, -Infinity) are
+ * invalid physical quantities and are treated as 0 (rest day). This prevents
+ * NaN/Infinity from poisoning downstream EWMA and ACWR computations when
+ * these helpers are called directly rather than through the validating CSV
+ * parser. Finite values pass through unchanged, so all SRT-referenced
+ * numbers remain bit-exact.
+ *
+ * @param {*} v
+ * @returns {number} finite load value, 0 for non-finite input
+ */
+function sanitizeLoad(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+}
+
+/**
  * Compute EWMA series from a load array.
  * EWMA(t) = lambda * load(t) + (1 - lambda) * EWMA(t-1)
  * Seed: EWMA(0) = load(0)
+ *
+ * P2-3 (v36): non-finite loads are sanitized to 0 before computation so
+ * NaN/Infinity never propagate through the recurrence.
  *
  * @param {number[]} loads - Daily load values
  * @param {number} lambda - Decay constant (0 < lambda <= 1)
@@ -25,9 +43,9 @@ export function ewma(loads, lambda) {
   if (!Array.isArray(loads) || loads.length === 0) return [];
   if (lambda <= 0 || lambda > 1) throw new Error('lambda must be in (0, 1]');
   const out = new Array(loads.length);
-  out[0] = loads[0];
+  out[0] = sanitizeLoad(loads[0]);
   for (let i = 1; i < loads.length; i++) {
-    out[i] = lambda * loads[i] + (1 - lambda) * out[i - 1];
+    out[i] = lambda * sanitizeLoad(loads[i]) + (1 - lambda) * out[i - 1];
   }
   return out;
 }
@@ -36,17 +54,26 @@ export function ewma(loads, lambda) {
  * Compute EWMA-based ACWR series.
  * ACWR_EWMA(t) = EWMA_acute(t) / EWMA_chronic(t)
  *
+ * P2-3 (v36): non-finite division results (e.g. from non-finite inputs that
+ * reached the division) are returned as null instead of NaN/Infinity.
+ *
  * @param {number[]} loads - Daily load values
- * @returns {number[]} ACWR values (null where chronic is 0)
+ * @returns {number[]} ACWR values (null where chronic is 0 or result is non-finite)
  */
 export function ewmaACWR(loads) {
   const acute = ewma(loads, LAMBDA_ACUTE);
   const chronic = ewma(loads, LAMBDA_CHRONIC);
-  return acute.map((a, i) => (chronic[i] === 0 ? null : a / chronic[i]));
+  return acute.map((a, i) => {
+    if (chronic[i] === 0) return null;
+    const ratio = a / chronic[i];
+    return Number.isFinite(ratio) ? ratio : null;
+  });
 }
 
 /**
  * Rolling average helper.
+ * P2-3 (v36): non-finite values in the window are sanitized to 0 so a single
+ * NaN/Infinity cell cannot poison the entire window average.
  * @param {number[]} arr
  * @param {number} start - inclusive
  * @param {number} end - exclusive
@@ -57,7 +84,7 @@ function rollingAvg(arr, start, end) {
   const e = Math.min(arr.length, end);
   if (e <= s) return 0;
   let sum = 0;
-  for (let i = s; i < e; i++) sum += arr[i];
+  for (let i = s; i < e; i++) sum += sanitizeLoad(arr[i]);
   return sum / (e - s);
 }
 
@@ -81,7 +108,9 @@ export function coupledACWR(loads) {
     if (i < 27) continue; // need full 28-day window
     const acute = rollingAvg(loads, i - 6, i + 1);
     const chronic = rollingAvg(loads, i - 27, i + 1);
-    out[i] = chronic === 0 ? null : acute / chronic;
+    if (chronic === 0) continue;
+    const ratio = acute / chronic;
+    out[i] = Number.isFinite(ratio) ? ratio : null;
   }
   return out;
 }
@@ -102,7 +131,9 @@ export function uncoupledACWR(loads) {
     if (i < 34) continue; // need 7 acute + 28 prior chronic days
     const acute = rollingAvg(loads, i - 6, i + 1);
     const chronic = rollingAvg(loads, i - 34, i - 6); // days i-34..i-7
-    out[i] = chronic === 0 ? null : acute / chronic;
+    if (chronic === 0) continue;
+    const ratio = acute / chronic;
+    out[i] = Number.isFinite(ratio) ? ratio : null;
   }
   return out;
 }
@@ -155,6 +186,7 @@ export function couplingBias(loads) {
   return coupled.map((c, i) => {
     const u = uncoupled[i];
     if (c === null || u === null) return null;
-    return c - u;
+    const bias = c - u;
+    return Number.isFinite(bias) ? bias : null;
   });
 }

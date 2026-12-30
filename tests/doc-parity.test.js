@@ -306,15 +306,15 @@ describe('doc-parity: README.md matches live engine output', () => {
     }
   });
 
-  test('cache version is loadpulse-v35 and matches live sw.js', () => {
+  test('cache version is loadpulse-v36 and matches live sw.js', () => {
     const swJs = readFileSync(join(ROOT, 'sw.js'), 'utf8');
     const liveCache = swJs.match(/const CACHE_NAME = '([^']+)'/);
     assert.ok(liveCache, 'sw.js must define CACHE_NAME');
-    assert.equal(liveCache[1], 'loadpulse-v35', 'live sw.js CACHE_NAME must be loadpulse-v35');
+    assert.equal(liveCache[1], 'loadpulse-v36', 'live sw.js CACHE_NAME must be loadpulse-v36');
     const documented = README.match(/The current cache is `([^`]+)`/);
     assert.ok(documented, 'README must state the current cache name');
     assert.equal(documented[1], liveCache[1], 'README current cache line must match live sw.js CACHE_NAME');
-    assert.ok(README.includes('loadpulse-v35'), 'README must reference loadpulse-v35 cache');
+    assert.ok(README.includes('loadpulse-v36'), 'README must reference loadpulse-v36 cache');
     assert.ok(!README.includes('loadpulse-v21'), 'README must not reference loadpulse-v21 cache');
   });
 
@@ -421,15 +421,15 @@ describe('doc-parity: DEVPOST_SUBMISSION_PACK.md matches live engine output', ()
     }
   });
 
-  test('cache version is loadpulse-v35 and matches live sw.js', () => {
+  test('cache version is loadpulse-v36 and matches live sw.js', () => {
     const swJs = readFileSync(join(ROOT, 'sw.js'), 'utf8');
     const liveCache = swJs.match(/const CACHE_NAME = '([^']+)'/);
     assert.ok(liveCache, 'sw.js must define CACHE_NAME');
-    assert.equal(liveCache[1], 'loadpulse-v35', 'live sw.js CACHE_NAME must be loadpulse-v35');
+    assert.equal(liveCache[1], 'loadpulse-v36', 'live sw.js CACHE_NAME must be loadpulse-v36');
     const documented = DEVPOST.match(/Service worker \(cache-first\) \| Cache `([^`]+)`/);
     assert.ok(documented, 'DEVPOST must state the current cache name');
     assert.equal(documented[1], liveCache[1], 'DEVPOST current cache line must match live sw.js CACHE_NAME');
-    assert.ok(DEVPOST.includes('loadpulse-v35'), 'DEVPOST must reference loadpulse-v35 cache');
+    assert.ok(DEVPOST.includes('loadpulse-v36'), 'DEVPOST must reference loadpulse-v36 cache');
     assert.ok(!DEVPOST.includes('loadpulse-v21'), 'DEVPOST must not reference loadpulse-v21 cache');
   });
 
