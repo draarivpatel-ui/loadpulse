@@ -3,7 +3,7 @@
 **Competition:** AQX Sports Analytics Data Bowl 5.0
 **Project:** LoadPulse: Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
 **Live URL:** https://aariv.xyz/loadpulse/
-**Demo Video:** https://youtu.be/0Br9Pim53IQ
+**Demo Video:** https://youtu.be/RU0KdI6Z2XM
 **Repo URL:** https://github.com/draarivpatel-ui/loadpulse
 **Deadline:** January 5, 2027
 
@@ -365,7 +365,7 @@ All 4 variants use identical fit options (`learningRate: 0.1, iterations: 3000, 
 ## Links
 
 - **Live app:** https://aariv.xyz/loadpulse/
-- **Demo video:** https://youtu.be/0Br9Pim53IQ
+- **Demo video:** https://youtu.be/RU0KdI6Z2XM
 - **Source code:** https://github.com/draarivpatel-ui/loadpulse
 - **Competition page:** https://aqxanalyticsfive.devpost.com/
 
