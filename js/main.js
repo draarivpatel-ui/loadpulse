@@ -585,6 +585,63 @@ function initTabScrollAffordance() {
   updateTabScrollAffordance();
 }
 
+/* ============================================================
+   Injury Risk table scroll affordance.
+   Wide tables sit in .comparison-table-container (overflow-x: auto) with no
+   built-in cue that more columns lie to the right. Here we (a) insert a
+   "Swipe for all columns" caption before each table (shown only on narrow
+   screens via CSS) and (b) toggle can-scroll-left/can-scroll-right classes so
+   CSS can paint an edge fade only while the table can scroll that way.
+   ============================================================ */
+
+let tableScrollResizeWired = false;
+
+function updateTableScrollAffordance() {
+  const panel = $('panel-risk');
+  if (!panel) return;
+  panel.querySelectorAll('.comparison-table-container').forEach((c) => {
+    const wrapper = c.parentElement;
+    if (!wrapper || !wrapper.classList.contains('table-scroll-wrapper')) return;
+    const maxScroll = c.scrollWidth - c.clientWidth;
+    const canScroll = maxScroll > 1;
+    wrapper.classList.toggle('can-scroll-left', canScroll && c.scrollLeft > 1);
+    wrapper.classList.toggle('can-scroll-right', canScroll && c.scrollLeft < maxScroll - 1);
+  });
+}
+
+function refreshTableScrollAffordance() {
+  const panel = $('panel-risk');
+  if (!panel) return;
+  panel.querySelectorAll('.comparison-table-container').forEach((c) => {
+    // Wrap the scroller in a positioned wrapper so the edge-fade gradients can
+    // overlay the scrolling cells (an inset shadow on the scroller itself would
+    // paint underneath them and stay invisible).
+    let wrapper = c.parentElement;
+    if (!wrapper || !wrapper.classList.contains('table-scroll-wrapper')) {
+      wrapper = document.createElement('div');
+      wrapper.className = 'table-scroll-wrapper';
+      c.parentNode.insertBefore(wrapper, c);
+      wrapper.appendChild(c);
+    }
+    if (!c.dataset.scrollWired) {
+      c.dataset.scrollWired = '1';
+      c.addEventListener('scroll', updateTableScrollAffordance, { passive: true });
+    }
+    const prev = wrapper.previousElementSibling;
+    if (!(prev && prev.classList && prev.classList.contains('table-scroll-hint'))) {
+      const hint = document.createElement('p');
+      hint.className = 'table-scroll-hint';
+      hint.textContent = 'Swipe for all columns ->';
+      wrapper.parentNode.insertBefore(hint, wrapper);
+    }
+  });
+  if (!tableScrollResizeWired) {
+    tableScrollResizeWired = true;
+    window.addEventListener('resize', updateTableScrollAffordance, { passive: true });
+  }
+  updateTableScrollAffordance();
+}
+
 function renderCurrentTab() {
   switch (state.currentTab) {
     case 'overview': renderOverview(); break;
@@ -1553,6 +1610,9 @@ function renderRiskPanel() {
     (loaoCards.length > 0
       ? `<h3 class="stat-section-header">${activeLabel}: Leave-One-Athlete-Out Cross-Validation (cross-athlete generalization)</h3><div class="stat-grid">${loaoCards.join('')}</div>`
       : '');
+
+  // Scroll affordance for wide Injury Risk tables (hint caption + edge fade).
+  refreshTableScrollAffordance();
 }
 
 /* ============================================================

@@ -30,6 +30,17 @@ function fmt(v, decimals = 2) {
   return v.toFixed(decimals);
 }
 
+/**
+ * Wrap a long axis label onto up to two lines (split before the first
+ * parenthetical) so it fits inside the left margin instead of clipping off
+ * the SVG edge on narrow screens. Returns an array of 1 or 2 lines.
+ */
+function wrapAxisLabel(label) {
+  const idx = String(label).indexOf(' (');
+  if (idx <= 0) return [String(label)];
+  return [String(label).slice(0, idx), String(label).slice(idx + 1)];
+}
+
 /** Shared tooltip element. */
 let tooltipEl = null;
 function getTooltip() {
@@ -1163,7 +1174,9 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
 
   const W = 800;
   const H = height;
-  const margin = { top: 30, right: 20, bottom: 50, left: 60 };
+  // Extra top headroom so the stacked value + Wilson + Cluster CI labels that
+  // sit above the tallest bar stay fully inside the SVG (no top clipping).
+  const margin = { top: 60, right: 20, bottom: 50, left: 60 };
   const iw = W - margin.left - margin.right;
   const ih = H - margin.top - margin.bottom;
 
@@ -1262,23 +1275,28 @@ export function renderEmpiricalInjuryRateChart(container, opts) {
       'data-role': 'ci-point',
     }, svg);
 
-    // Value label above the whisker
+    // Stack the value and both CI labels on separate centered lines above the
+    // bar so the Wilson (W[...]) and Cluster (C[...]) ranges never overlap and
+    // the top line clears the SVG top edge.
+    const hasCluster = b.clusterCiLow != null && b.clusterCiHigh != null;
+    const barTop = hasCluster ? Math.min(whiskerTop, y(b.clusterCiHigh)) : whiskerTop;
+
+    // Value label (bottom line, closest to the bar)
     el('text', {
-      x: cx, y: whiskerTop - 8, 'text-anchor': 'middle',
+      x: cx, y: barTop - 12, 'text-anchor': 'middle',
       'font-size': 11, 'font-weight': 700, fill: cssVar('--text'),
     }, svg).textContent = (b.rate * 100).toFixed(2) + '%';
 
-    // CI range label below the value (Wilson)
+    // Wilson CI label (middle line)
     el('text', {
-      x: cx + wilsonOffset, y: whiskerTop - 22, 'text-anchor': 'middle',
+      x: cx, y: barTop - 30, 'text-anchor': 'middle',
       'font-size': 8, fill: cssVar('--text-muted'),
     }, svg).textContent = `W[${(b.ciLow * 100).toFixed(2)}-${(b.ciHigh * 100).toFixed(2)}]`;
 
-    // Cluster CI range label (if present)
-    if (b.clusterCiLow != null && b.clusterCiHigh != null) {
-      const clusterTop = y(b.clusterCiHigh);
+    // Cluster CI label (top line, if present)
+    if (hasCluster) {
       el('text', {
-        x: cx + barW * 0.15, y: clusterTop - 22, 'text-anchor': 'middle',
+        x: cx, y: barTop - 46, 'text-anchor': 'middle',
         'font-size': 8, fill: cssVar('--text-muted'),
       }, svg).textContent = `C[${(b.clusterCiLow * 100).toFixed(2)}-${(b.clusterCiHigh * 100).toFixed(2)}]`;
     }
@@ -1383,11 +1401,17 @@ export function renderAUCComparisonStrip(container, opts) {
     const cy = margin.top + i * rowH + rowH / 2;
     const color = entry.color || cssVar('--accent');
 
-    // Row label (left of chart)
-    el('text', {
-      x: margin.left - 8, y: cy + 3, 'text-anchor': 'end',
-      'font-size': 11, 'font-weight': 600, fill: cssVar('--text-secondary'),
-    }, svg).textContent = entry.label;
+    // Row label (left of chart), wrapped onto up to two lines so long labels
+    // stay inside the left margin instead of clipping off the SVG edge.
+    const labelLines = wrapAxisLabel(entry.label);
+    const lineH = 13;
+    const labelStartY = cy + 3 - ((labelLines.length - 1) * lineH) / 2;
+    labelLines.forEach((line, li) => {
+      el('text', {
+        x: margin.left - 8, y: labelStartY + li * lineH, 'text-anchor': 'end',
+        'font-size': 11, 'font-weight': 600, fill: cssVar('--text-secondary'),
+      }, svg).textContent = line;
+    });
 
     // CI bar (horizontal line from ciLow to ciHigh)
     el('line', {

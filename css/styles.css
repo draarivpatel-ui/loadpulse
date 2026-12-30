@@ -14,6 +14,7 @@
   --text-muted: #4c5651;
   --border: #827c70;
   --border-strong: #7a7a6c;
+  --table-scroll-fade: rgba(18, 24, 26, 0.22);
   --accent: #12181a;
   --accent-hover: #333d3b;
   --accent-subtle: #dcd8c9;
@@ -55,6 +56,7 @@
   --text-muted: #aebac2;
   --border: #6d7d8d;
   --border-strong: #788998;
+  --table-scroll-fade: rgba(244, 241, 230, 0.20);
   --accent: #f4f1e6;
   --accent-hover: #d6d2c3;
   --accent-subtle: #2d3b49;
@@ -604,7 +606,7 @@ strong, b { font-weight: 700; }
 
 /* ---------- Charts ---------- */
 .chart-container { width: 100%; overflow-x: auto; overflow-y: hidden; }
-.chart-container svg { display: block; width: 100%; height: auto; }
+.chart-container svg { display: block; width: 100%; max-width: 100%; height: auto; }
 .chart-container text { font-family: var(--font); font-variant-numeric: tabular-nums; }
 .chart-row { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 
@@ -1240,6 +1242,54 @@ strong, b { font-weight: 700; }
 /* ---------- Comparison table ---------- */
 .comparison-table-container {
   overflow-x: auto;
+}
+
+/* Scroll affordance for wide tables (Injury Risk tab): edge-fade gradients that
+   overlay the scrolling table only while it can scroll in that direction, plus a
+   "Swipe for all columns" caption on narrow screens, so clipped columns are
+   discoverable. main.js wraps each scroller in .table-scroll-wrapper and toggles
+   can-scroll-left/can-scroll-right from scrollWidth vs clientWidth; the fades are
+   pseudo-elements on the (non-scrolling) wrapper so they paint on top of cells. */
+.table-scroll-wrapper {
+  position: relative;
+}
+.table-scroll-wrapper::before,
+.table-scroll-wrapper::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 28px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.table-scroll-wrapper::before {
+  left: 0;
+  background: linear-gradient(to right, var(--table-scroll-fade), transparent);
+}
+.table-scroll-wrapper::after {
+  right: 0;
+  background: linear-gradient(to left, var(--table-scroll-fade), transparent);
+}
+.table-scroll-wrapper.can-scroll-left::before { opacity: 1; }
+.table-scroll-wrapper.can-scroll-right::after { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .table-scroll-wrapper::before,
+  .table-scroll-wrapper::after { transition: none; }
+}
+.table-scroll-hint {
+  display: none;
+}
+@media (max-width: 640px) {
+  .table-scroll-hint {
+    display: block;
+    margin: 6px 0 2px;
+    font-size: 0.75rem;
+    font-style: italic;
+    color: var(--text-muted);
+  }
 }
 .comparison-table {
   width: 100%;

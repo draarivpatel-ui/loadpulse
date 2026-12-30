@@ -642,9 +642,9 @@ describe('taper: safe-DOM SVG construction', () => {
 // Service worker v19 parity
 // ============================================================
 
-describe('taper: loadpulse-v33 SW parity', () => {
-  test('sw.js cache name is loadpulse-v33', () => {
-    assert.ok(SW_JS.includes("'loadpulse-v33'"));
+describe('taper: loadpulse-v34 SW parity', () => {
+  test('sw.js cache name is loadpulse-v34', () => {
+    assert.ok(SW_JS.includes("'loadpulse-v34'"));
     assert.ok(!SW_JS.includes("'loadpulse-v20'"));
   });
 
@@ -659,7 +659,7 @@ describe('taper: loadpulse-v33 SW parity', () => {
   test('version.js exports v33 constants', () => {
     assert.ok(VERSION_JS.includes("'33.0.0'"));
     assert.ok(VERSION_JS.includes("'v33'"));
-    assert.ok(VERSION_JS.includes("'loadpulse-v33'"));
+    assert.ok(VERSION_JS.includes("'loadpulse-v34'"));
   });
 
   test('package.json version is 33.0.0', () => {

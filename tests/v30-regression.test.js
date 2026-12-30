@@ -391,11 +391,11 @@ describe('v30: version parity', () => {
   test('version.js exports v33 constants', () => {
     assert.equal(VERSION, '33.0.0');
     assert.equal(VERSION_LABEL, 'v33');
-    assert.equal(CACHE_NAME, 'loadpulse-v33');
+    assert.equal(CACHE_NAME, 'loadpulse-v34');
   });
 
-  test('sw.js uses loadpulse-v33 cache', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v33'"));
+  test('sw.js uses loadpulse-v34 cache', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v34'"));
     assert.ok(!SW_JS.includes('loadpulse-v29'));
   });
 
