@@ -6,4 +6,4 @@
  */
 export const VERSION = '33.0.0';
 export const VERSION_LABEL = 'v33';
-export const CACHE_NAME = 'loadpulse-v34';
+export const CACHE_NAME = 'loadpulse-v35';

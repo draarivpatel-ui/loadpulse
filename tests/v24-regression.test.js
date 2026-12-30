@@ -475,15 +475,15 @@ describe('v24 additional fixes and hygiene', () => {
     assert.ok(fn && fn[0].includes("addEventListener('change'"), 'change sync listener missing');
   });
 
-  test('sw.js cache is bumped to loadpulse-v34', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v34'"), 'sw.js must use loadpulse-v34');
+  test('sw.js cache is bumped to loadpulse-v35', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v35'"), 'sw.js must use loadpulse-v35');
     assert.ok(!SW_JS.includes("'loadpulse-v23'"), 'sw.js must not reference loadpulse-v23');
   });
 
   test('version.js and package.json are 28.0.0 / v24', () => {
     assert.ok(VERSION_JS.includes("VERSION = '33.0.0'"));
     assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v33'"));
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v34'"));
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v35'"));
     assert.equal(JSON.parse(PACKAGE_JSON).version, '33.0.0');
   });
 

@@ -166,12 +166,12 @@ describe('v20 regression: DEVPOST tagline char count', () => {
 });
 
 // ============================================================
-// (d) SW version is loadpulse-v34 (bumped from v20)
+// (d) SW version is loadpulse-v35 (bumped from v20)
 // ============================================================
 
-describe('v20 regression: SW cache version loadpulse-v34', () => {
-  test('sw.js CACHE_NAME is loadpulse-v34', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v34'"), 'sw.js must use loadpulse-v34');
+describe('v20 regression: SW cache version loadpulse-v35', () => {
+  test('sw.js CACHE_NAME is loadpulse-v35', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v35'"), 'sw.js must use loadpulse-v35');
     assert.ok(!SW_JS.includes("'loadpulse-v20'"), 'sw.js must not reference loadpulse-v20');
   });
 
@@ -183,7 +183,7 @@ describe('v20 regression: SW cache version loadpulse-v34', () => {
   test('version.js exports v33 constants', () => {
     assert.ok(VERSION_JS.includes("VERSION = '33.0.0'"), 'version.js must export 33.0.0');
     assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v33'"), 'version.js must export v33');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v34'"), 'version.js must export loadpulse-v34');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v35'"), 'version.js must export loadpulse-v35');
   });
 
   test('package.json version is 33.0.0', () => {
