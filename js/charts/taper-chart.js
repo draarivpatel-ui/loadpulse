@@ -97,6 +97,15 @@ export function renderTaperChart(container, opts) {
     'data-role': 'safe-zone-band',
   }, svg);
 
+  // Right-edge label lane. Safe-zone markers, the danger marker, and the
+  // load-axis ticks all share one x lane while their y positions come from
+  // two independent scales (ACWR left, load right). Collect every label
+  // first, then run one deterministic separation pass before drawing so no
+  // two right-edge labels ever overlap or clip outside the plot band.
+  const RIGHT_LANE_X = W - margin.right + 4;
+  const MIN_LABEL_GAP = 14; // minimum px between right-lane label baselines
+  const rightLaneLabels = [];
+
   // Safe zone boundary lines
   for (const z of [ACWR_SAFE_MIN, ACWR_SAFE_MAX]) {
     if (z > acwrMax) continue;
@@ -104,10 +113,10 @@ export function renderTaperChart(container, opts) {
       x1: margin.left, y1: yAcwr(z), x2: W - margin.right, y2: yAcwr(z),
       stroke: cssVar('--sweet'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.7,
     }, svg);
-    el('text', {
-      x: W - margin.right + 4, y: yAcwr(z) + 3,
-      'font-size': 10, fill: cssVar('--text-muted'), 'font-weight': 600,
-    }, svg, z.toFixed(1));
+    rightLaneLabels.push({
+      text: z.toFixed(1), y: yAcwr(z) + 3, fs: 10,
+      fill: cssVar('--text-muted'), weight: 600,
+    });
   }
 
   // Danger zone line at 1.5
@@ -116,10 +125,10 @@ export function renderTaperChart(container, opts) {
       x1: margin.left, y1: yAcwr(1.5), x2: W - margin.right, y2: yAcwr(1.5),
       stroke: cssVar('--danger'), 'stroke-width': 1, 'stroke-dasharray': '4 4', opacity: 0.5,
     }, svg);
-    el('text', {
-      x: W - margin.right + 4, y: yAcwr(1.5) + 3,
-      'font-size': 10, fill: cssVar('--danger'), 'font-weight': 600,
-    }, svg, '1.5');
+    rightLaneLabels.push({
+      text: '1.5', y: yAcwr(1.5) + 3, fs: 10,
+      fill: cssVar('--danger'), weight: 600,
+    });
   }
 
   // Grid lines + left y-axis labels (ACWR)
@@ -137,14 +146,38 @@ export function renderTaperChart(container, opts) {
     }, svg, val.toFixed(1));
   }
 
-  // Right y-axis labels (load in AU)
+  // Right y-axis labels (load in AU) join the same right-edge lane.
   for (let i = 0; i <= yTicks; i++) {
     const val = (i / yTicks) * loadMax;
-    const yy = yLoad(val);
+    rightLaneLabels.push({
+      text: Math.round(val).toString(), y: yLoad(val) + 3, fs: 9,
+      fill: cssVar('--text-muted'), weight: 400,
+    });
+  }
+
+  // Deterministic vertical separation for the shared right-edge lane:
+  // sort by desired baseline, enforce the minimum gap, then clamp inside
+  // the plot band so labels never overlap and never clip top or bottom.
+  const laneTop = margin.top + 3;
+  const laneBot = H - margin.bottom + 3;
+  rightLaneLabels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < rightLaneLabels.length; i++) {
+    const minY = rightLaneLabels[i - 1].y + MIN_LABEL_GAP;
+    if (rightLaneLabels[i].y < minY) rightLaneLabels[i].y = minY;
+  }
+  if (rightLaneLabels.length > 0 && rightLaneLabels[rightLaneLabels.length - 1].y > laneBot) {
+    rightLaneLabels[rightLaneLabels.length - 1].y = laneBot;
+    for (let i = rightLaneLabels.length - 2; i >= 0; i--) {
+      const maxY = rightLaneLabels[i + 1].y - MIN_LABEL_GAP;
+      if (rightLaneLabels[i].y > maxY) rightLaneLabels[i].y = maxY;
+    }
+  }
+  for (const label of rightLaneLabels) {
+    if (label.y < laneTop) label.y = laneTop;
     el('text', {
-      x: W - margin.right + 4, y: yy + 3,
-      'font-size': 9, fill: cssVar('--text-muted'),
-    }, svg, Math.round(val).toString());
+      x: RIGHT_LANE_X, y: label.y,
+      'font-size': label.fs, fill: label.fill, 'font-weight': label.weight,
+    }, svg, label.text);
   }
 
   // X-axis day labels
@@ -169,7 +202,10 @@ export function renderTaperChart(container, opts) {
     stroke: cssVar('--chart-axis'), 'stroke-width': 1,
   }, svg);
 
-  // Race day vertical marker
+  // Race day vertical marker. The label is end-anchored at the marker so
+  // its box stops at the plot's right edge and can never reach the
+  // right-label lane (a centered label would extend into the lane and
+  // collide with the top load tick).
   const raceDayX = x(totalPoints - 1);
   el('line', {
     x1: raceDayX, y1: margin.top, x2: raceDayX, y2: H - margin.bottom,
@@ -177,7 +213,7 @@ export function renderTaperChart(container, opts) {
     'data-role': 'race-day-marker',
   }, svg);
   el('text', {
-    x: raceDayX, y: margin.top - 8, 'text-anchor': 'middle',
+    x: raceDayX, y: margin.top - 8, 'text-anchor': 'end',
     'font-size': 10, fill: cssVar('--accent'), 'font-weight': 700,
   }, svg, 'RACE DAY');
 
