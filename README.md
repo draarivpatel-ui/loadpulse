@@ -1,10 +1,16 @@
 # LoadPulse v33
 
-Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
+How hard can your player train tomorrow? One number to check before practice, and an honest look at what it cannot tell you.
+
+Your best player just finished a tournament. How hard can they train tomorrow?
+
+Try it. Open https://aariv.xyz/loadpulse/. The sample basketball guard is already loaded, with a 45 minute practice at effort 5 out of 10. The page says that is too much, and to cut 4 minutes. Now change the effort to 8. The same limit leaves room for only 25 minutes.
+
+We also tested the idea behind the number on 73 real competitive runners, and it barely predicts injury. So LoadPulse gives a limit to plan practice with. It never tells you a player is safe.
+
+The four athletes in the demo are made up. The 73 runners are real, from a public research dataset without names.
 
 Built for the **AQX Sports Analytics Data Bowl 5.0**.
-
-**Winning thesis:** "We tested the workload ratio on 74 real runners, found it barely predicts injury, and built a sideline planner that is honest about that."
 
 - **Live app:** https://aariv.xyz/loadpulse/
 - **Demo video:** https://youtu.be/RU0KdI6Z2XM

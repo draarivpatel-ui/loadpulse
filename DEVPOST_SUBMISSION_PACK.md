@@ -1,11 +1,21 @@
 # LoadPulse: Devpost Submission Pack
 
 **Competition:** AQX Sports Analytics Data Bowl 5.0
-**Project:** LoadPulse: Athlete Workload, EWMA ACWR and Banister Fitness-Fatigue Injury-Risk Workbench
+**Project:** LoadPulse: How hard can your player train tomorrow? One number to check before practice, and an honest look at what it cannot tell you.
 **Live URL:** https://aariv.xyz/loadpulse/
 **Demo Video:** https://youtu.be/RU0KdI6Z2XM
 **Repo URL:** https://github.com/draarivpatel-ui/loadpulse
 **Deadline:** January 5, 2027
+
+How hard can your player train tomorrow? One number to check before practice, and an honest look at what it cannot tell you.
+
+Your best player just finished a tournament. How hard can they train tomorrow?
+
+Try it. Open https://aariv.xyz/loadpulse/. The sample basketball guard is already loaded, with a 45 minute practice at effort 5 out of 10. The page says that is too much, and to cut 4 minutes. Now change the effort to 8. The same limit leaves room for only 25 minutes.
+
+We also tested the idea behind the number on 73 real competitive runners, and it barely predicts injury. So LoadPulse gives a limit to plan practice with. It never tells you a player is safe.
+
+The four athletes in the demo are made up. The 73 runners are real, from a public research dataset without names.
 
 ---
 
