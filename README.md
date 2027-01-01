@@ -1,19 +1,21 @@
 # LoadPulse
 
-How hard can your player train tomorrow? One number to check before practice, and an honest look at what it cannot tell you.
+Is the injury warning light better than a coin flip? Barely. So here is one number to plan tomorrow's practice, and what it cannot tell you.
 
 Your best player just finished a tournament. How hard can they train tomorrow?
 
 Try it. Open https://aariv.xyz/loadpulse/. The sample basketball guard is already loaded, with a 45 minute practice at effort 5 out of 10. The page says that is too much, and to cut 4 minutes. Now change the effort to 8. The same limit leaves room for only 25 minutes.
 
-We also tested the idea behind the number on 73 real competitive runners, and it barely predicts injury. So LoadPulse gives a limit to plan practice with. It never tells you a player is safe.
+One popular warning score compares this week with the weeks before. This project tested it on 73 real runners. Take one day with an injury and one day without. The score picks the right one about 53 times out of 100. A coin gets 50.
+
+So LoadPulse gives a limit to plan practice with, not a prediction. One of its three rules still uses that kind of score, and the page says so.
 
 The four athletes in the demo are made up. The 73 runners are real, from a public research dataset without names.
 
 Built for the **AQX Sports Analytics Data Bowl 5.0**.
 
 - **Live app:** https://aariv.xyz/loadpulse/
-- **Demo video:** https://youtu.be/RU0KdI6Z2XM
+- **Demo video:** https://youtu.be/tOOfwrQAvVY
 - **Repository:** https://github.com/draarivpatel-ui/loadpulse
 - **Competition:** https://aqxanalyticsfive.devpost.com/
 
