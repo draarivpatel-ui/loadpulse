@@ -39,8 +39,8 @@ export const COMPOSER_PRESETS = {
     label: 'Current Plan',
   },
   taper: {
-    label: 'Safe Taper (-25% peak)',
-    description: 'Safe Taper holds every day to 75% of the hardest day in the Current Plan, then to that day\'s ceiling.',
+    label: 'Taper Limit (-25% peak)',
+    description: 'Taper Limit holds every day to 75% of the hardest day in the Current Plan, then to that day\'s ceiling.',
   },
   rampback: {
     label: 'Post-Illness Ramp-Back',

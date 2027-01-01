@@ -144,7 +144,7 @@ export class ComposerPanel {
       const cap = d.reachable ? `${au(d.ceiling)} AU` : 'full rest';
       slider.value = d.load;
       slider.setAttribute('aria-valuetext',
-        `${loadText(d.load)} AU, ceiling ${cap}, projected ACWR ${ratio(d.acwr)}${d.over ? ', over the safe ceiling' : ''}`);
+        `${loadText(d.load)} AU, ceiling ${cap}, projected ACWR ${ratio(d.acwr)}${d.over ? ', over the daily ceiling' : ''}`);
       $(`composer-load-${i}`).textContent = loadText(d.load);
       $(`composer-cap-${i}`).textContent = d.reachable ? `max ${au(d.ceiling)}` : 'rest';
       cell.classList.toggle('over', d.over);
@@ -225,9 +225,9 @@ export class ComposerPanel {
 
     if (plan.daysOver > 0) {
       const worst = plan.days.reduce((a, d) => (d.load - d.ceiling > a.load - a.ceiling ? d : a));
-      parts.push(`${plan.daysOver} of 7 days over the safe ceiling, worst on ${this.dayName(worst.day - 1)} by ${au(worst.load - worst.ceiling)} AU.`);
+      parts.push(`${plan.daysOver} of 7 days over the daily ceiling, worst on ${this.dayName(worst.day - 1)} by ${au(worst.load - worst.ceiling)} AU.`);
     } else if (!this.optimized) {
-      parts.push('Every day is inside the safe ceiling.');
+      parts.push('Every day is inside the daily ceiling.');
     }
     const rest = plan.days.filter((d) => !d.reachable).map((d) => d.day);
     if (rest.length) parts.push(`No load brings ACWR to 1.30 on Day ${rest.join(', ')}, so full rest is the ceiling there.`);

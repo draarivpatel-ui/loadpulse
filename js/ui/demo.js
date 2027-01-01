@@ -44,7 +44,7 @@ const DEMO_STEPS = [
     body: `<p>The <strong>What-If planner</strong> projects your next 7 days. Adjust any daily load and watch the projected ACWR update in real time.</p>
            <p>The planner opens on an optimized plan for the athlete on the board. <strong>Auto-Suggest Taper</strong> searches each day's load to bring a red-zone athlete back into the <strong>0.8-1.3 sweet spot</strong> while preserving at least 85% of current fitness. Each day uses the earlier planned loads. A forced cut below the load floor restarts the next ramp from that floor.</p>
            <p>The <strong>Highest Load Within Limits</strong> is driven by transparent load rules only: the upper ACWR bound (projected ACWR &lt;= 1.30), your personal cap (95th percentile of your historical loads), and the pre-spike median after a spike. The 35% day-over-day ramp is suggestion-only smoothing inside Auto-Suggest, not a hard limit. Modeled soreness/complaint probabilities are synthetic, labeled as such, and never drive the cap or the priority ranking in this build. If no tested load meets the limits, LoadPulse says so and calls for rest or recovery.</p>
-           <p>Below it, the <strong>Next-7-Day Load Composer</strong> compares a baseline with your adjusted plan. Try <strong>Aggressive Overload</strong>, then <strong>Auto-Optimize to Safe Ceiling</strong>.</p>`,
+           <p>Below it, the <strong>Next-7-Day Load Composer</strong> compares a baseline with your adjusted plan. Try <strong>Aggressive Overload</strong>, then <strong>Auto-Optimize to Daily Ceiling</strong>.</p>`,
     action: { label: 'Open Taper Planner', tab: 'optimizer' },
   },
   {

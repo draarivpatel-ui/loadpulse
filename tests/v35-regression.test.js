@@ -27,17 +27,17 @@ describe('v35 regression: visible AI disclosure footer (cache now at v36)', () =
     assert.ok(!DISCLOSURE.includes('\u2013'), 'disclosure must not contain en dash');
   });
 
-  test('sw.js CACHE_NAME is loadpulse-v36 (bumped from v35 in v36 hardening)', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v36'"),
-      'sw.js must use loadpulse-v36');
+  test('sw.js CACHE_NAME is loadpulse-v37 (bumped from v35 in v36 hardening)', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v37'"),
+      'sw.js must use loadpulse-v37');
     assert.ok(!SW_JS.includes("'loadpulse-v35'"),
       'sw.js must not reference the previous loadpulse-v35 cache');
   });
 
-  test('version.js exports the loadpulse-v36 cache name', () => {
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v36'"),
-      'version.js must export loadpulse-v36');
-    assert.equal(CACHE_NAME, 'loadpulse-v36');
+  test('version.js exports the loadpulse-v37 cache name', () => {
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v37'"),
+      'version.js must export loadpulse-v37');
+    assert.equal(CACHE_NAME, 'loadpulse-v37');
   });
 
   test('@media print still hides the site footer so the coach sheet stays 1 page', () => {

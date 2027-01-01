@@ -50,8 +50,8 @@ export function renderComposerChart(container, { baseline, adjusted, startACWR, 
     viewBox: `0 0 ${W} ${H}`,
     role: 'img',
     class: 'composer-svg',
-    'aria-label': `Next 7 days. ${baselineName}: peak ACWR ${ratio(baseline.peakACWR)}, ${baseline.daysOver} days over the safe ceiling. `
-      + `Adjusted plan: peak ACWR ${ratio(adjusted.peakACWR)}, ${adjusted.daysOver} days over the safe ceiling.`,
+    'aria-label': `Next 7 days. ${baselineName}: peak ACWR ${ratio(baseline.peakACWR)}, ${baseline.daysOver} days over the daily ceiling. `
+      + `Adjusted plan: peak ACWR ${ratio(adjusted.peakACWR)}, ${adjusted.daysOver} days over the daily ceiling.`,
   });
 
   /* ----- Lane 1: ACWR ----- */

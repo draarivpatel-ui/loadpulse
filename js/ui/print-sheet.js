@@ -73,7 +73,7 @@ export function buildPrintSheetModel(input) {
     // v25 (P1-3): state the exact bounds the ceiling actually enforces. The
     // 0.8 lower band edge and the 35% day-over-day ramp are Auto-Suggest
     // targets, not hard ceiling rules.
-    'The safe daily load ceiling is rule-based, not model-based: it enforces the upper ACWR bound (projected ACWR <= 1.30), the athlete-specific personal cap, and the pre-spike median after a spike. The 0.8 lower band edge and the 35% day-over-day ramp are Auto-Suggest targets, not hard ceiling rules.',
+    'The daily load ceiling is rule-based, not model-based: it enforces the upper ACWR bound (projected ACWR <= 1.30), the athlete-specific personal cap, and the pre-spike median after a spike. The 0.8 lower band edge and the 35% day-over-day ramp are Auto-Suggest targets, not hard ceiling rules.',
     capFinite
       ? `Personal cap: ${formatCeiling(ceiling.personalCap)} AU, derived from this athlete's own logged history (rule-based).`
       : 'Personal cap: not enough logged history yet (rule-based).',

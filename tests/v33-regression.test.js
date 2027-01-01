@@ -228,9 +228,9 @@ describe('v33 P1: UI renders flagged cells as N/A with an explanation', () => {
    Version bump hygiene (v32 -> v33)
    ============================================================ */
 
-describe('v33 regression: SW cache version loadpulse-v36 (bumped in v36 hardening)', () => {
-  test('sw.js CACHE_NAME is loadpulse-v36', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v36'"), 'sw.js must use loadpulse-v36');
+describe('v33 regression: SW cache version loadpulse-v37 (bumped in v36 hardening)', () => {
+  test('sw.js CACHE_NAME is loadpulse-v37', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v37'"), 'sw.js must use loadpulse-v37');
     assert.ok(!SW_JS.includes("'loadpulse-v35'"), 'sw.js must not reference loadpulse-v35');
     assert.ok(SW_JS.includes('startsWith(CACHE_PREFIX)'), 'cleanup must filter by prefix');
   });
@@ -238,10 +238,10 @@ describe('v33 regression: SW cache version loadpulse-v36 (bumped in v36 hardenin
   test('version.js exports v33 constants', () => {
     assert.ok(VERSION_JS.includes("VERSION = '33.0.0'"), 'version.js must export 33.0.0');
     assert.ok(VERSION_JS.includes("VERSION_LABEL = 'v33'"), 'version.js must export v33');
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v36'"), 'version.js must export loadpulse-v36');
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v37'"), 'version.js must export loadpulse-v37');
     assert.equal(VERSION, '33.0.0');
     assert.equal(VERSION_LABEL, 'v33');
-    assert.equal(CACHE_NAME, 'loadpulse-v36');
+    assert.equal(CACHE_NAME, 'loadpulse-v37');
   });
 
   test('package.json version is 33.0.0', () => {

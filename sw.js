@@ -4,7 +4,7 @@
  * Zero external URLs cached. All assets are same-origin.
  */
 
-const CACHE_NAME = 'loadpulse-v36';
+const CACHE_NAME = 'loadpulse-v37';
 const CACHE_PREFIX = 'loadpulse-';
 
 const ASSETS = [

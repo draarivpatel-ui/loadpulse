@@ -316,10 +316,10 @@
         <h2 id="composer-title" tabindex="-1">Next-7-Day Load Composer</h2>
         <div class="composer-actions" role="group" aria-label="Plan presets">
           <button class="btn btn-outline composer-preset" type="button" data-preset="current" aria-pressed="true">Current Plan</button>
-          <button class="btn btn-outline composer-preset" type="button" data-preset="taper" aria-pressed="false">Safe Taper (-25% peak)</button>
+          <button class="btn btn-outline composer-preset" type="button" data-preset="taper" aria-pressed="false">Taper Limit (-25% peak)</button>
           <button class="btn btn-outline composer-preset" type="button" data-preset="rampback" aria-pressed="false">Post-Illness Ramp-Back</button>
           <button class="btn btn-outline composer-preset" type="button" data-preset="overload" aria-pressed="false">Aggressive Overload</button>
-          <button id="composer-optimize" class="btn btn-primary" type="button">Auto-Optimize to Safe Ceiling</button>
+          <button id="composer-optimize" class="btn btn-primary" type="button">Auto-Optimize to Daily Ceiling</button>
         </div>
         <div id="composer-status" class="optimizer-status" role="status" aria-live="polite"></div>
         <dl class="composer-deltas">
@@ -329,7 +329,7 @@
             <dd id="composer-peak-detail" class="composer-delta-detail"></dd>
           </div>
           <div>
-            <dt>Days over the safe ceiling</dt>
+            <dt>Days over the daily ceiling</dt>
             <dd id="composer-days" class="composer-delta-value"></dd>
             <dd id="composer-days-detail" class="composer-delta-detail"></dd>
           </div>
@@ -347,7 +347,7 @@
         <div class="composer-legend">
           <span><i class="key-baseline" aria-hidden="true"></i>Baseline: <span id="composer-legend-baseline">Current Plan</span></span>
           <span><i class="key-adjusted" aria-hidden="true"></i>Adjusted plan</span>
-          <span><i class="key-ceiling" aria-hidden="true"></i>Safe daily ceiling</span>
+          <span><i class="key-ceiling" aria-hidden="true"></i>Daily load ceiling</span>
           <span><i class="key-safe" aria-hidden="true"></i>ACWR planning band 0.8 to 1.3</span>
         </div>
         <div id="composer-chart" class="chart-container"></div>
@@ -478,7 +478,7 @@
         <div class="optimizer-actions">
           <button id="roster-export-csv" class="btn btn-outline" type="button">Export Roster CSV</button>
         </div>
-        <p class="table-note">Every athlete on the roster ranked by the same rule-based priority score as the sideline board (zone severity and close-call status only; the experimental model probability is not part of the ranking). Safe ceiling is the rule-based Highest Load Within Limits for tomorrow (transparent load rules only: upper ACWR bound &lt;= 1.30, personal cap, pre-spike median). Violation flags when the recent 7-day average exceeds that ceiling. The modeled 7-day soreness/complaint probability is compounded from the synthetic-fit logistic model assuming day-to-day independence (1 - product(1 - p_day)); it is experimental and not used for the ceiling. Click any row to open that athlete's taper plan.</p>
+        <p class="table-note">Every athlete on the roster ranked by the same rule-based priority score as the sideline board (zone severity and close-call status only; the experimental model probability is not part of the ranking). Daily ceiling is the rule-based Highest Load Within Limits for tomorrow (transparent load rules only: upper ACWR bound &lt;= 1.30, personal cap, pre-spike median). Violation flags when the recent 7-day average exceeds that ceiling. The modeled 7-day soreness/complaint probability is compounded from the synthetic-fit logistic model assuming day-to-day independence (1 - product(1 - p_day)); it is experimental and not used for the ceiling. Click any row to open that athlete's taper plan.</p>
       </div>
     </section>
 

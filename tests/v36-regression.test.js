@@ -15,18 +15,18 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const SW_JS = readFileSync(join(ROOT, 'sw.js'), 'utf8');
 const VERSION_JS = readFileSync(join(ROOT, 'js/version.js'), 'utf8');
 
-describe('v36 regression: SW cache bumped to loadpulse-v36', () => {
-  test('sw.js CACHE_NAME is loadpulse-v36', () => {
-    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v36'"),
-      'sw.js must use loadpulse-v36');
+describe('v36 regression: SW cache bumped to loadpulse-v37', () => {
+  test('sw.js CACHE_NAME is loadpulse-v37', () => {
+    assert.ok(SW_JS.includes("const CACHE_NAME = 'loadpulse-v37'"),
+      'sw.js must use loadpulse-v37');
     assert.ok(!SW_JS.includes("'loadpulse-v35'"),
       'sw.js must not reference the previous loadpulse-v35 cache');
   });
 
-  test('version.js exports the loadpulse-v36 cache name', () => {
-    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v36'"),
-      'version.js must export loadpulse-v36');
-    assert.equal(CACHE_NAME, 'loadpulse-v36');
+  test('version.js exports the loadpulse-v37 cache name', () => {
+    assert.ok(VERSION_JS.includes("CACHE_NAME = 'loadpulse-v37'"),
+      'version.js must export loadpulse-v37');
+    assert.equal(CACHE_NAME, 'loadpulse-v37');
   });
 });
 

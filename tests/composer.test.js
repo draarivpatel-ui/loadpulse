@@ -176,7 +176,7 @@ describe('composer: presets', () => {
     assert.deepEqual(buildPreset('current', guard), guard.slice(-7).map(Math.round));
   });
 
-  test('Safe Taper cuts the peak by at least 25% and earns the word safe on every athlete', () => {
+  test('Taper Limit cuts the peak by at least 25% and stays within limits on every athlete', () => {
     for (const { id, loads } of datasets) {
       const plan = buildPreset('taper', loads);
       assert.ok(Math.max(...plan) <= 0.75 * Math.max(...buildPreset('current', loads)), id);
@@ -220,7 +220,7 @@ describe('composer: presets', () => {
    Auto-Optimize
    ============================================================ */
 
-describe('composer: Auto-Optimize to Safe Ceiling', () => {
+describe('composer: Auto-Optimize to Daily Ceiling', () => {
   const cases = [
     ...datasets.flatMap((d) => COMPOSER_PRESET_IDS.map((id) => ({ history: d.loads, plan: buildPreset(id, d.loads) }))),
     ...randomCases(150, 7),
@@ -500,7 +500,7 @@ describe('composer: markup and wiring', () => {
     assert.deepEqual(buttons.map((b) => b[1]), COMPOSER_PRESET_IDS);
     assert.deepEqual(buttons.map((b) => b[3]), COMPOSER_PRESET_IDS.map((id) => COMPOSER_PRESETS[id].label));
     assert.deepEqual(buttons.map((b) => b[2]), ['true', 'false', 'false', 'false']);
-    assert.ok(card.includes('Auto-Optimize to Safe Ceiling'));
+    assert.ok(card.includes('Auto-Optimize to Daily Ceiling'));
   });
 
   test('one polite live region, updated on committed changes rather than each drag step', () => {

@@ -328,7 +328,7 @@ export function renderTaperChart(container, opts) {
     { label: 'ACWR (left)', color: cssVar('--accent'), dash: null },
     { label: 'Acute load (right)', color: cssVar('--caution'), dash: '6 3' },
     { label: 'Chronic load (right)', color: cssVar('--low'), dash: '2 3' },
-    { label: 'Safe zone 0.8-1.3', color: cssVar('--sweet-subtle'), dash: null, isBand: true },
+    { label: 'Planning band 0.8-1.3', color: cssVar('--sweet-subtle'), dash: null, isBand: true },
   ];
   let lx = margin.left;
   for (const item of legendItems) {

@@ -2259,9 +2259,9 @@ function renderRosterTriagePanel() {
     statsEl.innerHTML = [
       statCard('Athletes', String(s.total), 'on the roster'),
       statCard('Danger zone', String(s.danger), 'ACWR above 1.5', s.danger > 0 ? 'danger' : ''),
-      statCard('Over ceiling', String(s.overCeiling), 'recent 7d avg exceeds safe ceiling', s.overCeiling > 0 ? 'danger' : ''),
+      statCard('Over ceiling', String(s.overCeiling), 'recent 7d avg exceeds daily ceiling', s.overCeiling > 0 ? 'danger' : ''),
       statCard('Rest needed', String(s.restNeeded), 'no load meets the limits', s.restNeeded > 0 ? 'caution' : ''),
-      statCard('Within limits', String(s.safe), 'recent load inside safe ceiling', s.safe > 0 ? 'sweet' : ''),
+      statCard('Within limits', String(s.safe), 'recent load inside daily ceiling', s.safe > 0 ? 'sweet' : ''),
       statCard('Sweet spot', String(s.sweet), 'ACWR 0.8 to 1.3', s.sweet > 0 ? 'sweet' : ''),
     ].join('');
   }
@@ -2272,7 +2272,7 @@ function renderRosterTriagePanel() {
       <th>#</th>
       <th>Athlete</th>
       <th>ACWR</th>
-      <th>Safe Ceiling (AU)</th>
+      <th>Daily Ceiling (AU)</th>
       <th>Recent 7d Avg (AU)</th>
       <th>Status</th>
       <th>Modeled 7d Soreness/Complaint Prob. (synthetic)</th>
