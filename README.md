@@ -1,4 +1,4 @@
-# LoadPulse v33
+# LoadPulse
 
 How hard can your player train tomorrow? One number to check before practice, and an honest look at what it cannot tell you.
 

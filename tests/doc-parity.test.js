@@ -318,8 +318,8 @@ describe('doc-parity: README.md matches live engine output', () => {
     assert.ok(!README.includes('loadpulse-v21'), 'README must not reference loadpulse-v21 cache');
   });
 
-  test('version header is v33', () => {
-    assert.ok(README.includes('# LoadPulse v33'), 'README title must be LoadPulse v33');
+  test('README title omits internal version number', () => {
+    assert.ok(README.startsWith('# LoadPulse\n'), 'README title must be # LoadPulse without a version number');
   });
 });
 
