@@ -48,6 +48,26 @@ describe('v37 regression: no visible "safe" UI labels', () => {
 
     const composerChart = read('js/charts/composer-chart.js');
     assert.equal(composerChart.toLowerCase().includes('over the safe ceiling'), false, 'composer-chart.js must not say over the safe ceiling');
+
+    const docForbidden = [
+      'Safe Taper',
+      'Auto-Optimize to Safe Ceiling',
+      'safe daily load ceiling',
+      'safe load ceiling',
+      'safe ceiling',
+      'safe daily ceiling',
+      'safe zone',
+    ];
+    for (const doc of ['README.md', 'DEVPOST_SUBMISSION_PACK.md']) {
+      const text = read(doc);
+      for (const phrase of docForbidden) {
+        assert.equal(
+          text.toLowerCase().includes(phrase.toLowerCase()),
+          false,
+          `${doc} must not contain "${phrase}"`
+        );
+      }
+    }
   });
 
   test('sw.js and js/version.js use loadpulse-v37', () => {
